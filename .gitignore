@@ -1,0 +1,42 @@
+# Build & Android artifacts
+*.apk
+*.apks
+*.idsig
+android-native/build/
+android-native/tools/android-sdk/
+
+# Signing & secrets
+android-native/signing/
+*.p12
+*.jks
+*.keystore
+keystore.properties
+credentials.json
+bridge.token
+bridge.lock
+*.token
+*-pairing.json
+external_providers.json
+models_dev_cache.json
+.env
+.env.*
+
+# Python & caches
+__pycache__/
+*.pyc
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# Databases & local state
+*.db
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db-wal
+*.db-shm
+orbita-memory/
+.orbita-worktrees/

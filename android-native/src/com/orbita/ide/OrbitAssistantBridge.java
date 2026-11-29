@@ -1,0 +1,327 @@
+package com.orbita.ide;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/** Client for the authenticated Termux service. The Android activity never holds the agent's keys. */
+final class OrbitAssistantBridge {
+    interface Reply {
+        void success(JSONObject value);
+        void failure(String message);
+    }
+
+    interface ChatReply extends Reply {
+        void started(JSONObject value);
+        default void progress(JSONObject value) { }
+        void delta(String text);
+    }
+
+    interface AudioReply {
+        void success(File audio);
+        void failure(String message);
+    }
+
+    static final int DEFAULT_PORT = 8766;
+    private static final String KEY_ALIAS = "orbita-ide-bridge-token";
+    private static final int MAX_JSON = 24 * 1024 * 1024;
+    private static final int MAX_AUDIO = 32 * 1024 * 1024;
+    private static OrbitAssistantBridge instance;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ScheduledExecutorService workers = Executors.newScheduledThreadPool(3);
+    private final SharedPreferences preferences;
+    private final Context app;
+    private volatile String credential;
+
+    static synchronized OrbitAssistantBridge get(Context context) {
+        if (instance == null) instance = new OrbitAssistantBridge(context.getApplicationContext());
+        return instance;
+    }
+
+    private OrbitAssistantBridge(Context app) {
+        this.app = app;
+        preferences = app.getSharedPreferences("orbita-ide-assistant", Context.MODE_PRIVATE);
+    }
+
+    SharedPreferences preferences() { return preferences; }
+    int port() { return preferences.getInt("port", DEFAULT_PORT); }
+    boolean configured() { return preferences.contains("bridge_token"); }
+
+    void pair(int port, String token, Reply reply) {
+        if (port < 1 || port > 65535 || token.length() < 32 || token.length() > 1024
+                || token.chars().anyMatch(character -> character <= 32 || character >= 127)) {
+            ui.post(() -> reply.failure("Informe a porta local e o token da ponte."));
+            return;
+        }
+        workers.execute(() -> {
+            try {
+                JSONObject status = post(port, token, "status", new JSONObject());
+                String saved = encrypt(token);
+                if (!preferences.edit().putInt("port", port).putString("bridge_token", saved).commit())
+                    throw new IOException("O Android não conseguiu salvar a conexão.");
+                credential = token;
+                ui.post(() -> reply.success(status));
+            } catch (IOException | GeneralSecurityException error) {
+                ui.post(() -> reply.failure(message(error)));
+            }
+        });
+    }
+
+    void request(String action, JSONObject payload, Reply reply) {
+        workers.execute(() -> {
+            try {
+                JSONObject result = call(action, payload);
+                ui.post(() -> reply.success(result));
+            } catch (IOException error) {
+                ui.post(() -> reply.failure(message(error)));
+            }
+        });
+    }
+
+    void chat(String action, JSONObject payload, ChatReply reply) {
+        if ("chat.poll".equals(action)) {
+            pollChat(payload.optString("id"), 0, "", 0, reply);
+            return;
+        }
+        request(action, payload, new Reply() {
+            @Override public void success(JSONObject result) {
+                reply.started(result);
+                String id = result.optString("id");
+                if (id.isEmpty()) {
+                    reply.failure("A ponte não retornou a identificação da conversa.");
+                    return;
+                }
+                pollChat(id, 0, "", 0, reply);
+            }
+            @Override public void failure(String message) { reply.failure(message); }
+        });
+    }
+
+    private void pollChat(String id, long previousSequence, String previousText, int failures, ChatReply reply) {
+        workers.schedule(() -> {
+            try {
+                JSONObject result = call("chat.poll", object("id", id, "after", previousSequence));
+                JSONArray events = result.optJSONArray("events");
+                long sequence = previousSequence;
+                for (int index = 0; events != null && index < events.length(); index++) {
+                    JSONObject event = events.optJSONObject(index);
+                    if (event != null) sequence = Math.max(sequence, event.optLong("seq"));
+                }
+                String text = result.optString("text", previousText);
+                if (text.startsWith(previousText) && text.length() > previousText.length())
+                    ui.post(() -> reply.delta(text.substring(previousText.length())));
+                switch (result.optString("state")) {
+                    case "completed":
+                    case "done":
+                    case "succeeded":
+                    case "success":
+                    case "cancelled":
+                    case "canceled":
+                    case "rejected":
+                        ui.post(() -> reply.success(result));
+                        return;
+                    case "failed":
+                    case "error":
+                    case "interrupted":
+                        ui.post(() -> {
+                            reply.progress(result);
+                            reply.failure(result.optString("error", "Conversa interrompida."));
+                        });
+                        return;
+                    default:
+                        ui.post(() -> reply.progress(result));
+                        pollChat(id, sequence, text, 0, reply);
+                }
+            } catch (IOException error) {
+                if (failures < 2) pollChat(id, previousSequence, previousText, failures + 1, reply);
+                else ui.post(() -> reply.failure(message(error)));
+            }
+        }, failures == 0 ? 330 : 1500, TimeUnit.MILLISECONDS);
+    }
+
+    void audio(String text, AudioReply reply) {
+        workers.execute(() -> {
+            File file = null;
+            try {
+                String clean = text == null ? "" : text.trim();
+                if (clean.length() > 7000) clean = clean.substring(0, 7000);
+                JSONObject result = call("voice", object("text", clean));
+                String route = result.optString("audio_url");
+                if (!route.matches("/v1/orbita/audio/[A-Za-z0-9_-]+"))
+                    throw new IOException("A ponte não entregou o áudio.");
+                HttpURLConnection connection = connect(port(), route, token(), 30_000);
+                try {
+                    int status = connection.getResponseCode();
+                    if (status != 200) throw new IOException("Falha ao carregar áudio (HTTP " + status + ").");
+                    file = File.createTempFile("orbita-voice-", ".mp3", app.getCacheDir());
+                    try (InputStream input = connection.getInputStream(); FileOutputStream out = new FileOutputStream(file)) {
+                        transfer(input, out, MAX_AUDIO);
+                    }
+                    if (file.length() == 0) throw new IOException("O áudio retornou vazio.");
+                } finally {
+                    connection.disconnect();
+                }
+                File ready = file;
+                ui.post(() -> reply.success(ready));
+            } catch (IOException error) {
+                if (file != null) file.delete();
+                ui.post(() -> reply.failure(message(error)));
+            }
+        });
+    }
+
+    private JSONObject call(String action, JSONObject payload) throws IOException {
+        return post(port(), token(), action, payload);
+    }
+
+    private static JSONObject post(int port, String token, String action, JSONObject payload) throws IOException {
+        if (!action.matches("[a-z][a-z0-9_.]{0,70}")) throw new IOException("Ação inválida.");
+        int timeout;
+        switch (action) {
+            case "voice": timeout = 125_000; break;
+            case "status": timeout = 3500; break;
+            case "google.models":
+            case "google.quotas":
+            case "providers.fetch_models":
+            case "models_dev.sync":
+            case "models_dev.providers":
+            case "chat.compact":
+            case "workspace.git.sync": timeout = 75_000; break;
+            case "workspace.git.commit": timeout = 55_000; break;
+            default: timeout = 15_000; break;
+        }
+        HttpURLConnection connection = connect(port, "/v1/orbita/" + action, token, timeout);
+        try {
+            byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setFixedLengthStreamingMode(body.length);
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            try (java.io.OutputStream output = connection.getOutputStream()) { output.write(body); }
+            int status = connection.getResponseCode();
+            try (InputStream source = status < 400 ? connection.getInputStream() : connection.getErrorStream()) {
+                JSONObject result = new JSONObject(read(source));
+                if (status < 200 || status >= 300 || (result.has("ok") && !result.optBoolean("ok", true))) {
+                    JSONObject error = result.optJSONObject("error");
+                    String fallback = status == 401 ? "Token da ponte rejeitado." : "Falha na ponte (HTTP " + status + ").";
+                    throw new IOException(error == null ? result.optString("error", fallback) : error.optString("message", fallback));
+                }
+                JSONObject value = result.optJSONObject("result");
+                return value == null ? result : value;
+            } catch (JSONException error) {
+                throw new IOException(status == 401 ? "Token da ponte rejeitado." : "Resposta inválida da ponte (HTTP " + status + ").");
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static HttpURLConnection connect(int port, String path, String token, int timeout) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL("http", "127.0.0.1", port, path).openConnection(java.net.Proxy.NO_PROXY);
+        connection.setInstanceFollowRedirects(false);
+        connection.setConnectTimeout(2500);
+        connection.setReadTimeout(timeout);
+        connection.setRequestProperty("Authorization", "Bearer " + token);
+        return connection;
+    }
+
+    private synchronized String token() throws IOException {
+        if (credential != null) return credential;
+        String stored = preferences.getString("bridge_token", null);
+        if (stored == null) throw new IOException("Conecte a ponte da Órbita em Configurações.");
+        try {
+            byte[] blob = Base64.decode(stored, Base64.NO_WRAP);
+            if (blob.length < 29) throw new GeneralSecurityException("Token inválido");
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, blob, 0, 12));
+            credential = new String(cipher.doFinal(blob, 12, blob.length - 12), StandardCharsets.UTF_8);
+            return credential;
+        } catch (GeneralSecurityException | IllegalArgumentException error) {
+            throw new IOException("Conecte a ponte novamente. O Android não conseguiu abrir o token.");
+        }
+    }
+
+    private synchronized String encrypt(String text) throws GeneralSecurityException, IOException {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, key());
+        byte[] iv = cipher.getIV();
+        if (iv.length != 12) throw new GeneralSecurityException("Vetor inválido");
+        byte[] encrypted = cipher.doFinal(text.getBytes(StandardCharsets.UTF_8));
+        byte[] blob = java.util.Arrays.copyOf(iv, iv.length + encrypted.length);
+        System.arraycopy(encrypted, 0, blob, iv.length, encrypted.length);
+        return Base64.encodeToString(blob, Base64.NO_WRAP);
+    }
+
+    private static SecretKey key() throws GeneralSecurityException, IOException {
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        SecretKey existing = (SecretKey) store.getKey(KEY_ALIAS, null);
+        if (existing != null) return existing;
+        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        generator.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build());
+        return generator.generateKey();
+    }
+
+    static JSONObject object(Object... entries) {
+        JSONObject result = new JSONObject();
+        try {
+            for (int i = 0; i < entries.length; i += 2) result.put((String) entries[i], entries[i + 1]);
+        } catch (JSONException error) { throw new IllegalArgumentException(error); }
+        return result;
+    }
+
+    static String read(InputStream input) throws IOException {
+        if (input == null) return "{}";
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        transfer(input, output, MAX_JSON);
+        return output.toString("UTF-8");
+    }
+
+    private static void transfer(InputStream input, java.io.OutputStream output, int maximum) throws IOException {
+        byte[] buffer = new byte[8192];
+        int total = 0;
+        for (int count; (count = input.read(buffer)) != -1;) {
+            total += count;
+            if (total > maximum) throw new IOException("Resposta excede o limite da Órbita.");
+            output.write(buffer, 0, count);
+        }
+    }
+
+    private static String message(Exception error) {
+        if (error instanceof java.net.ConnectException || error instanceof java.net.NoRouteToHostException)
+            return "A ponte do Termux está offline.";
+        if (error instanceof java.net.SocketTimeoutException) return "A ponte demorou a responder.";
+        return error.getMessage() == null ? "Falha na conexão com a Órbita." : error.getMessage();
+    }
+}

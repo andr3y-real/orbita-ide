@@ -1,0 +1,3235 @@
+package com.orbita.ide;
+
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.method.LinkMovementMethod;
+import android.text.style.BackgroundColorSpan;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.LeadingMarginSpan;
+import android.text.style.QuoteSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
+import android.text.style.TypefaceSpan;
+import android.text.style.URLSpan;
+import android.text.TextUtils;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static com.orbita.ide.OrbitAssistantViewVisual.*;
+
+public final class OrbitAssistantView {
+    public interface Result {
+        void success(JSONObject result);
+        void failure(String error);
+    }
+
+    public interface Stream extends Result {
+        default void started(JSONObject result) { }
+        default void progress(JSONObject result) { }
+        void delta(String text);
+    }
+
+    public interface Host {
+        void navigate(String route);
+        void request(String action, JSONObject payload, Result callback);
+        void stream(String action, JSONObject payload, Stream callback);
+        void play(String text);
+        default void chooseModel(Consumer<String> changed) { navigate("accounts"); }
+        default void chooseModel(String scope, java.util.function.BiConsumer<String, String> changed) {
+            chooseModel(label -> changed.accept(label, label));
+        }
+        default void stopVoice() { }
+        default boolean voicePlaying() { return false; }
+        default void dictate(Consumer<String> listener) { listener.accept(null); }
+        default boolean openActivity(JSONObject activity) { return false; }
+    }
+
+    final Activity activity;
+    final Host host;
+    final OrbitAssistantViewVisual ui;
+    final OrbitAssistantViewWork work;
+    final OrbitAssistantImages images;
+    final OrbitAssistantMemory memory;
+    private final java.util.Map<String, ArrayList<OrbitAssistantImages.Item>> attachmentDrafts = new java.util.HashMap<>();
+    final SharedPreferences prefs;
+
+    private LinearLayout homeCard;
+    private ImageView homeAvatar;
+    private TextView homeStatusText;
+    private TextView homeActionBtn;
+    private LinearLayout homeStatusBox;
+    private TextView homeStepTitle;
+    private TextView homeStepSubtitle;
+    private boolean homeRenderedActive;
+    private long runStartedAt;
+    private final Runnable homeTicker = new Runnable() {
+        @Override public void run() {
+            if (activity.isDestroyed() || !sending || homeCard == null) return;
+            updateHomeDynamic();
+            homeCard.postDelayed(this, 1000);
+        }
+    };
+    private final java.util.Map<String, JSONObject> savedScopes = new java.util.HashMap<>();
+    private String focusWorkspace = "";
+    private String projectWorkspace = "";
+    private String projectPath = "";
+    private boolean devMode;
+    private boolean checkedPersonalHistory;
+    private JSONObject overview;
+    private String overviewError = "";
+    private boolean gettingOverview;
+    private long lastOverview;
+    private final ArrayList<Message> messages = new ArrayList<>();
+    private ChatScreen currentChat;
+    private String activeSession = "";
+    private String chatProject = "";
+    private String focusPath = "";
+    private boolean focusChanging;
+    private String pendingChatId = "";
+    private String nextDraft = "";
+    private String chatDraft = "";
+    private final java.util.Map<String, Integer> chatScroll = new java.util.HashMap<>();
+    private final java.util.Set<String> expandedActivity = new java.util.HashSet<>();
+    private final java.util.Set<String> expandedSources = new java.util.HashSet<>();
+    private final java.util.LinkedHashMap<String, ArrayList<Message>> cachedMessages = new java.util.LinkedHashMap<>();
+    private String currentDraftKey = "chat";
+    private String modePreference() { return devMode ? "chat:dev" : "chat:personal"; }
+    private final java.util.LinkedHashMap<String, String> drafts = new java.util.LinkedHashMap<>();
+    private String recoverablePrompt = "";
+    private String unsentFingerprint = "";
+    private String unsentRequestId = "";
+    private String chatError = "";
+    private JSONObject chatProgress;
+    private JSONObject sessionUsage;
+    private JSONObject lastTerminal;
+    private JSONArray subagents = new JSONArray();
+    private Message pendingResponse;
+    private Message executionAnchor;
+    private final ArrayList<JSONObject> executionEvents = new ArrayList<>();
+    private JSONArray currentTodos = new JSONArray();
+    private long executionSequence;
+    private boolean executionExpanded;
+    private long chatGeneration;
+    private boolean sending;
+    private boolean cancelRequested;
+    private boolean chatCancelled;
+    private boolean loadingChat;
+    private String lastSearch = "";
+    private String clearedDraft = "";
+    private final Runnable reconnect = () -> overview(true);
+
+    public OrbitAssistantView(Activity activity, Host host) {
+        this.activity = activity;
+        this.host = host;
+        ui = new OrbitAssistantViewVisual(activity);
+        prefs = activity.getSharedPreferences("orbita-assistant-ui", Activity.MODE_PRIVATE);
+        work = new OrbitAssistantViewWork(this);
+        images = new OrbitAssistantImages(this);
+        memory = new OrbitAssistantMemory(this);
+        activeSession = prefs.getString("chat:personal", "");
+        currentDraftKey = activeSession.isEmpty() ? "chat" : activeSession;
+    }
+
+    public View homeCard() {
+        if (homeCard == null) {
+            homeCard = ui.boxed(10);
+            homeCard.setBackground(ui.background(0xd91c1e21, 20, 0xff33373c));
+            drawHome();
+            overview(false);
+        } else if (homeCard.getParent() instanceof ViewGroup) {
+            ((ViewGroup) homeCard.getParent()).removeView(homeCard);
+        }
+        return homeCard;
+    }
+
+    public void refreshHome() {
+        drawHome();
+        overview(true);
+    }
+
+    void resumed() { }
+
+    public boolean back() { return work.back(); }
+
+    public View projects() { return work.projects(); }
+    public View workspace() { return work.workspace(); }
+    public View files() { return work.files(); }
+
+    public View chat(String entry) {
+        work.suspend();
+        boolean voice = entry.equals("voice");
+        if (currentChat == null) currentChat = new ChatScreen(chatDraft);
+        if (!entry.equals("resume")) currentChat.setMode(entry.equals("dev"), false);
+        if (!nextDraft.isEmpty()) {
+            currentChat.draft.setText(nextDraft);
+            currentChat.draft.setSelection(currentChat.draft.length());
+            nextDraft = "";
+        }
+        if (messages.isEmpty() && !activeSession.isEmpty() && !sending) readHistory(false);
+        if (overview == null) overview(false);
+        ChatScreen screen = currentChat;
+        if (voice) screen.shell.post(screen::dictation);
+        if (!devMode && activeSession.isEmpty() && !sending && !checkedPersonalHistory) {
+            checkedPersonalHistory = true;
+            resumeLatestSession(false);
+        }
+        return screen.shell;
+    }
+
+    void openTerminal(JSONObject process) {
+        if (currentChat == null || !currentChat.shell.isAttachedToWindow()) host.navigate("resume");
+        if (currentChat == null) return;
+        if (!devMode) currentChat.setMode(true, true);
+        currentChat.dev.showProcess(process);
+        currentChat.setTab(2, true);
+    }
+
+    void chatForProject(JSONObject project) {
+        if (currentChat != null) currentChat.setMode(true, false);
+        else devMode = true;
+        String id = project.optString("id");
+        switchChat(id, prefs.getString("chat:" + id, ""));
+        projectWorkspace = project.optString("root");
+        projectPath = project.optString("path");
+        if (currentChat != null) currentChat.updateFolder();
+        host.navigate("dev");
+    }
+
+    void prepareChat(String draft) {
+        nextDraft = draft;
+        host.navigate("chat");
+    }
+
+    OrbitAssistantViewVisual.Backdrop backdrop() {
+        return ui.new Backdrop();
+    }
+
+    LinearLayout columnOver(FrameLayout shell) {
+        LinearLayout frame = ui.column();
+        shell.addView(frame, new FrameLayout.LayoutParams(MATCH, MATCH));
+        return frame;
+    }
+
+    LinearLayout top(String title, String caption, boolean spark, Runnable back, Runnable search, Runnable settings) {
+        LinearLayout row = ui.row();
+        row.setPadding(ui.dp(7), ui.dp(1), ui.dp(7), 0);
+        ui.add(row, ui.iconButton("back", "Voltar", 16, back), 40, 43);
+        if (spark) {
+            ui.add(row, ui.icon("ai", 16, ACCENT), 25, 36);
+            ui.gap(row, 4);
+        }
+        LinearLayout heading = ui.column();
+        ui.add(heading, ui.title(title, 15), MATCH, WRAP);
+        if (!caption.isEmpty()) {
+            ui.gap(heading, 4);
+            ui.add(heading, ui.text(caption, 10, MUTED), MATCH, WRAP);
+        }
+        ui.flex(row, heading);
+        if (search != null) ui.add(row, ui.iconButton("search", "Pesquisar", 17, search), 39, 43);
+        if (settings != null) ui.add(row, ui.iconButton("dots", "Mais opções", 18, settings), 35, 43);
+        return row;
+    }
+
+    void request(String action, JSONObject payload, Consumer<JSONObject> success, Consumer<String> failure) {
+        host.request(action, payload, new Result() {
+            @Override public void success(JSONObject result) {
+                activity.runOnUiThread(() -> {
+                    if (!activity.isFinishing() && !activity.isDestroyed()) {
+                        success.accept(result);
+                    }
+                });
+            }
+
+            @Override public void failure(String error) {
+                activity.runOnUiThread(() -> {
+                    if (!activity.isFinishing() && !activity.isDestroyed()) failure.accept(error);
+                });
+            }
+        });
+    }
+
+    void request(String action, JSONObject payload, Consumer<JSONObject> success) {
+        request(action, payload, success, this::toast);
+    }
+
+    void toast(String text) {
+        if (text != null && !text.trim().isEmpty()) Toast.makeText(activity, text, Toast.LENGTH_LONG).show();
+    }
+
+    private void overview(boolean force) {
+        if (gettingOverview || (!force && System.currentTimeMillis() - lastOverview < 7000)) return;
+        gettingOverview = true;
+        request("overview", json(), result -> {
+            gettingOverview = false;
+            overviewError = "";
+            overview = result;
+            lastOverview = System.currentTimeMillis();
+            drawHome();
+            if (currentChat != null) currentChat.updateStatus();
+        }, error -> {
+            gettingOverview = false;
+            overviewError = error == null ? "O servidor está indisponível." : error;
+            lastOverview = System.currentTimeMillis();
+            drawHome();
+            if (currentChat != null) currentChat.updateStatus();
+        });
+    }
+
+    String status() {
+        if (!overviewError.isEmpty()) return "Indisponível";
+        if (overview == null) return "Conectando";
+        return overview.optBoolean("online") ? "Online" : "Indisponível";
+    }
+
+    int statusColor() { return MUTED; }
+
+    private void drawHome() {
+        if (homeCard == null) return;
+        boolean active = sending;
+        if (homeCard.getChildCount() > 0 && homeRenderedActive == active && homeStatusText != null) {
+            updateHomeDynamic();
+            return;
+        }
+        if (homeCard.getChildCount() > 0) ui.expand(homeCard);
+        homeRenderedActive = active;
+        homeCard.removeCallbacks(homeTicker);
+        homeCard.removeAllViews();
+        ui.padding(homeCard, 14, 12);
+
+        LinearLayout header = ui.row();
+        homeAvatar = ui.icon("ai", 14, 0xffffffff);
+        homeAvatar.setBackground(ui.background(0xff2a2d32, 50, 0xffffffff));
+        ui.add(header, homeAvatar, 28, 28);
+        ui.gap(header, 8);
+        ui.add(header, ui.title("Órbita IDE", 14), WRAP, WRAP);
+        ui.gap(header, 6);
+        homeStatusText = ui.text("", 11, 0xff8e949a);
+        ui.single(homeStatusText);
+        ui.flex(header, homeStatusText);
+        if (active) {
+            homeActionBtn = ui.title("Parar", 11);
+            homeActionBtn.setGravity(Gravity.CENTER);
+            homeActionBtn.setTextColor(0xffd0d4d8);
+            ui.padding(homeActionBtn, 12, 0);
+            ui.clickable(homeActionBtn, 0xff25282c, 20, 0xff3a3e44, this::cancelFromHome);
+            ui.tactile(homeActionBtn);
+            ui.add(header, homeActionBtn, WRAP, 26);
+        } else {
+            homeActionBtn = null;
+            ui.add(header, ui.iconButton("dots_h", "Opções da Órbita", 17,
+                    () -> ui.choose("Órbita IDE", new String[]{"Conta e modelo", "Configurações"},
+                            index -> host.navigate(index == 0 ? "accounts" : "assistant.settings"))), 31, 28);
+        }
+        ui.add(homeCard, header, MATCH, 30);
+
+        if (active) {
+            ui.add(homeCard, new View(activity), 1, 10);
+            homeStatusBox = ui.boxed(12);
+            homeStatusBox.setBackground(ui.background(0xe6141618, 12, 0xff2a2d32));
+            ui.padding(homeStatusBox, 12, 10);
+            homeStatusBox.setOnClickListener(v -> host.navigate(devMode ? "dev" : "chat"));
+
+            LinearLayout statusRow = ui.row();
+            ui.gap(statusRow, 10);
+
+            LinearLayout textCol = ui.boxed(0);
+            homeStepTitle = ui.text("", 13, 0xffe0e4e8);
+            ui.single(homeStepTitle);
+            ui.add(textCol, homeStepTitle, MATCH, WRAP);
+            ui.add(textCol, new View(activity), 1, 2);
+            homeStepSubtitle = ui.text("", 11, 0xff8e949a);
+            ui.single(homeStepSubtitle);
+            ui.add(textCol, homeStepSubtitle, MATCH, WRAP);
+            ui.flex(statusRow, textCol);
+            ui.add(homeStatusBox, statusRow, MATCH, WRAP);
+
+            ui.add(homeStatusBox, new View(activity), 1, 10);
+            ui.add(homeCard, homeStatusBox, MATCH, WRAP);
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                homeAvatar.animate().scaleX(1.06f).scaleY(1.06f).setDuration(650)
+                        .withEndAction(() -> {
+                            if (homeAvatar != null) homeAvatar.animate().scaleX(1f).scaleY(1f).setDuration(650).start();
+                        }).start();
+            }
+            homeCard.postDelayed(homeTicker, 1000);
+        } else {
+            homeStatusBox = null;
+            homeStepTitle = null;
+            homeStepSubtitle = null;
+        }
+
+        ui.add(homeCard, new View(activity), 1, 10);
+        LinearLayout buttons = ui.row();
+        String[] labels = {"Chat", "Voz", "Dev"};
+        String[] glyphs = {"message", "mic", "code"};
+        String[] routes = {"chat", "voice", "dev"};
+        for (int i = 0; i < labels.length; i++) {
+            if (i > 0) ui.gap(buttons, 8);
+            String route = routes[i];
+            boolean primary = i == 0;
+            TextView button = ui.pill(labels[i], glyphs[i], primary, () -> host.navigate(route));
+            button.setTextColor(primary ? 0xff121417 : 0xffd0d4d8);
+            android.graphics.drawable.Drawable icon = button.getCompoundDrawablesRelative()[0];
+            if (icon != null) {
+                icon.setTint(primary ? 0xff121417 : 0xffd0d4d8);
+                SpannableStringBuilder caption = new SpannableStringBuilder("  " + labels[i]);
+                caption.setSpan(new android.text.style.ImageSpan(icon, android.text.style.ImageSpan.ALIGN_BOTTOM),
+                        0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                button.setCompoundDrawablesRelative(null, null, null, null);
+                button.setText(caption);
+            }
+            button.setBackground(ui.ripple(primary ? 0xffffffff : 0xff222529, 20, primary ? 0 : 0xff35393e));
+            buttons.addView(button, new LinearLayout.LayoutParams(0, ui.dp(34), 1));
+        }
+        ui.add(homeCard, buttons, MATCH, 34);
+        updateHomeDynamic();
+    }
+
+    private void updateHomeDynamic() {
+        if (homeStatusText == null) return;
+        if (!sending) {
+            homeStatusText.setText("•  " + status());
+            return;
+        }
+        long elapsed = runStartedAt > 0 ? Math.max(0L, (System.currentTimeMillis() - runStartedAt) / 1000L) : 0L;
+        homeStatusText.setText(cancelRequested ? "•  Parando…" : "•  Executando... · " + elapsed + "s");
+        if (homeStepTitle != null) {
+            JSONObject latest = executionEvents.isEmpty() ? null : executionEvents.get(executionEvents.size() - 1);
+            String state = chatProgress == null ? "" : chatProgress.optString("state");
+            String title;
+            if (cancelRequested) title = "Interrompendo execução…";
+            else if ("waiting_for_approval".equals(state)) title = "Aguardando sua aprovação";
+            else {
+                String activeTodo = activeTodoForm();
+                if (!activeTodo.isEmpty()) title = activeTodo;
+                else if (latest != null) title = executionLabel(latest);
+                else if (chatProgress != null && chatProgress.optBoolean("searching")) title = "Pesquisando na web…";
+                else if (chatProgress != null && chatProgress.optBoolean("generating_image")) title = "Gerando imagem…";
+                else title = "Processando resposta…";
+            }
+            homeStepTitle.setText(title);
+        }
+        if (homeStepSubtitle != null) {
+            int done = 0;
+            for (JSONObject ev : executionEvents) if (executionStepCompleted(ev)) done++;
+            String where = !focusPath.isEmpty() ? focusPath : (!focusWorkspace.isEmpty() ? focusWorkspace : "~/orbita");
+            String steps = done == 1 ? "1 etapa concluída" : done + " etapas concluídas";
+            homeStepSubtitle.setText(where + " · " + steps);
+        }
+    }
+
+    private void cancelFromHome() {
+        if (!sending || cancelRequested) return;
+        cancelRequested = true;
+        updateHomeDynamic();
+        if (!pendingChatId.isEmpty()) {
+            request("chat.cancel", json("id", pendingChatId), answer -> {
+                if (answer.optBoolean("cancelled")) toast("Execução interrompida.");
+            }, error -> {
+                cancelRequested = false;
+                updateHomeDynamic();
+                toast(error);
+            });
+        }
+    }
+
+    private void rememberFolder(JSONObject session) {
+        focusPath = session.optString("focus_path", "");
+        focusWorkspace = session.optString("focus_workspace", "");
+        if (!focusPath.isEmpty() && !focusWorkspace.isEmpty()) {
+            prefs.edit().putString("devPath", focusPath).putString("devWorkspace", focusWorkspace)
+                    .putString("devScopeSession", activeSession).apply();
+        }
+    }
+
+    private void switchChat(String project, String session) {
+        if (currentChat != null && !loadingChat)
+            chatScroll.put(currentDraftKey, currentChat.scroll.getScrollY());
+        if (!activeSession.isEmpty() && !messages.isEmpty() && !loadingChat) {
+            ArrayList<Message> saved = new ArrayList<>(messages);
+            saved.remove(pendingResponse);
+            cachedMessages.put(activeSession, saved);
+            if (cachedMessages.size() > 12) cachedMessages.remove(cachedMessages.keySet().iterator().next());
+        }
+        drafts.remove(currentDraftKey);
+        if (!chatDraft.isEmpty()) drafts.put(currentDraftKey, chatDraft);
+        if (drafts.size() > 20) drafts.remove(drafts.keySet().iterator().next());
+        sending = false;
+        cancelRequested = false;
+        pendingResponse = null;
+        pendingChatId = "";
+        if (!activeSession.isEmpty() && (!focusWorkspace.isEmpty() || !projectWorkspace.isEmpty()))
+            savedScopes.put(activeSession, json("project", chatProject, "workspace", projectWorkspace,
+                    "path", projectPath, "focus_workspace", focusWorkspace, "focus_path", focusPath));
+        chatGeneration++;
+        projectWorkspace = "";
+        projectPath = "";
+        chatProject = project;
+        focusPath = "";
+        focusWorkspace = "";
+        focusChanging = false;
+        activeSession = session;
+        if (devMode && !session.isEmpty()) {
+            JSONObject saved = savedScopes.get(session);
+            if (saved != null) {
+                chatProject = saved.optString("project", project);
+                projectWorkspace = saved.optString("workspace");
+                projectPath = saved.optString("path");
+                rememberFolder(saved);
+            } else if (session.equals(prefs.getString("devScopeSession", ""))) {
+                focusPath = prefs.getString("devPath", "");
+                focusWorkspace = prefs.getString("devWorkspace", "");
+            }
+        }
+        currentDraftKey = session.isEmpty() ? (devMode ? "dev:" + project : "chat") : session;
+        executionEvents.clear();
+        currentTodos = new JSONArray();
+        chatCancelled = false;
+        subagents = new JSONArray();
+        executionAnchor = null;
+        executionSequence = 0;
+        executionExpanded = expandedActivity.contains(session);
+        chatError = "";
+        chatProgress = null;
+        sessionUsage = null;
+        lastTerminal = null;
+        chatDraft = drafts.getOrDefault(currentDraftKey, "");
+        recoverablePrompt = "";
+        unsentFingerprint = "";
+        unsentRequestId = "";
+        clearedDraft = "";
+        lastSearch = "";
+        messages.clear();
+        if (cachedMessages.containsKey(session)) messages.addAll(cachedMessages.get(session));
+        loadingChat = false;
+        rememberSession();
+        if (currentChat != null) {
+            currentChat.editingMessage = null;
+            currentChat.draft.setText(chatDraft);
+            currentChat.draft.setSelection(currentChat.draft.length());
+            currentChat.updateContextPill();
+            renderSessionScroll();
+        }
+        if (!session.isEmpty()) readHistory(true);
+        else refreshUsage();
+    }
+
+    private void renderSessionScroll() {
+        if (currentChat == null) return;
+        Integer position = chatScroll.get(currentDraftKey);
+        currentChat.render(position == null);
+        long generation = chatGeneration;
+        if (position != null) currentChat.scroll.post(() -> {
+            if (generation == chatGeneration) currentChat.scroll.scrollTo(0, position);
+        });
+    }
+
+    private String draftKey() { return chatProject + "\n" + activeSession; }
+
+    private void rememberSession() {
+        SharedPreferences.Editor editor = prefs.edit().putString(modePreference(), activeSession);
+        if (!chatProject.isEmpty()) editor.putString("chat:" + chatProject, activeSession);
+        editor.apply();
+    }
+
+    private void resumeLatestSession(boolean development) {
+        long generation = chatGeneration;
+        request("chat.sessions", json("type", development ? "dev" : "chat"), result -> {
+            if (generation != chatGeneration || devMode != development || !activeSession.isEmpty() || sending || focusChanging) return;
+            JSONArray sessions = array(result, "items");
+            JSONObject session = sessions.optJSONObject(0);
+            String previousPath = prefs.getString("devPath", "");
+            for (int i = 0; development && !previousPath.isEmpty() && i < sessions.length(); i++) {
+                JSONObject option = sessions.optJSONObject(i);
+                if (option != null && previousPath.equals(option.optString("folderPath"))) {
+                    session = option;
+                    break;
+                }
+            }
+            if (session != null) switchChat(session.isNull("project_id") ? "" : session.optString("project_id"), session.optString("id"));
+        }, error -> { });
+    }
+
+    private void readHistory(boolean force) {
+        if (loadingChat || sending || activeSession.isEmpty() || (!force && !messages.isEmpty())) return;
+        loadingChat = true;
+        long generation = chatGeneration;
+        if (currentChat != null) currentChat.updateComposer();
+        request("chat.history", json("session_id", activeSession, "limit", 100), response -> {
+            if (generation != chatGeneration) return;
+            loadingChat = false;
+            chatError = "";
+            JSONObject session = object(response, "session");
+            if (!session.optString("type", devMode ? "dev" : "chat").equals(devMode ? "dev" : "chat")) {
+                switchChat("", "");
+                if (!devMode) resumeLatestSession(false);
+                return;
+            }
+            if (devMode) {
+                if (!session.isNull("project_id")) {
+                    chatProject = session.optString("project_id");
+                    String project = chatProject;
+                    request("projects.get", json("id", project), detail -> {
+                        if (generation != chatGeneration) return;
+                        JSONObject selected = detail.optJSONObject("project");
+                        if (selected == null) selected = detail;
+                        projectWorkspace = selected.optString("root");
+                        projectPath = selected.optString("path");
+                        if (currentChat != null) currentChat.updateFolder();
+                    }, error -> { });
+                }
+                rememberFolder(session);
+            }
+            JSONObject usage = response.optJSONObject("usage");
+            if (usage != null) {
+                sessionUsage = usage;
+                if (currentChat != null) currentChat.updateContextPill();
+            }
+            messages.clear();
+            JSONArray items = array(response, "items");
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                String text = item.optString("text");
+                String role = item.optString("role");
+                if (!text.isEmpty() && (role.equals("assistant") || role.equals("user"))) {
+                    Message message = new Message(text, role.equals("user"), item.optLong("created_at"), item.optString("id"));
+                    message.grounding = item.optJSONObject("grounding");
+                    message.remoteImages = item.optJSONArray(role.equals("user") ? "images" : "generated_images");
+                    message.memories = item.optJSONObject("memories");
+                    message.canUndo = item.optBoolean("can_undo");
+                    messages.add(message);
+                }
+            }
+            String activeJob = response.isNull("active_job_id") ? "" : response.optString("active_job_id");
+            if (!activeJob.isEmpty()) resumeChat(activeJob);
+            else if (!response.isNull("latest_job_id")) {
+                String job = response.optString("latest_job_id");
+                request("chat.poll", json("id", job), latest -> {
+                    if (generation != chatGeneration || sending) return;
+                    subagents = array(latest, "subagents");
+                    chatCancelled = isCancelledChat(latest);
+                    lastTerminal = latest.optJSONObject("terminal");
+                    consumeExecution(latest.optJSONArray("events"));
+                    for (Message message : messages) {
+                        if ((job + "-u").equals(message.id)) executionAnchor = message;
+                    }
+                    String state = latest.optString("state");
+                    if (executionAnchor != null && (state.equals("failed") || state.equals("interrupted"))) {
+                        recoverablePrompt = executionAnchor.text;
+                        chatError = latest.isNull("error") || latest.optString("error").isEmpty()
+                                ? "Não foi possível obter a resposta." : latest.optString("error");
+                    }
+                    if (currentChat != null) currentChat.render(false);
+                }, error -> { });
+            }
+            renderSessionScroll();
+        }, error -> {
+            if (generation != chatGeneration) return;
+            loadingChat = false;
+            chatError = error;
+            if (currentChat != null) currentChat.render();
+        });
+    }
+
+    void chatAccessSettings() {
+        String[] labels = {"Só conversa", "Pedir aprovação", "Automático"};
+        String[] modes = {"off", "manual", "automatic"};
+        String current = prefs.getString("chatAccess", "off");
+        for (int i = 0; i < labels.length; i++) if (current.equals(modes[i])) labels[i] += "  ✓";
+        ui.choose("Acesso do chat aos arquivos", labels, new String[]{"message", "check", "ai"}, index -> {
+            Runnable save = () -> {
+                prefs.edit().putString("chatAccess", modes[index]).apply();
+                toast("Acesso do chat atualizado.");
+            };
+            if (index == 0) save.run();
+            else ui.confirm(index == 1 ? "Pedir aprovação" : "Execução automática",
+                    "Vincule um projeto e autorize o envio de resultados ao modelo nas permissões do projeto. "
+                            + "A conta e o modelo escolhidos recebem apenas os dados autorizados. Edições, builds e testes exigem aprovação.",
+                    "Ativar", save);
+        });
+    }
+
+    void openMemorySettings() {
+        if (devMode && !activeSession.isEmpty()) {
+            String session = activeSession;
+            ui.choose("Memória (Órbita Memory)", new String[]{"Pessoal", "Pasta do projeto"}, index -> {
+                if (index == 0) memory.open("", "Memória pessoal", null);
+                else memory.open(session, "Memória do projeto", null);
+            });
+        } else memory.open("", "Memória pessoal", null);
+    }
+
+    void attachPreview(android.graphics.Bitmap bitmap) {
+        if (currentChat == null) return;
+        currentChat.setMode(true, true);
+        currentChat.setTab(0, true);
+        ChatScreen screen = currentChat;
+        long generation = chatGeneration;
+        images.capture(bitmap, screen.imageCallback());
+        screen.shell.postDelayed(() -> {
+            if (currentChat == screen && generation == chatGeneration && screen.shell.isAttachedToWindow()) screen.focusDraft();
+        }, 200);
+    }
+
+    private void send(String message) {
+        send(message, java.util.Collections.emptyList(), null);
+    }
+
+    private void send(String message, java.util.List<OrbitAssistantImages.Item> attachments, Message anchor) {
+        if (sending || loadingChat || focusChanging || (message.trim().isEmpty() && attachments.isEmpty())) return;
+        if (devMode && focusWorkspace.isEmpty() && projectWorkspace.isEmpty()) {
+            toast("Escolha a pasta do projeto antes de enviar.");
+            return;
+        }
+        chatError = "";
+        chatProgress = null;
+        lastTerminal = null;
+        executionEvents.clear();
+        currentTodos = new JSONArray();
+        chatCancelled = false;
+        subagents = new JSONArray();
+        executionAnchor = null;
+        executionSequence = 0;
+        executionExpanded = false;
+        expandedActivity.remove(activeSession);
+        recoverablePrompt = "";
+        cancelRequested = false;
+        sending = true;
+        runStartedAt = System.currentTimeMillis();
+        pendingChatId = "";
+        drawHome();
+        long now = System.currentTimeMillis() / 1000L;
+        String submitted = message.trim().isEmpty() ? "Analise as imagens anexadas." : message.trim();
+        Message user = new Message(submitted, true, now, "");
+        user.localImages.addAll(attachments);
+        Message response = new Message("", false, now, "");
+        Message last = messages.isEmpty() ? null : messages.get(messages.size() - 1);
+        boolean retry = anchor == null && last != null && last.mine && !last.id.isEmpty() && last.text.equals(submitted);
+        if (!retry) {
+            messages.add(user);
+            messages.add(response);
+        }
+        pendingResponse = response;
+        executionAnchor = retry ? last : user;
+        if (currentChat != null && anchor == null) {
+            currentChat.render();
+            if (!retry) ui.chatArrival(currentChat.messageRows.get(user));
+        }
+        JSONObject payload = json("text", submitted, "access", devMode ? "manual" : "off", "type", devMode ? "dev" : "chat",
+                "web_search", prefs.getBoolean("webSearch", false));
+        if (!attachments.isEmpty()) {
+            JSONArray encoded = new JSONArray();
+            for (OrbitAssistantImages.Item item : attachments) encoded.put(item.payload());
+            put(payload, "images", encoded);
+        }
+        if (anchor != null) put(payload, "rewind_id", anchor.id);
+        if (retry) put(payload, "retry_id", last.id);
+        if (!activeSession.isEmpty()) put(payload, "session_id", activeSession);
+        if (!chatProject.isEmpty()) put(payload, "project_id", chatProject);
+        String fingerprint = payload.toString();
+        if (!fingerprint.equals(unsentFingerprint) || unsentRequestId.isEmpty()) {
+            unsentFingerprint = fingerprint;
+            unsentRequestId = java.util.UUID.randomUUID().toString();
+        }
+        put(payload, "request_id", unsentRequestId);
+        host.stream(anchor == null ? "chat" : "chat.rewind", payload, chatCallbacks(user, response, submitted, anchor));
+    }
+
+    private void resumeChat(String id) {
+        Message user = null;
+        for (Message item : messages) {
+            if (item.mine && (id + "-u").equals(item.id)) user = item;
+        }
+        if (user == null) return;
+        sending = true;
+        runStartedAt = System.currentTimeMillis();
+        pendingChatId = id;
+        drawHome();
+        cancelRequested = false;
+        chatProgress = null;
+        executionEvents.clear();
+        currentTodos = new JSONArray();
+        chatCancelled = false;
+        subagents = new JSONArray();
+        executionSequence = 0;
+        executionAnchor = user;
+        Message response = new Message("", false, user.at, id + "-a");
+        pendingResponse = response;
+        messages.add(response);
+        host.stream("chat.poll", json("id", id), chatCallbacks(user, response, user.text, null));
+    }
+
+    private Stream chatCallbacks(Message user, Message response, String submitted, Message anchor) {
+        long generation = chatGeneration;
+        String preference = modePreference();
+        return new Stream() {
+            @Override public void started(JSONObject result) {
+                activity.runOnUiThread(() -> {
+                    if (activity.isDestroyed()) return;
+                    if (generation != chatGeneration) {
+                        String detached = result.optString("session_id");
+                        if (!detached.isEmpty() && prefs.getString(preference, "").isEmpty())
+                            prefs.edit().putString(preference, detached).apply();
+                        return;
+                    }
+                    pendingChatId = result.optString("id");
+                    if (!pendingChatId.isEmpty()) {
+                        unsentFingerprint = "";
+                        unsentRequestId = "";
+                        user.id = pendingChatId + "-u";
+                        response.id = pendingChatId + "-a";
+                    }
+                    acceptSession(result);
+                    user.remoteImages = array(result, "images");
+                    if (anchor != null) applyRewind(anchor, user, response);
+                    if (!messages.contains(user)) {
+                        String replaced = result.optString("replaces_message_id");
+                        messages.removeIf(message -> message.id.equals(user.id)
+                                || (!replaced.isEmpty() && message.id.equals(replaced)));
+                        messages.add(user);
+                        messages.add(response);
+                        executionAnchor = user;
+                        if (currentChat != null) currentChat.render();
+                    }
+                    if (currentChat != null) currentChat.updateComposer();
+                });
+            }
+
+            @Override public void progress(JSONObject result) {
+                activity.runOnUiThread(() -> {
+                    if (activity.isDestroyed() || generation != chatGeneration || !sending) return;
+                    JSONObject previously = chatProgress;
+                    chatProgress = result;
+                    JSONObject liveUsage = result.optJSONObject("usage");
+                    if (liveUsage != null) {
+                        sessionUsage = liveUsage;
+                        if (currentChat != null) currentChat.updateContextPill();
+                    }
+                    if (!cancelRequested && result.has("stream_text")) {
+                        String streamed = result.optString("stream_text");
+                        if (!streamed.equals(response.text)) {
+                            response.text = streamed;
+                            if (currentChat != null) currentChat.delta(response);
+                        }
+                    }
+                    JSONArray gen = result.optJSONArray("generated_images");
+                    if (gen != null && gen.length() > 0) response.remoteImages = gen;
+                    if (currentChat != null) currentChat.updateThinking();
+                    if (result.optJSONObject("terminal") != null) lastTerminal = result.optJSONObject("terminal");
+                    boolean updated = consumeExecution(result.optJSONArray("events"));
+                    JSONArray nextSubagents = array(result, "subagents");
+                    updated |= !subagents.toString().equals(nextSubagents.toString());
+                    subagents = nextSubagents;
+                    boolean changed = !controlState(previously).equals(controlState(chatProgress));
+                    if (updated || changed) drawHome();
+                    if (currentChat != null && (updated || changed)) {
+                        if (!devMode && updated && hasChatToolActivity() && currentChat.execution.getParent() == null)
+                            currentChat.render(currentChat.nearEnd());
+                        else currentChat.drawExecution();
+                    }
+                    if (currentChat != null && changed) {
+                        boolean follow = currentChat.nearEnd();
+                        currentChat.updateControl();
+                        if (follow) currentChat.scrollToEnd();
+                    }
+                });
+            }
+
+            @Override public void delta(String text) {
+                activity.runOnUiThread(() -> {
+                    if (activity.isDestroyed() || generation != chatGeneration || !sending || cancelRequested || text == null) return;
+                    if (chatProgress != null && chatProgress.has("stream_text")) return;
+                    response.text += text;
+                    if (currentChat != null) currentChat.delta(response);
+                });
+            }
+
+            @Override public void success(JSONObject result) {
+                activity.runOnUiThread(() -> {
+                    if (activity.isDestroyed() || generation != chatGeneration) return;
+                    acceptSession(result);
+                    JSONObject finalUsage = result.optJSONObject("usage");
+                    if (finalUsage != null) sessionUsage = finalUsage;
+                    if (result.optJSONObject("terminal") != null) lastTerminal = result.optJSONObject("terminal");
+                    consumeExecution(result.optJSONArray("events"));
+                    subagents = array(result, "subagents");
+                    String finalText = result.isNull("text") ? "" : result.optString("text");
+                    response.text = finalText;
+                    response.grounding = result.optJSONObject("grounding");
+                    response.remoteImages = result.optJSONArray("generated_images");
+                    response.memories = result.optJSONObject("memories");
+                    response.canUndo = result.optBoolean("can_undo");
+                    if (response.text.isEmpty() && (response.remoteImages == null || response.remoteImages.length() == 0))
+                        messages.remove(response);
+                    chatCancelled = isCancelledChat(result);
+                    if (chatCancelled && finalText.isEmpty()) chatError = "Solicitação interrompida.";
+                    if ("rejected".equals(result.optString("state"))) chatError = "A operação local foi recusada.";
+                    sending = false;
+                    pendingResponse = null;
+                    chatProgress = null;
+                    pendingChatId = "";
+                    drawHome();
+                    if (currentChat != null) currentChat.finishResponse(response);
+                    if (!chatCancelled && !response.id.isEmpty() && !response.text.isEmpty())
+                        refreshMemory(response, generation, 0);
+                });
+            }
+
+            @Override public void failure(String error) {
+                activity.runOnUiThread(() -> {
+                    if (activity.isDestroyed() || generation != chatGeneration) return;
+                    messages.remove(response);
+                    if (user.id.isEmpty()) {
+                        messages.remove(user);
+                        if (!user.localImages.isEmpty())
+                            attachmentDrafts.computeIfAbsent(currentDraftKey, ignored -> new ArrayList<>()).addAll(user.localImages);
+                    }
+                    recoverablePrompt = submitted;
+                    sending = false;
+                    pendingResponse = null;
+                    chatProgress = null;
+                    pendingChatId = "";
+                    drawHome();
+                    chatError = error == null || error.trim().isEmpty() ? "Não foi possível obter a resposta." : error;
+                    if (currentChat != null) currentChat.finishResponse(response);
+                });
+            }
+        };
+    }
+
+    private static boolean isCancelledChat(JSONObject result) {
+        String state = result.optString("state");
+        return state.equals("cancelled") || state.equals("canceled");
+    }
+
+    private void applyRewind(Message anchor, Message user, Message response) {
+        int position = messages.indexOf(anchor);
+        if (position < 0) return;
+        ArrayList<Message> discarded = new ArrayList<>(messages.subList(position, messages.size()));
+        discarded.remove(user);
+        discarded.remove(response);
+        long generation = chatGeneration;
+        if (currentChat != null) currentChat.animateDiscard(discarded);
+        messages.removeAll(discarded);
+        if (devMode && currentChat != null) {
+            currentChat.dev.refreshFilesAndGit();
+            toast("Arquivos restaurados para este ponto");
+        }
+        if (currentChat != null) currentChat.shell.postDelayed(() -> {
+            if (generation == chatGeneration && sending) currentChat.render();
+        }, android.animation.ValueAnimator.areAnimatorsEnabled() ? 160 : 0);
+    }
+
+    private void refreshUsage() {
+        long generation = chatGeneration;
+        JSONObject payload = json("scope", devMode ? "dev" : "chat");
+        if (!activeSession.isEmpty()) put(payload, "session_id", activeSession);
+        request("chat.usage", payload, result -> {
+            if (generation != chatGeneration) return;
+            sessionUsage = result;
+            if (currentChat != null) currentChat.updateContextPill();
+        }, error -> { });
+    }
+
+    private void refreshMemory(Message response, long generation, int attempt) {
+        if (currentChat == null || attempt >= 3) return;
+        currentChat.shell.postDelayed(() -> {
+            if (generation != chatGeneration || response.id.isEmpty() || !messages.contains(response)) return;
+            request("chat.poll", json("id", response.id.substring(0, response.id.length() - 2)), result -> {
+                if (generation != chatGeneration || !messages.contains(response)) return;
+                JSONObject memoryStatus = result.optJSONObject("memories");
+                String previous = response.memories == null ? "" : response.memories.toString();
+                if (memoryStatus != null && !memoryStatus.toString().equals(previous)) {
+                    response.memories = memoryStatus;
+                    currentChat.pulseMemory = response;
+                    currentChat.render(currentChat.nearEnd());
+                    currentChat.pulseMemory = null;
+                }
+                if (memoryStatus == null || !memoryStatus.has("saved")) refreshMemory(response, generation, attempt + 1);
+            }, error -> { });
+        }, attempt == 0 ? 500 : 1200);
+    }
+
+    private boolean consumeExecution(JSONArray events) {
+        boolean changed = false;
+        for (int i = 0; events != null && i < events.length(); i++) {
+            JSONObject event = events.optJSONObject(i);
+            if (event == null || event.optLong("seq") <= executionSequence) continue;
+            executionSequence = event.optLong("seq");
+            String type = event.optString("type");
+            if (type.equals("account.switched") && currentChat != null) currentChat.showAccountSwitch(event.optString("text"));
+            if (type.equals("usage")) {
+                try {
+                    sessionUsage = new JSONObject(event.optString("text"));
+                    if (currentChat != null) currentChat.updateContextPill();
+                } catch (JSONException ignored) {}
+                continue;
+            }
+            if (type.equals("todo.updated")) {
+                try {
+                    JSONObject parsed = new JSONObject(event.optString("text"));
+                    currentTodos = array(parsed, "todos");
+                    changed = true;
+                } catch (JSONException ignored) {}
+                continue;
+            }
+            if (!type.startsWith("tool.") && !type.startsWith("subagent.") && !type.startsWith("workspace.") && !type.equals("workspace") && !type.equals("approval.auto")) continue;
+            JSONObject tool = toolDetail(event);
+            int previous = -1;
+            if (tool != null) {
+                for (int row = executionEvents.size() - 1; row >= 0; row--) {
+                    JSONObject earlier = toolDetail(executionEvents.get(row));
+                    if (earlier != null && earlier.optString("id").equals(tool.optString("id"))) {
+                        previous = row;
+                        break;
+                    }
+                }
+            }
+            if (previous >= 0) executionEvents.set(previous, event);
+            else executionEvents.add(event);
+            changed = true;
+        }
+        return changed;
+    }
+
+    private boolean hasChatToolActivity() {
+        for (JSONObject event : executionEvents) {
+            JSONObject tool = toolDetail(event);
+            if (tool == null) continue;
+            String name = tool.optString("name");
+            if (name.startsWith("mcp_") || name.startsWith("memory_") || name.startsWith("termux_")
+                    || name.equals("generate_image") || name.equals("run_terminal")
+                    || name.equals("web_fetch") || name.equals("todo_write") || name.startsWith("cron_")
+                    || name.equals("push_notification") || name.endsWith("_worktree")
+                    || name.equals("list_files") || name.equals("read_file") || name.equals("search_files"))
+                return true;
+        }
+        return currentTodos != null && currentTodos.length() > 0;
+    }
+
+    private String activeTodoForm() {
+        for (int i = 0; currentTodos != null && i < currentTodos.length(); i++) {
+            JSONObject item = currentTodos.optJSONObject(i);
+            if (item != null && "in_progress".equals(item.optString("status"))) {
+                String active = item.optString("activeForm").trim();
+                return active.isEmpty() ? item.optString("content").trim() : active;
+            }
+        }
+        return "";
+    }
+
+    private static JSONObject toolDetail(JSONObject event) {
+        if (event == null || !event.optString("type").startsWith("tool.")) return null;
+        try { return new JSONObject(event.optString("text")); }
+        catch (JSONException ignored) { return null; }
+    }
+
+    private static String toolLabel(JSONObject detail) {
+        String target = detail.optString("target");
+        boolean done = detail.optString("state").equals("completed");
+        String verb;
+        switch (detail.optString("name")) {
+            case "delete_file": verb = done ? "Apagou" : "Apagando"; break;
+            case "memory_recall": verb = done ? "Consultou a memória" : "Consultando a memória"; break;
+            case "memory_store": verb = done ? "Guardou uma memória" : "Guardando memória"; break;
+            case "mcp_tools": verb = done ? "Listou ferramentas MCP" : "Listando ferramentas MCP"; break;
+            case "mcp_call": verb = done ? "Usou ferramenta MCP" : "Chamando ferramenta MCP"; break;
+            case "termux_ls": verb = done ? "Listou pasta" : "Listando pasta"; break;
+            case "termux_read": verb = done ? "Leu arquivo" : "Lendo arquivo"; break;
+            case "termux_find": verb = done ? "Procurou no Termux" : "Procurando no Termux"; break;
+            case "termux_shell": verb = done ? "Executou no Termux" : "Executando no Termux"; break;
+            case "create_file": verb = done ? "Criou" : "Criando"; break;
+            case "write_file": verb = done ? "Gravou" : "Gravando"; break;
+            case "edit_file":
+            case "edit_files": verb = done ? "Editou" : "Editando"; break;
+            case "read_file": verb = done ? "Leu" : "Lendo"; break;
+            case "list_files": verb = done ? "Listou" : "Listando"; break;
+            case "search_web": verb = done ? "Pesquisou na web" : "Pesquisando na web"; break;
+            case "web_fetch": verb = done ? "Leu página" : "Lendo página"; break;
+            case "todo_write": verb = done ? "Atualizou plano" : "Atualizando plano"; break;
+            case "cron_create": verb = done ? "Agendou tarefa" : "Agendando tarefa"; break;
+            case "cron_list": verb = done ? "Listou agendamentos" : "Listando agendamentos"; break;
+            case "cron_delete": verb = done ? "Removeu agendamento" : "Removendo agendamento"; break;
+            case "push_notification": verb = done ? "Enviou notificação" : "Enviando notificação"; break;
+            case "enter_worktree": verb = done ? "Entrou no worktree" : "Criando worktree"; break;
+            case "exit_worktree": verb = done ? "Encerrou worktree" : "Encerrando worktree"; break;
+            case "generate_image": verb = done ? "Gerou imagem" : "Gerando imagem"; break;
+            case "search_files": verb = done ? "Buscou" : "Buscando"; break;
+            case "run_terminal": verb = done ? "Executou" : "Executando"; break;
+            case "run_build": verb = done ? "Compilou" : "Compilando"; break;
+            case "run_tests": verb = done ? "Rodou os testes" : "Rodando os testes"; break;
+            case "git_commit": verb = done ? "Fez commit" : "Fazendo commit"; break;
+            case "git_status": verb = done ? "Consultou o Git" : "Consultando o Git"; break;
+            case "git_diff": verb = done ? "Leu o diff" : "Lendo o diff"; break;
+            case "git_log": verb = done ? "Leu o histórico Git" : "Lendo o histórico Git"; break;
+            case "git_branches": verb = done ? "Listou branches" : "Listando branches"; break;
+            case "git_branch": verb = done ? "Criou a branch" : "Criando a branch"; break;
+            case "git_switch": verb = done ? "Trocou de branch" : "Trocando de branch"; break;
+            case "restore_checkpoint": verb = done ? "Restaurou o ponto" : "Restaurando o ponto"; break;
+            case "list_checkpoints": verb = done ? "Listou os pontos" : "Listando os pontos"; break;
+            case "invoke_subagent": verb = done ? "Delegou tarefa" : "Delegando tarefa"; break;
+            case "ask_user": verb = done ? "Recebeu a decisão" : "Solicitando decisão"; break;
+            default: verb = detail.optString("name").replace('_', ' ');
+        }
+        if (!done && !detail.optString("state").equals("running")) verb = "Não concluído · " + verb;
+        return verb + (target.isEmpty() ? "" : " " + target);
+    }
+
+    static String executionLabel(JSONObject event) {
+        JSONObject detail = toolDetail(event);
+        if (detail != null) return toolLabel(detail);
+        String name = event.optString("text");
+        switch (event.optString("type")) {
+            case "tool.started": return "Usando ferramenta · " + name;
+            case "tool.completed": return "Ferramenta finalizada · " + name;
+            case "subagent.start": return "Subagente iniciado · " + name;
+            case "subagent.complete": return "Subagente concluído · " + name;
+            case "subagent.failed": return "Subagente falhou · " + name;
+            case "subagent.cancelled": return "Subagente interrompido · " + name;
+            case "approval.auto": return "Aprovado automaticamente · " + operationName(name);
+            case "workspace.started": return "Executando no Workspace · " + name;
+            case "workspace.completed": return "Etapa concluída · " + name;
+            case "workspace.failed": return "Etapa interrompida · " + name;
+            case "workspace":
+                int divider = name.indexOf(" · ");
+                if (divider < 0) return name;
+                return name.substring(0, divider) + " · " + operationName(name.substring(divider + 3));
+            default: return name;
+        }
+    }
+
+    static boolean executionStepCompleted(JSONObject event) {
+        JSONObject detail = toolDetail(event);
+        if (detail != null) return detail.optString("state").equals("completed");
+        String type = event.optString("type");
+        return type.endsWith("completed") || type.endsWith("complete")
+                || event.optString("text").startsWith("Concluído · ");
+    }
+
+    private static String operationName(String action) {
+        switch (action) {
+            case "files.list": return "Listar arquivos";
+            case "files.read": return "Ler arquivo";
+            case "files.search": return "Buscar conteúdo";
+            case "files.mkdir": return "Criar pasta";
+            case "files.write": return "Gravar arquivo";
+            case "files.move": return "Mover arquivo";
+            case "workspace.build.start": return "Compilar projeto";
+            case "workspace.test.start": return "Rodar testes";
+            case "files.edit.batch": return "Editar arquivos em lote";
+            case "files.restore.checkpoint": return "Restaurar ponto";
+            case "workspace.terminal.run": return "Rodar no terminal";
+            case "workspace.git.commit": return "Criar commit";
+            case "workspace.git.branch": return "Criar branch";
+            default: return action;
+        }
+    }
+
+    private void acceptSession(JSONObject result) {
+        String id = result.optString("session_id");
+        if (!id.isEmpty()) {
+            if (activeSession.isEmpty()) currentDraftKey = id;
+            activeSession = id;
+            rememberSession();
+        }
+    }
+
+    private void sessionList() {
+        boolean development = devMode;
+        long generation = chatGeneration;
+        boolean scoped = development && (!activeSession.isEmpty() || !chatProject.isEmpty());
+        JSONObject input = json("type", development ? "dev" : "chat");
+        if (scoped) {
+            if (!activeSession.isEmpty()) put(input, "folder_session_id", activeSession);
+            else put(input, "project_id", chatProject);
+        }
+        request("chat.sessions", input, response -> {
+            if (generation != chatGeneration || development != devMode) return;
+            JSONArray sessions = array(response, "items");
+            if (sessions.length() == 0) {
+                toast(scoped ? "Nenhuma conversa nesta pasta." : "Nenhuma conversa anterior.");
+                return;
+            }
+            ArrayList<JSONObject> options = new ArrayList<>();
+            ArrayList<String> labels = new ArrayList<>();
+            for (int i = 0; i < sessions.length(); i++) {
+                JSONObject session = sessions.optJSONObject(i);
+                if (session == null) continue;
+                options.add(session);
+                String path = session.optString("folderPath");
+                String folder = path.isEmpty() ? session.optString("project_title", "Projeto")
+                        : path.substring(path.lastIndexOf('/') + 1);
+                labels.add((development && !scoped ? folder + " · " : "") + session.optString("title", "Conversa")
+                        + " · " + ui.ago(session.optLong("updated_at")));
+            }
+            ui.choose(scoped ? "Conversas desta pasta" : "Conversas", labels.toArray(new String[0]), i -> {
+                if (generation != chatGeneration || development != devMode) return;
+                JSONObject session = options.get(i);
+                String project = session.isNull("project_id") ? "" : session.optString("project_id");
+                if (!activeSession.equals(session.optString("id"))) switchChat(project, session.optString("id"));
+                if (development && currentChat != null) currentChat.setTab(0, true);
+            });
+        });
+    }
+
+    private static final Pattern CODE_FENCE = Pattern.compile(
+            "(?m)^ {0,3}(`{2,}|~{3,})[ \\t]*([A-Za-z0-9_+.-]*)[ \\t]*\\r?\\n");
+
+    private class ChatScreen {
+        final OrbitAssistantViewVisual.Backdrop shell = backdrop();
+        final LinearLayout frame = columnOver(shell);
+        final ScrollView scroll = ui.scroll();
+        final LinearLayout feed = ui.column();
+        final EditText draft = ui.field("Perguntar à Órbita...", "", true);
+        final TextView statusText = ui.text("", 11, MUTED);
+        final FrameLayout sendControl = new FrameLayout(activity);
+        final LinearLayout approvals = ui.column();
+        final LinearLayout execution = ui.column();
+        final TextView executionHeadline = ui.title("", 12);
+        final TextView subagentButton = ui.button("Subagentes", this::showSubagents);
+        final android.widget.ProgressBar executionSpinner = new android.widget.ProgressBar(activity);
+        final LinearLayout todoBox = ui.column();
+        final LinearLayout executionLog = ui.column();
+        final ScrollView executionViewport = ui.scroll();
+        final ImageView executionChevron = ui.icon("down", 14, TEXT);
+        final LinearLayout footer = ui.row();
+        final LinearLayout attachmentRow = ui.row();
+        final android.widget.HorizontalScrollView attachmentStrip = new android.widget.HorizontalScrollView(activity);
+        final LinearLayout editBar = ui.row();
+        final TextView accountNotice = ui.text("", 12, TEXT);
+        Message editingMessage;
+        Message pulseMemory;
+        String rulesSession = "";
+        boolean rulesActive;
+        int accountNoticeGeneration;
+        final TextView modelButton = ui.text("Modelo  ⌄", 11, MUTED);
+        final TextView contextPill = ui.text("0 / 128k · 0%", 10, MUTED);
+        String chatModelLabel = "";
+        String devModelLabel = "";
+        final TextView folderButton = ui.pill("Pasta  ⌄", "folder", false, this::recentFolders);
+        final TextView runButton = ui.pill("Rodar", "play", true, this::runProject);
+        final ImageView jump = ui.icon("down", 19, TEXT);
+        final LinearLayout thinking = ui.row();
+        final OrbitAssistantViewVisual.OrbitDotsView thinkingDots = new OrbitAssistantViewVisual.OrbitDotsView(activity);
+        final OrbitAssistantViewVisual.ShimmerLabel thinkingLabel = new OrbitAssistantViewVisual.ShimmerLabel(activity);
+        final TextView thinkingQuery = ui.text("", 11, MUTED);
+        final ImageView thinkingIcon = ui.icon("search", 14, TEXT);
+        final TextView webButton = ui.pill("Web", "search", false, this::toggleWeb);
+        boolean jumpVisible;
+        Message animatedMessage;
+        final ImageView mic = ui.iconButton("mic", "Ditar mensagem", 18, this::dictation);
+        final FrameLayout modeToggle = new FrameLayout(activity);
+        final View modeSelection = new View(activity);
+        final TextView[] modes = new TextView[2];
+        final FrameLayout tabs = new FrameLayout(activity);
+        final View tabSelection = new View(activity);
+        final TextView[] tabLabels = new TextView[4];
+        final LinearLayout chatActions = ui.row();
+        final LinearLayout devActions = ui.row();
+        final FrameLayout body = new FrameLayout(activity);
+        final LinearLayout conversation = ui.column();
+        final java.util.IdentityHashMap<Message, TextView> contents = new java.util.IdentityHashMap<>();
+        final java.util.IdentityHashMap<Message, LinearLayout> messageRows = new java.util.IdentityHashMap<>();
+        final OrbitAssistantDev dev;
+        String composerGlyph = "";
+        boolean composerReady;
+        int tab;
+
+        ChatScreen(String initial) {
+            dev = new OrbitAssistantDev(OrbitAssistantView.this, this::recentFolders, this::askFile, () -> chooseModelFor("dev"),
+                    this::openContextSheet, running -> runButton.setText(running ? "Ver prévia" : "Rodar"));
+            LinearLayout top = ui.row();
+            ui.padding(top, 14, 0);
+            ui.add(top, ui.title("Órbita", 24), WRAP, WRAP);
+            ui.gap(top, 7);
+            statusText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            statusText.setOnClickListener(view -> reconnect.run());
+            ui.flex(top, statusText);
+            ui.add(top, ui.iconButton("dots_h", "Opções da conversa", 20, this::menu), 35, 39);
+            ui.add(frame, top, MATCH, 48);
+            accountNotice.setBackground(ui.background(SURFACE, 16, BORDER));
+            ui.padding(accountNotice, 12, 6);
+            accountNotice.setVisibility(View.GONE);
+            ui.add(frame, accountNotice, MATCH, WRAP);
+
+            LinearLayout toolbar = ui.row();
+            ui.padding(toolbar, 13, 0);
+            buildSelector(modeToggle, modeSelection, modes, new String[]{"Chat", "Dev"}, this::selectMode, true);
+            ui.add(toolbar, modeToggle, 104, 30);
+            ui.gap(toolbar, 9);
+            View spacer = new View(activity);
+            ui.flex(chatActions, spacer);
+            ui.add(chatActions, square("clock", "Conversas anteriores", OrbitAssistantView.this::sessionList), 34, 32);
+            ui.gap(chatActions, 8);
+            ui.add(chatActions, square("edit", "Nova conversa", this::newConversation), 34, 32);
+            ui.flex(toolbar, chatActions);
+            ui.flex(devActions, folderButton);
+            ui.gap(devActions, 5);
+            ui.add(devActions, square("clock", "Conversas desta pasta", OrbitAssistantView.this::sessionList), 30, 32);
+            ui.gap(devActions, 4);
+            ui.add(devActions, square("edit", "Nova conversa nesta pasta", this::newConversation), 30, 32);
+            ui.gap(devActions, 5);
+            ui.add(devActions, runButton, WRAP, 30);
+            ui.flex(toolbar, devActions);
+            ui.add(frame, toolbar, MATCH, 43);
+            buildSelector(tabs, tabSelection, tabLabels, new String[]{"Agente", "Arquivos", "Terminal", "Git"},
+                    index -> setTab(index, true), false);
+            ui.add(frame, tabs, MATCH, 40);
+            frame.addView(ui.line(), new LinearLayout.LayoutParams(MATCH, 1));
+
+            feed.setPadding(ui.dp(14), ui.dp(9), ui.dp(14), ui.dp(8));
+            scroll.addView(feed, new ScrollView.LayoutParams(MATCH, WRAP));
+            FrameLayout timeline = new FrameLayout(activity);
+            timeline.addView(scroll, new FrameLayout.LayoutParams(MATCH, MATCH));
+            FrameLayout.LayoutParams jumpLayout = new FrameLayout.LayoutParams(ui.dp(38), ui.dp(38),
+                    Gravity.BOTTOM | Gravity.RIGHT);
+            jumpLayout.bottomMargin = ui.dp(10);
+            jumpLayout.rightMargin = ui.dp(13);
+            jump.setContentDescription("Ir para o fim");
+            ui.materialAction(jump, 50, this::scrollToEnd);
+            timeline.addView(jump, jumpLayout);
+            jump.setVisibility(View.GONE);
+            scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> updateJump());
+            scroll.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> updateJump());
+            ui.flex(conversation, timeline);
+            buildExecution();
+
+            conversation.addView(ui.line(), new LinearLayout.LayoutParams(MATCH, 1));
+            ui.padding(thinking, 10, 4);
+            thinking.setBackground(ui.background(SURFACE, 16, BORDER));
+            ui.add(thinking, thinkingIcon, 18, 23);
+            ui.add(thinking, thinkingDots, WRAP, WRAP);
+            thinkingLabel.setPulseView(thinkingIcon);
+            ui.gap(thinking, 6);
+            ui.add(thinking, thinkingLabel, WRAP, WRAP);
+            ui.gap(thinking, 6);
+            ui.single(thinkingQuery);
+            ui.flex(thinking, thinkingQuery);
+            LinearLayout.LayoutParams thinkingLayout = new LinearLayout.LayoutParams(MATCH, WRAP);
+            thinkingLayout.setMargins(ui.dp(13), ui.dp(3), ui.dp(13), ui.dp(3));
+            conversation.addView(thinking, thinkingLayout);
+            thinking.setVisibility(View.GONE);
+            thinkingIcon.setVisibility(View.GONE);
+            LinearLayout modelRow = ui.row();
+            ui.padding(modelButton, 12, 0);
+            ui.single(modelButton);
+            ui.clickable(modelButton, BG, 0, 0, () -> chooseModelFor(devMode ? "dev" : "chat"));
+            ui.flex(modelRow, modelButton);
+            ui.padding(contextPill, 6, 0);
+            contextPill.setGravity(Gravity.CENTER);
+            contextPill.setFontFeatureSettings("tnum");
+            ui.single(contextPill);
+            contextPill.setContentDescription("Contexto e consumo de tokens");
+            contextPill.setOnClickListener(v -> {
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                openContextSheet();
+            });
+            ui.tactile(contextPill);
+            updateContextPill();
+            ui.add(modelRow, contextPill, WRAP, 25);
+            ui.gap(modelRow, 5);
+            ui.add(modelRow, webButton, 58, 27);
+            ui.gap(modelRow, 10);
+            ui.add(conversation, modelRow, MATCH, 30);
+            updateWeb();
+            request("providers.list", json(), result -> {
+                updateChatModel(OrbitModelPicker.formatSelectionLabel(result, "chat"));
+                updateDevModel(OrbitModelPicker.formatSelectionLabel(result, "dev"));
+                refreshUsage();
+            }, error -> { });
+
+            attachmentStrip.setHorizontalScrollBarEnabled(false);
+            attachmentStrip.addView(attachmentRow);
+            ui.padding(attachmentRow, 12, 3);
+            ui.add(conversation, attachmentStrip, MATCH, WRAP);
+            ui.padding(editBar, 13, 0);
+            ui.flex(editBar, ui.text("Editando mensagem", 11, MUTED));
+            ui.add(editBar, ui.pill("Cancelar", "close", false, () -> {
+                editingMessage = null;
+                draft.setText("");
+                updateComposer();
+            }), WRAP, 27);
+            ui.add(conversation, editBar, MATCH, 31);
+            ui.padding(footer, 4, 3);
+            footer.setBackground(ui.background(0xff181818, 23, BORDER));
+            ui.add(footer, plus(), 36, 36);
+            draft.setText(initial);
+            draft.setSelectAllOnFocus(false);
+            draft.setGravity(Gravity.CENTER_VERTICAL);
+            draft.setMinLines(1);
+            draft.setMaxLines(4);
+            draft.setMinHeight(ui.dp(37));
+            draft.setTextSize(13);
+            draft.setPadding(0, ui.dp(5), ui.dp(3), ui.dp(5));
+            draft.setOnFocusChangeListener(null);
+            draft.setBackgroundColor(Color.TRANSPARENT);
+            draft.setImeOptions(EditorInfo.IME_ACTION_SEND);
+            draft.setOnEditorActionListener((view, action, event) -> {
+                if (action != EditorInfo.IME_ACTION_SEND || sending) return false;
+                sendDraft();
+                return true;
+            });
+            draft.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    chatDraft = s.toString();
+                    updateComposer();
+                }
+                @Override public void afterTextChanged(Editable editable) { }
+            });
+            ui.flex(footer, draft);
+            ui.add(footer, mic, 31, 35);
+            ui.add(footer, sendControl, 33, 33);
+            LinearLayout.LayoutParams footerLayout = new LinearLayout.LayoutParams(MATCH, WRAP);
+            footerLayout.setMargins(ui.dp(10), 0, ui.dp(10), ui.dp(8));
+            conversation.addView(footer, footerLayout);
+            body.addView(conversation, new FrameLayout.LayoutParams(MATCH, MATCH));
+            body.addView(dev.surface, new FrameLayout.LayoutParams(MATCH, MATCH));
+            ui.flex(frame, body);
+            shell.setFocusableInTouchMode(true);
+            shell.requestFocus();
+            shell.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View view) { dev.setAttached(true); }
+                @Override public void onViewDetachedFromWindow(View view) { dev.setAttached(false); }
+            });
+            setMode(devMode, false);
+            render();
+        }
+
+        private View square(String glyph, String label, Runnable action) {
+            View icon = ui.iconButton(glyph, label, 16, action);
+            ui.clickable(icon, BG, 8, BORDER, action);
+            ui.tactile(icon);
+            return icon;
+        }
+
+        private void buildSelector(FrameLayout group, View indicator, TextView[] labels, String[] titles,
+                java.util.function.IntConsumer selected, boolean segmented) {
+            if (segmented) group.setBackground(ui.background(SURFACE, 8, BORDER));
+            indicator.setBackground(ui.background(TEXT, segmented ? 7 : 0, 0));
+            group.addView(indicator, new FrameLayout.LayoutParams(0, 0));
+            LinearLayout row = ui.row();
+            for (int i = 0; i < titles.length; i++) {
+                final int choice = i;
+                TextView label = ui.title(titles[i], 12);
+                label.setGravity(Gravity.CENTER);
+                label.setOnClickListener(view -> {
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    selected.accept(choice);
+                });
+                ui.tactile(label);
+                label.setFocusable(true);
+                row.addView(label, new LinearLayout.LayoutParams(0, MATCH, 1));
+                labels[i] = label;
+            }
+            group.addView(row, new FrameLayout.LayoutParams(MATCH, MATCH));
+            group.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+                if (r - l != or - ol || b - t != ob - ot) {
+                    moveIndicator(group, indicator, labels, segmented ? (devMode ? 1 : 0) : tab, segmented, false);
+                }
+            });
+        }
+
+        private void moveIndicator(FrameLayout group, View indicator, TextView[] labels, int index,
+                boolean segmented, boolean animate) {
+            for (int i = 0; i < labels.length; i++) {
+                labels[i].setSelected(i == index);
+                labels[i].setTextColor(i == index ? (segmented ? BG : TEXT) : MUTED);
+            }
+            if (group.getWidth() <= 0) return;
+            TextView selected = labels[index];
+            int width = selected.getWidth();
+            if (width == 0) return;
+            int inset = ui.dp(3);
+            int lineInset = ui.dp(6);
+            FrameLayout.LayoutParams size = new FrameLayout.LayoutParams(
+                    width - 2 * (segmented ? inset : lineInset),
+                    segmented ? group.getHeight() - 2 * inset : ui.dp(2),
+                    segmented ? Gravity.TOP | Gravity.LEFT : Gravity.BOTTOM | Gravity.LEFT);
+            if (segmented) size.topMargin = inset;
+            indicator.setLayoutParams(size);
+            float offset = selected.getLeft() + (segmented ? inset : lineInset);
+            indicator.animate().cancel();
+            if (animate && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                if (!segmented) indicator.setScaleX(1.12f);
+                indicator.animate().translationX(offset).scaleX(1f).setDuration(220)
+                        .setInterpolator(segmented ? OrbitAssistantViewVisual.SPRING
+                                : OrbitAssistantViewVisual.EASE_OUT).start();
+            } else { indicator.setTranslationX(offset); indicator.setScaleX(1f); }
+        }
+
+        private void selectMode(int index) {
+            if (devMode != (index == 1)) setMode(index == 1, true);
+        }
+
+        void setMode(boolean development, boolean animate) {
+            boolean changed = devMode != development;
+            if (animate && changed) ui.expand(frame);
+            devMode = development;
+            if (changed) {
+                editingMessage = null;
+                rulesSession = "";
+                switchChat("", prefs.getString(modePreference(), ""));
+                if (activeSession.isEmpty()) resumeLatestSession(development);
+            }
+            chatActions.setVisibility(development ? View.GONE : View.VISIBLE);
+            devActions.setVisibility(development ? View.VISIBLE : View.GONE);
+            tabs.setVisibility(development ? View.VISIBLE : View.GONE);
+            statusText.setVisibility(development ? View.INVISIBLE : View.VISIBLE);
+            moveIndicator(modeToggle, modeSelection, modes, development ? 1 : 0, true, animate);
+            refreshModelButton();
+            setTab(tab, false);
+            if (animate && changed && development) {
+                ui.reveal(devActions, -8, 0);
+                ui.reveal(tabs, -8, 0);
+            }
+        }
+
+        void setTab(int selected, boolean animate) {
+            int previous = tab;
+            tab = selected;
+            boolean showDev = devMode && selected > 0;
+            conversation.setVisibility(showDev ? View.GONE : View.VISIBLE);
+            dev.surface.setVisibility(showDev ? View.VISIBLE : View.GONE);
+            if (!showDev) dev.hide();
+            else dev.open(selected, animate ? Integer.signum(selected - previous) : 0);
+            if (!showDev && animate && previous != selected && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                conversation.setAlpha(.4f);
+                conversation.setTranslationX(ui.dp(12 * Integer.signum(selected - previous)));
+                conversation.animate().translationX(0).alpha(1).setDuration(220)
+                        .setInterpolator(OrbitAssistantViewVisual.EASE_OUT).start();
+            }
+            moveIndicator(tabs, tabSelection, tabLabels, selected, false, animate);
+        }
+
+        private void runProject() { dev.runMenu(); }
+
+        private void askFile(String path, String question, String excerpt) {
+            if (sending || loadingChat || focusChanging) {
+                toast("Aguarde a resposta atual.");
+                return;
+            }
+            setTab(0, true);
+            String context = "Arquivo de referência no projeto: " + path;
+            if (!excerpt.isEmpty()) context += "\n\nConteúdo do arquivo:\n" + excerpt;
+            if (!question.trim().isEmpty()) {
+                send(question.trim() + "\n\n" + context);
+            } else {
+                if (draft.length() > 0) draft.append("\n\n");
+                draft.append(context);
+                focusDraft();
+            }
+        }
+
+        private void newConversation() {
+            if (!devMode) {
+                switchChat("", "");
+                return;
+            }
+            if (focusChanging || loadingChat) return;
+            if (focusWorkspace.isEmpty() && projectWorkspace.isEmpty()) {
+                recentFolders();
+                return;
+            }
+            long generation = chatGeneration;
+            String workspace = projectWorkspace;
+            String path = projectPath;
+            focusChanging = true;
+            updateComposer();
+            JSONObject input = activeSession.isEmpty() ? json("project_id", chatProject) : json("session_id", activeSession);
+            request("chat.new", input, result -> {
+                if (generation != chatGeneration || !devMode) return;
+                JSONObject session = object(result, "session");
+                String project = session.isNull("project_id") ? "" : session.optString("project_id");
+                switchChat(project, session.optString("id"));
+                projectWorkspace = workspace;
+                projectPath = path;
+                rememberFolder(session);
+                if (currentChat != null) {
+                    currentChat.updateFolder();
+                    currentChat.setTab(0, true);
+                }
+            }, error -> {
+                if (generation != chatGeneration) return;
+                focusChanging = false;
+                if (currentChat != null) currentChat.updateComposer();
+                toast(error);
+            });
+        }
+
+        private void recentFolders() {
+            folderPicker("");
+        }
+
+        private ArrayList<String> recentPaths() {
+            ArrayList<String> paths = new ArrayList<>();
+            try {
+                JSONArray recent = new JSONArray(prefs.getString("devRecent", "[]"));
+                for (int i = 0; i < recent.length(); i++) paths.add(recent.getString(i));
+            } catch (JSONException ignored) { }
+            return paths;
+        }
+
+        private void toggleWeb() {
+            prefs.edit().putBoolean("webSearch", !prefs.getBoolean("webSearch", false)).apply();
+            updateWeb();
+        }
+
+        private void updateWeb() {
+            boolean enabled = prefs.getBoolean("webSearch", false);
+            webButton.setBackground(ui.ripple(enabled ? 0xff343434 : ITEM, 8, BORDER));
+            webButton.setSelected(enabled);
+            webButton.setContentDescription(enabled ? "Pesquisa na web ativada" : "Pesquisa na web desativada");
+        }
+
+        private void updateThinking() {
+            String state = chatProgress == null ? "" : chatProgress.optString("state");
+            boolean searching = !cancelRequested && chatProgress != null && chatProgress.optBoolean("searching");
+            boolean generatingImage = !cancelRequested && chatProgress != null && chatProgress.optBoolean("generating_image");
+            boolean visible = sending && (cancelRequested || (!state.equals("waiting_for_approval")
+                    && !state.equals("unknown") && (searching || generatingImage || pendingResponse == null || pendingResponse.text.isEmpty())));
+            boolean wasVisible = thinking.getVisibility() == View.VISIBLE;
+            thinking.setVisibility(visible ? View.VISIBLE : View.GONE);
+            if (!visible) return;
+            if (!wasVisible) ui.reveal(thinking, 6, 0);
+            thinkingDots.setVisibility(sending && !cancelRequested ? View.VISIBLE : View.GONE);
+            thinkingLabel.setText(cancelRequested ? "Parando…"
+                    : generatingImage ? "Gerando imagem…"
+                    : searching ? "Pesquisando na web..."
+                    : "Pensando...");
+            if (searching || generatingImage) {
+                if (thinkingIcon.getVisibility() != View.VISIBLE) {
+                    thinkingIcon.setVisibility(View.VISIBLE);
+                    if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                        thinkingIcon.setRotation(-30);
+                        thinkingIcon.animate().rotation(0).setDuration(320)
+                                .setInterpolator(OrbitAssistantViewVisual.SPRING).start();
+                    }
+                }
+            } else thinkingIcon.setVisibility(View.GONE);
+            JSONArray queries = chatProgress == null ? null : chatProgress.optJSONArray("web_queries");
+            StringBuilder terms = new StringBuilder();
+            for (int i = 0; searching && queries != null && i < queries.length(); i++) {
+                if (terms.length() > 0) terms.append(" · ");
+                terms.append(queries.optString(i));
+            }
+            thinkingQuery.setText(terms.toString());
+        }
+
+        private void chooseModelFor(String scope) {
+            host.chooseModel(scope, (chatLabel, devLabel) -> {
+                if (currentChat == this) {
+                    updateChatModel(chatLabel);
+                    updateDevModel(devLabel);
+                    refreshUsage();
+                }
+            });
+        }
+
+        void updateContextPill() {
+            OrbitContextSheet.styleContextPill(ui, contextPill, sessionUsage);
+            dev.setUsage(sessionUsage);
+        }
+
+        private void openContextSheet() {
+            String activeModel = devMode ? devModelLabel : chatModelLabel;
+            OrbitContextSheet.show(
+                    ui,
+                    OrbitAssistantView.this::request,
+                    activeSession,
+                    devMode ? "dev" : "chat",
+                    activeModel,
+                    sessionUsage,
+                    sending,
+                    updated -> {
+                        sessionUsage = updated;
+                        updateContextPill();
+                    },
+                    compacted -> {
+                        if (!activeSession.isEmpty()) readHistory(true);
+                    },
+                    OrbitAssistantView.this::toast
+            );
+        }
+
+        private String formatModelChip(String label) {
+            if (label == null || label.isEmpty()) return "Modelo  ⌄";
+            return label + "  ⌄";
+        }
+
+        private void refreshModelButton() {
+            String label = devMode ? devModelLabel : chatModelLabel;
+            String caption = formatModelChip(label);
+            modelButton.setText(caption);
+            String prefix = devMode ? "Trocar modelo do Dev" : "Trocar modelo do Chat";
+            modelButton.setContentDescription(label == null || label.isEmpty() ? prefix : prefix + " · " + label);
+        }
+
+        private void updateChatModel(String label) {
+            chatModelLabel = label == null ? "" : label;
+            refreshModelButton();
+        }
+
+        private void updateDevModel(String label) {
+            devModelLabel = label == null ? "" : label;
+            dev.setModelLabel(formatModelChip(label));
+            refreshModelButton();
+        }
+
+        private void updateFolder() {
+            String path = focusPath.isEmpty() ? projectPath : focusPath;
+            String workspace = focusWorkspace.isEmpty() ? projectWorkspace : focusWorkspace;
+            if (devMode && !activeSession.isEmpty() && !activeSession.equals(rulesSession)) {
+                rulesSession = activeSession;
+                rulesActive = false;
+                String id = activeSession;
+                request("chat.project.rules", json("session_id", id), result -> {
+                    if (devMode && id.equals(activeSession)) {
+                        rulesActive = result.optBoolean("active");
+                        updateFolder();
+                    }
+                }, error -> { });
+            }
+            String caption = path.isEmpty() ? (workspace.isEmpty() ? "Pasta" : workspace) : "~/" + path;
+            folderButton.setText(rulesActive && devMode ? "ORBITA.md ativo · " + caption + "  ⌄" : caption + "  ⌄");
+            folderButton.setContentDescription(path.isEmpty() ? "Escolher pasta da conversa" : "Pasta da conversa · ~/" + path);
+            if (devMode) {
+                dev.scope(workspace, focusWorkspace.isEmpty() ? projectPath : "");
+                if (tab > 0) setTab(tab, false);
+            }
+        }
+
+        private void folderPicker(String initial) {
+            if (sending || loadingChat || focusChanging) {
+                toast("Aguarde a resposta para trocar de pasta.");
+                return;
+            }
+            long generation = chatGeneration;
+            OrbitFolderPicker.show(ui, OrbitAssistantView.this::request, recentPaths(), initial,
+                    (sheet, path) -> selectFolder(sheet, path, generation), OrbitAssistantView.this::toast);
+        }
+
+        private void selectFolder(OrbitAssistantSheet sheet, String path, long generation) {
+            if (focusChanging || generation != chatGeneration || !devMode) return;
+            focusChanging = true;
+            updateComposer();
+            request("chat.folder.open", json("path", path), result -> {
+                if (generation != chatGeneration) { sheet.dismiss(); return; }
+                focusChanging = false;
+                JSONObject session = object(result, "session");
+                String project = session.isNull("project_id") ? "" : session.optString("project_id");
+                if (!activeSession.equals(session.optString("id"))) switchChat(project, session.optString("id"));
+                rememberFolder(session);
+                ArrayList<String> paths = recentPaths();
+                paths.remove(focusPath);
+                paths.add(0, focusPath);
+                prefs.edit().putString("devRecent", new JSONArray(paths.subList(0, Math.min(8, paths.size()))).toString()).apply();
+                sheet.dismiss();
+                updateFolder();
+                updateComposer();
+            }, error -> {
+                if (generation != chatGeneration) return;
+                focusChanging = false;
+                updateComposer();
+                toast(error);
+            });
+        }
+
+        private void addChatIdentity(JSONObject input) {
+            if (!activeSession.isEmpty()) put(input, "session_id", activeSession);
+            if (!chatProject.isEmpty()) put(input, "project_id", chatProject);
+        }
+
+        View plus() {
+            ImageView plus = ui.icon("plus", 17, TEXT);
+            plus.setContentDescription("Adicionar à conversa");
+            ui.clickable(plus, 0, 16, 0, () -> {
+                ArrayList<String> labels = new ArrayList<>();
+                ArrayList<String> icons = new ArrayList<>();
+                ArrayList<Runnable> actions = new ArrayList<>();
+                menuItem(labels, icons, actions, "Galeria", "image", () -> images.gallery(imageCallback()));
+                menuItem(labels, icons, actions, "Câmera", "camera", () -> images.camera(imageCallback()));
+                menuItem(labels, icons, actions, "Colar imagem", "clipboard", () -> images.paste(imageCallback()));
+                if (devMode) menuItem(labels, icons, actions, "Anexar arquivo", "file", () -> {
+                    setTab(1, true);
+                    dev.attachFile();
+                });
+                menuItem(labels, icons, actions, "Nova conversa", "edit", this::newConversation);
+                menuItem(labels, icons, actions, "Conversas anteriores", "clock", OrbitAssistantView.this::sessionList);
+                if (devMode) {
+                    menuItem(labels, icons, actions, "Pasta do projeto", "folder", this::recentFolders);
+                    menuItem(labels, icons, actions, "Rodar projeto", "play", this::runProject);
+                }
+                ui.choose("Adicionar à conversa", labels.toArray(new String[0]), icons.toArray(new String[0]),
+                        index -> actions.get(index).run());
+            });
+            ui.tactile(plus);
+            return plus;
+        }
+
+        private ArrayList<OrbitAssistantImages.Item> attachments() {
+            return attachmentDrafts.computeIfAbsent(currentDraftKey, key -> new ArrayList<>());
+        }
+
+        Consumer<OrbitAssistantImages.Item> imageCallback() {
+            long generation = chatGeneration;
+            String selected = currentDraftKey;
+            return item -> {
+                if (activity.isDestroyed()) return;
+                // Selecting the first Dev folder can replace an empty draft while encoding a preview.
+                String target = generation == chatGeneration ? currentDraftKey : selected;
+                ArrayList<OrbitAssistantImages.Item> list = attachmentDrafts.computeIfAbsent(target, key -> new ArrayList<>());
+                if (list.size() >= 4) { toast("Anexe até quatro imagens."); return; }
+                list.add(item);
+                if (target.equals(currentDraftKey)) {
+                    rebuildAttachments(item);
+                    updateComposer();
+                }
+            };
+        }
+
+        private void rebuildAttachments(OrbitAssistantImages.Item arriving) {
+            attachmentRow.removeAllViews();
+            java.util.List<OrbitAssistantImages.Item> items = attachments();
+            attachmentStrip.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
+            for (OrbitAssistantImages.Item item : items) {
+                FrameLayout card = new FrameLayout(activity);
+                card.setBackground(ui.background(SURFACE, 11, BORDER));
+                card.setClipToOutline(true);
+                ImageView photo = new ImageView(activity);
+                photo.setContentDescription("Prévia da imagem anexada");
+                photo.setImageBitmap(item.thumbnail);
+                photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                photo.setOnClickListener(view -> images.load(item, image -> images.show(view, image)));
+                card.addView(photo, new FrameLayout.LayoutParams(MATCH, MATCH));
+                ImageView clear = ui.icon("close", 12, TEXT);
+                clear.setContentDescription("Remover imagem");
+                ui.materialAction(clear, 24, () -> {
+                    items.remove(item);
+                    ui.expand(attachmentRow);
+                    rebuildAttachments(null);
+                    updateComposer();
+                });
+                FrameLayout.LayoutParams clearLayout = new FrameLayout.LayoutParams(ui.dp(25), ui.dp(25), Gravity.END | Gravity.TOP);
+                clearLayout.setMargins(2, 3, 3, 0);
+                card.addView(clear, clearLayout);
+                if (attachmentRow.getChildCount() > 0) ui.gap(attachmentRow, 6);
+                ui.add(attachmentRow, card, 68, 64);
+                if (arriving == item && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    card.setAlpha(0); card.setScaleX(.85f); card.setScaleY(.85f);
+                    card.animate().alpha(1).scaleX(1).scaleY(1).setDuration(230)
+                            .setInterpolator(OrbitAssistantViewVisual.SPRING).start();
+                }
+            }
+        }
+
+        void menu() {
+            ArrayList<String> labels = new ArrayList<>();
+            ArrayList<String> icons = new ArrayList<>();
+            ArrayList<Runnable> actions = new ArrayList<>();
+            menuItem(labels, icons, actions, "Pesquisar nesta conversa", "search", this::searchScope);
+            menuItem(labels, icons, actions, "Conversas anteriores", "clock", OrbitAssistantView.this::sessionList);
+            menuItem(labels, icons, actions, "Nova conversa", "edit", this::newConversation);
+            menuItem(labels, icons, actions, "Mensagens salvas", "star", this::savedMessages);
+            menuItem(labels, icons, actions, "Copiar conversa", "copy", () -> exportChat(false));
+            menuItem(labels, icons, actions, "Compartilhar conversa", "share", () -> exportChat(true));
+            if (host.voicePlaying()) menuItem(labels, icons, actions, "Parar áudio", "stop", host::stopVoice);
+            menuItem(labels, icons, actions, "Aparência", "text", this::readingSettings);
+            if (devMode) {
+                menuItem(labels, icons, actions, "Pasta do projeto", "folder", this::recentFolders);
+                menuItem(labels, icons, actions, "Rodar projeto", "play", this::runProject);
+                menuItem(labels, icons, actions, "Pontos de restauração", "clock", OrbitAssistantView.this::showCheckpoints);
+            }
+            menuItem(labels, icons, actions, "Conta e modelo", "ai", () -> host.navigate("accounts"));
+            menuItem(labels, icons, actions, "Projetos", "folder", () -> host.navigate("projects"));
+            menuItem(labels, icons, actions, "Configurações", "settings", () -> host.navigate("assistant.settings"));
+            ui.choose("Órbita", labels.toArray(new String[0]), icons.toArray(new String[0]), i -> actions.get(i).run());
+        }
+
+        private void menuItem(ArrayList<String> labels, ArrayList<String> icons, ArrayList<Runnable> actions,
+                String label, String icon, Runnable action) {
+            labels.add(label);
+            icons.add(icon);
+            actions.add(action);
+        }
+
+        private void searchScope() {
+            ui.choose("Buscar mensagens de", new String[]{"Todos", "Você", "Órbita"},
+                    selected -> searchMessages(selected));
+        }
+
+        private void searchMessages(int scope) {
+            ui.ask("Pesquisar na conversa", "Palavra ou trecho", lastSearch, false, query -> {
+                lastSearch = query;
+                ArrayList<Message> matches = new ArrayList<>();
+                ArrayList<String> labels = new ArrayList<>();
+                java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(query,
+                        java.util.regex.Pattern.LITERAL | java.util.regex.Pattern.CASE_INSENSITIVE
+                                | java.util.regex.Pattern.UNICODE_CASE);
+                for (Message message : messages) {
+                    if ((scope == 1 && !message.mine) || (scope == 2 && message.mine)) continue;
+                    java.util.regex.Matcher match = pattern.matcher(message.text);
+                    if (!match.find()) continue;
+                    int start = Math.max(0, match.start() - 24);
+                    int end = Math.min(message.text.length(), match.end() + 55);
+                    String excerpt = message.text.substring(start, end).replace('\n', ' ');
+                    labels.add((message.mine ? "Você" : "Órbita") + " · " + ui.day(message.at) + "\n"
+                            + (start > 0 ? "…" : "") + excerpt + (end < message.text.length() ? "…" : ""));
+                    matches.add(message);
+                }
+                if (matches.isEmpty()) {
+                    ui.detail("Pesquisar na conversa", "Nenhuma mensagem encontrada para “" + query + "”.");
+                    return;
+                }
+                ui.choose("Resultados da busca", labels.toArray(new String[0]), index -> jumpTo(matches.get(index)));
+            });
+        }
+
+        private void jumpTo(Message message) {
+            View row = messageRows.get(message);
+            if (row == null) return;
+            int position = Math.max(0, row.getTop() - ui.dp(16));
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                scroll.smoothScrollTo(0, position);
+                ui.reveal(row, 4, 0);
+            } else scroll.scrollTo(0, position);
+        }
+
+        private void readingSettings() {
+            ui.choose("Aparência do chat", new String[]{"Tamanho do texto",
+                    prefs.getBoolean("chatTimestamps", true) ? "Ocultar horários" : "Exibir horários"}, index -> {
+                if (index == 1) {
+                    prefs.edit().putBoolean("chatTimestamps", !prefs.getBoolean("chatTimestamps", true)).apply();
+                    render(nearEnd());
+                } else {
+                    ui.choose("Tamanho do texto", new String[]{"Compacto", "Padrão", "Ampliado"}, size -> {
+                        prefs.edit().putInt("chatTextSize", new int[]{13, 15, 18}[size]).apply();
+                        render(nearEnd());
+                    });
+                }
+            });
+        }
+
+        private void copyText(String label, String value) {
+            android.content.ClipboardManager clipboard = activity.getSystemService(android.content.ClipboardManager.class);
+            if (clipboard == null) return;
+            if (value.length() > 240000) {
+                toast("O texto é grande demais. Copie mensagens individuais.");
+                return;
+            }
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, value));
+            if (android.os.Build.VERSION.SDK_INT < 33) toast("Copiado.");
+        }
+
+        private void exportChat(boolean share) {
+            StringBuilder transcript = new StringBuilder();
+            for (Message message : messages) {
+                if (message.text.isEmpty() || message == pendingResponse) continue;
+                if (transcript.length() > 0) transcript.append("\n\n");
+                transcript.append(message.mine ? "Você" : "Órbita").append("\n").append(message.text);
+            }
+            if (transcript.length() == 0) {
+                toast("A conversa está vazia.");
+            } else if (share) {
+                if (transcript.length() > 240000) {
+                    toast("A conversa é grande demais. Compartilhe um trecho copiado.");
+                    return;
+                }
+                android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_SEND)
+                        .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, transcript.toString());
+                try {
+                    activity.startActivity(android.content.Intent.createChooser(intent, "Compartilhar conversa"));
+                } catch (android.content.ActivityNotFoundException error) {
+                    toast("Nenhum aplicativo disponível para compartilhar.");
+                }
+            } else copyText("Conversa com a Órbita", transcript.toString());
+        }
+
+        private java.util.Set<String> pinned() {
+            return prefs.getStringSet("pins:" + draftKey(), java.util.Collections.emptySet());
+        }
+
+        private void savedMessages() {
+            java.util.Set<String> keys = pinned();
+            ArrayList<Message> items = new ArrayList<>();
+            ArrayList<String> labels = new ArrayList<>();
+            for (Message message : messages) {
+                if (!keys.contains(message.id)) continue;
+                items.add(message);
+                String text = message.text.replace('\n', ' ');
+                labels.add((message.mine ? "Você" : "Órbita") + "\n"
+                        + (text.length() > 125 ? text.substring(0, 125) + "…" : text));
+            }
+            if (items.isEmpty()) ui.detail("Mensagens salvas", "Salve uma mensagem pelo menu ao lado dela.");
+            else ui.choose("Mensagens salvas", labels.toArray(new String[0]), i -> jumpTo(items.get(i)));
+        }
+
+        private void messageMenu(Message message) {
+            boolean saved = pinned().contains(message.id);
+            ArrayList<String> labels = new ArrayList<>();
+            ArrayList<String> icons = new ArrayList<>();
+            ArrayList<Runnable> actions = new ArrayList<>();
+            menuItem(labels, icons, actions, "Copiar mensagem", "copy", () -> copyText("Mensagem da Órbita", message.text));
+            menuItem(labels, icons, actions, "Citar no rascunho", "message", () -> {
+                if (draft.length() > 0) draft.append("\n\n");
+                draft.append("> " + message.text.replace("\n", "\n> ") + "\n\n");
+                focusDraft();
+            });
+            if (message.mine && !message.id.isEmpty())
+                menuItem(labels, icons, actions, "Editar mensagem", "edit", () -> editMessage(message));
+            if (!message.mine) {
+                menuItem(labels, icons, actions, "Ouvir resposta", "speaker", () -> host.play(message.text));
+                if (original(message) != null)
+                    menuItem(labels, icons, actions, "Regenerar resposta", "regenerate", () -> regenerate(message, null));
+            }
+            if (!message.id.isEmpty()) menuItem(labels, icons, actions, saved ? "Remover dos salvos" : "Salvar mensagem", "star", () -> {
+                java.util.Set<String> keys = new java.util.LinkedHashSet<>(pinned());
+                if (saved) keys.remove(message.id);
+                else keys.add(message.id);
+                prefs.edit().putStringSet("pins:" + draftKey(), keys).apply();
+                render(nearEnd());
+            });
+            ui.choose("Mensagem", labels.toArray(new String[0]), icons.toArray(new String[0]), i -> actions.get(i).run());
+        }
+
+        private Message original(Message answer) {
+            if (answer.id.length() <= 2) return null;
+            String id = answer.id.substring(0, answer.id.length() - 2) + "-u";
+            for (Message item : messages) if (item.mine && id.equals(item.id)) return item;
+            return null;
+        }
+
+        private void editMessage(Message message) {
+            if (sending || loadingChat || focusChanging) { toast("Aguarde a execução atual."); return; }
+            editingMessage = message;
+            draft.setText(message.text);
+            updateComposer();
+            focusDraft();
+        }
+
+        private void regenerate(Message reply, View icon) {
+            Message anchor = original(reply);
+            if (anchor == null || sending || loadingChat || focusChanging) return;
+            if (icon != null && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                icon.setRotation(0);
+                icon.animate().rotation(360).setDuration(340).setInterpolator(OrbitAssistantViewVisual.EASE_OUT).start();
+            }
+            confirmRewind(anchor, anchor.text, java.util.Collections.emptyList());
+        }
+
+        private void confirmRewind(Message anchor, String input, java.util.List<OrbitAssistantImages.Item> selected) {
+            long generation = chatGeneration;
+            String detail = devMode
+                    ? "As alterações de arquivos registradas nesta rodada e nas seguintes serão restauradas. As mensagens posteriores sairão da conversa."
+                    : "As mensagens posteriores serão removidas desta conversa, e a Órbita responderá a partir daqui.";
+            ui.confirm("Voltar a esta mensagem", detail, "Continuar", () -> {
+                if (generation != chatGeneration || !messages.contains(anchor) || sending) return;
+                editingMessage = null;
+                draft.setText("");
+                if (!selected.isEmpty()) attachments().clear();
+                rebuildAttachments(null);
+                send(input, selected, anchor);
+            });
+        }
+
+        private void animateDiscard(java.util.List<Message> discarded) {
+            if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+            for (Message removed : discarded) {
+                View row = messageRows.get(removed);
+                if (row != null) row.animate().alpha(0).translationY(-ui.dp(8)).setDuration(160)
+                        .setInterpolator(OrbitAssistantViewVisual.EASE_OUT).start();
+            }
+        }
+
+        private void undo(Message message, View button, View icon) {
+            if (sending || loadingChat || message.id.length() <= 2 || !message.canUndo) return;
+            long generation = chatGeneration;
+            ui.confirm("Desfazer rodada", "Restaurar os arquivos alterados nesta rodada?", "Desfazer", () -> {
+                if (generation != chatGeneration || sending) return;
+                button.setEnabled(false);
+                request("chat.round.undo", json("id", message.id.substring(0, message.id.length() - 2)), result -> {
+                    if (generation != chatGeneration) return;
+                    message.canUndo = false;
+                    dev.refreshFilesAndGit();
+                    button.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    toast("Alterações revertidas");
+                    if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                        icon.animate().rotation(-360).setDuration(240).withEndAction(() -> {
+                            if (generation == chatGeneration) render(nearEnd());
+                        }).start();
+                    } else render(nearEnd());
+                }, error -> { button.setEnabled(true); toast(error); });
+            });
+        }
+
+        private void focusDraft() {
+            draft.requestFocus();
+            draft.setSelection(draft.length());
+            android.view.inputmethod.InputMethodManager keyboard =
+                    activity.getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (keyboard != null) keyboard.showSoftInput(draft, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        }
+
+        private void buildExecution() {
+            ui.padding(execution, 9, 4);
+            execution.setBackground(ui.background(SURFACE, 9, BORDER));
+            LinearLayout header = ui.row();
+            executionSpinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(TEXT));
+            ui.add(header, executionSpinner, 14, 14);
+            ui.gap(header, 6);
+            ui.flex(header, executionHeadline);
+            ui.add(header, executionChevron, 25, 24);
+            ui.clickable(header, 0, 8, 0, () -> {
+                boolean follow = nearEnd();
+                ui.expand(execution);
+                executionExpanded = !executionExpanded;
+                if (executionExpanded) expandedActivity.add(activeSession);
+                else expandedActivity.remove(activeSession);
+                drawExecution();
+                if (follow) scrollToEnd();
+            });
+            ui.add(execution, header, MATCH, 28);
+            ui.padding(todoBox, 10, 8);
+            todoBox.setBackground(ui.background(ITEM, 10, BORDER));
+            todoBox.setVisibility(View.GONE);
+            ui.add(execution, todoBox, MATCH, WRAP);
+            ui.add(execution, subagentButton, MATCH, WRAP);
+            executionViewport.addView(executionLog);
+            ui.add(execution, executionViewport, MATCH, 220);
+        }
+
+        private void drawTodoBox() {
+            int total = currentTodos == null ? 0 : currentTodos.length();
+            if (total == 0) {
+                todoBox.setVisibility(View.GONE);
+                return;
+            }
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                android.transition.TransitionManager.beginDelayedTransition(todoBox);
+            }
+            todoBox.setVisibility(View.VISIBLE);
+            todoBox.removeAllViews();
+            int done = 0;
+            for (int i = 0; i < total; i++) {
+                JSONObject item = currentTodos.optJSONObject(i);
+                if (item != null && "completed".equals(item.optString("status"))) done++;
+            }
+            TextView cap = ui.title("Plano de execução · " + done + "/" + total, 11);
+            cap.setTextColor(MUTED);
+            ui.add(todoBox, cap, MATCH, WRAP);
+            ui.gap(todoBox, 5);
+            for (int i = 0; i < total; i++) {
+                JSONObject item = currentTodos.optJSONObject(i);
+                if (item == null) continue;
+                String status = item.optString("status");
+                String label = "in_progress".equals(status) && !item.optString("activeForm").trim().isEmpty()
+                        ? item.optString("activeForm").trim()
+                        : item.optString("content").trim();
+                LinearLayout row = ui.row();
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                TextView mark = ui.text(
+                        "completed".equals(status) ? "✓" : ("in_progress".equals(status) ? "●" : "○"),
+                        11,
+                        "completed".equals(status) ? MUTED : ("in_progress".equals(status) ? TEXT : FAINT)
+                );
+                if ("in_progress".equals(status) && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator.ofFloat(mark, View.ALPHA, 1f, .28f);
+                    pulse.setDuration(680);
+                    pulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                    pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                    pulse.start();
+                }
+                TextView text = "in_progress".equals(status) ? ui.title(label, 12) : ui.text(label, 12, "completed".equals(status) ? MUTED : BODY);
+                ui.add(row, mark, 16, WRAP);
+                ui.flex(row, text);
+                ui.add(todoBox, row, MATCH, WRAP);
+                if (i < total - 1) ui.gap(todoBox, 4);
+            }
+        }
+
+        void drawExecution() {
+            boolean show = devMode ? (sending || !executionEvents.isEmpty() || subagents.length() > 0 || (currentTodos != null && currentTodos.length() > 0)) : hasChatToolActivity();
+            boolean wasVisible = execution.getVisibility() == View.VISIBLE;
+            execution.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (!show) return;
+            if (!wasVisible) ui.popIn(execution, 0);
+            drawTodoBox();
+            String state = chatProgress == null ? "" : chatProgress.optString("state");
+            boolean waiting = state.equals("waiting_for_approval") || state.equals("unknown");
+            executionSpinner.setVisibility(sending && !waiting ? View.VISIBLE : View.GONE);
+            JSONObject latest = executionEvents.isEmpty() ? null : executionEvents.get(executionEvents.size() - 1);
+            String result;
+            if (sending && cancelRequested) result = "Parando…";
+            else if (sending) result = waiting ? "Aguardando decisão" : latest == null ? "Em andamento" : executionLabel(latest);
+            else if (chatCancelled) result = "Interrompido";
+            else result = chatError.isEmpty() ? "✓ Concluído" : "Encerrado";
+            int count = 0;
+            for (JSONObject event : executionEvents) if (event.optString("type").startsWith("tool.")) count++;
+            ui.single(executionHeadline);
+            executionHeadline.setText(result + (count > 0 ? " · " + count + (count == 1 ? " ação" : " ações") : ""));
+            executionViewport.getLayoutParams().height = ui.dp(Math.min(220, Math.max(30, executionEvents.size() * 31)));
+            executionViewport.setVisibility(executionExpanded ? View.VISIBLE : View.GONE);
+            subagentButton.setVisibility(executionExpanded && subagents.length() > 0 ? View.VISIBLE : View.GONE);
+            subagentButton.setText("Subagentes · " + subagents.length());
+            float rotation = executionExpanded ? 180f : 0f;
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                executionChevron.animate().rotation(rotation).setDuration(200).start();
+            } else executionChevron.setRotation(rotation);
+            if (executionExpanded) {
+                executionLog.removeAllViews();
+                int start = 0;
+                for (int i = start; i < executionEvents.size(); i++) {
+                    JSONObject event = executionEvents.get(i);
+                    TextView line = ui.text((executionStepCompleted(event) ? "✓ " : "· ") + executionLabel(event), 11, TEXT);
+                    ui.single(line);
+                    line.setGravity(Gravity.CENTER_VERTICAL);
+                    ui.add(executionLog, line, MATCH, 31);
+                    ui.reveal(line, 4, Math.min(i * 25, 200));
+                }
+            }
+        }
+
+        private void showSubagents() {
+            LinearLayout list = ui.column();
+            ScrollView scroll = ui.scroll();
+            scroll.addView(list);
+            OrbitAssistantSheet sheet = new OrbitAssistantSheet.Builder(ui).setTitle("Subagentes")
+                    .setView(scroll).setPositiveButton("Fechar", null).show();
+            for (int i = 0; i < subagents.length(); i++) {
+                JSONObject child = subagents.optJSONObject(i);
+                if (child == null) continue;
+                String title = child.optString("title", "Subagente");
+                String mode = child.optString("mode").equals("research") ? "Pesquisa" : "Implementação";
+                String state = child.optString("state");
+                LinearLayout card = ui.boxed(12);
+                ui.add(list, card, MATCH, WRAP);
+                ui.add(card, ui.title(title, 15), MATCH, WRAP);
+                ui.add(card, ui.text(mode + " · " + subagentState(state), 12, MUTED), MATCH, WRAP);
+                ui.gap(card, 6);
+                ui.add(card, ui.text(child.optString("task"), 13, TEXT), MATCH, WRAP);
+                String result = child.optString("result");
+                if (result.isEmpty()) result = child.optString("error");
+                if (!result.isEmpty()) {
+                    ui.gap(card, 8);
+                    TextView outcome = ui.text(result, 13, TEXT);
+                    outcome.setTextIsSelectable(true);
+                    ui.add(card, outcome, MATCH, WRAP);
+                }
+                String job = pendingChatId;
+                if (sending && !job.isEmpty() && (state.equals("running") || state.equals("waiting_for_approval"))) {
+                    ui.add(card, ui.button("Interromper subagente", () ->
+                            request("chat.subagent.cancel", json("id", job, "subagent_id", child.optString("id")),
+                                    reply -> {
+                                        sheet.dismiss();
+                                        if (job.equals(pendingChatId)) {
+                                            subagents = array(reply, "subagents");
+                                            drawExecution();
+                                        }
+                                    })), MATCH, WRAP);
+                }
+                ui.gap(list, 7);
+            }
+        }
+
+        private String subagentState(String state) {
+            switch (state) {
+                case "running": return "Em execução";
+                case "waiting_for_approval": return "Aguardando aprovação";
+                case "stopping": return "Interrompendo";
+                case "completed": return "Concluído";
+                case "failed": return "Falhou";
+                case "unknown": return "Resultado incerto";
+                default: return "Interrompido";
+            }
+        }
+
+        void updateStatus() {
+            statusText.setText("· " + status());
+        }
+
+        void updateControl() {
+            approvals.removeAllViews();
+            updateStatus();
+            String phase = chatProgress == null ? "" : chatProgress.optString("state");
+            if (sending && !cancelRequested && (phase.equals("waiting_for_approval") || phase.equals("unknown"))) {
+                Object value = chatProgress.opt("approval");
+                JSONObject control = value instanceof JSONObject ? (JSONObject) value : null;
+                if (value instanceof JSONArray && ((JSONArray) value).length() == 1) {
+                    control = ((JSONArray) value).optJSONObject(0);
+                }
+                if (devMode && control != null && !control.optString("diff").isEmpty()) {
+                    showInlineReview(control);
+                } else {
+                    TextView reviewBtn = ui.pill(phase.equals("unknown") ? "Revisar execução incerta" : "Revisar decisão pendente",
+                            "check", false, () -> presentApproval("chat", chatProgress, this::acceptControl));
+                    ui.add(approvals, reviewBtn, WRAP, 36);
+                    ui.popIn(reviewBtn, 0);
+                }
+            }
+            JSONObject terminal = chatProgress == null ? null : chatProgress.optJSONObject("terminal");
+            if (terminal == null) terminal = lastTerminal;
+            if (terminal != null && !terminal.optString("id").isEmpty() && devMode) {
+                JSONObject selected = terminal;
+                ui.gap(approvals, 7);
+                ui.add(approvals, ui.pill("Abrir saída", "terminal", false,
+                        () -> openTerminal(selected)), WRAP, 34);
+            }
+        }
+
+        private void showAccountSwitch(String position) {
+            int version = ++accountNoticeGeneration;
+            accountNotice.setText("Conta alternada automaticamente · Conta " + position);
+            accountNotice.setVisibility(View.VISIBLE);
+            accountNotice.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+            ui.reveal(accountNotice, -9, 0);
+            accountNotice.postDelayed(() -> {
+                if (version != accountNoticeGeneration) return;
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    accountNotice.animate().alpha(0).translationY(-ui.dp(7)).setDuration(180).withEndAction(() -> {
+                        if (version == accountNoticeGeneration) accountNotice.setVisibility(View.GONE);
+                    }).start();
+                } else accountNotice.setVisibility(View.GONE);
+            }, 2500);
+        }
+
+        private void acceptControl(JSONObject result) {
+            if (!sending || !pendingChatId.equals(result.optString("id", pendingChatId))) return;
+            chatProgress = result;
+            updateControl();
+        }
+
+        private void showInlineReview(JSONObject control) {
+            LinearLayout card = ui.boxed(10);
+            ui.add(card, ui.title("Revisar alterações", 14), MATCH, 25);
+            JSONArray steps = array(control, "steps");
+            for (int i = 0; i < steps.length(); i++) {
+                JSONObject step = steps.optJSONObject(i);
+                JSONObject args = step == null ? null : step.optJSONObject("payload");
+                String path = args == null ? "" : args.optString("path");
+                if (!path.isEmpty()) {
+                    TextView file = ui.text(path, 12, MUTED);
+                    file.setTypeface(Typeface.MONOSPACE);
+                    ui.add(card, file, MATCH, WRAP);
+                }
+            }
+            ui.gap(card, 6);
+            ui.add(card, dev.diffView(control.optString("diff"), 160), MATCH, WRAP);
+            ui.gap(card, 8);
+            LinearLayout buttons = ui.row();
+            TextView reject = ui.pill("Recusar", null, false, () -> decideInline(control, false, buttons));
+            TextView approve = ui.pill("Aprovar", null, true, () -> decideInline(control, true, buttons));
+            buttons.addView(reject, new LinearLayout.LayoutParams(0, ui.dp(35), 1));
+            ui.gap(buttons, 8);
+            buttons.addView(approve, new LinearLayout.LayoutParams(0, ui.dp(35), 1));
+            ui.add(card, buttons, MATCH, WRAP);
+            ui.add(approvals, card, MATCH, WRAP);
+            ui.popIn(card, 0);
+        }
+
+        private void decideInline(JSONObject control, boolean approve, LinearLayout buttons) {
+            if (!sending || cancelRequested || chatProgress == null || !chatProgress.optString("state").equals("waiting_for_approval")) return;
+            for (int i = 0; i < buttons.getChildCount(); i++) buttons.getChildAt(i).setEnabled(false);
+            JSONObject input = json("id", chatProgress.optString("id"), "request_id", control.optString("request_id"));
+            request(approve ? "chat.approve" : "chat.reject", input, this::acceptControl, error -> {
+                for (int i = 0; i < buttons.getChildCount(); i++) buttons.getChildAt(i).setEnabled(true);
+                toast(error);
+            });
+        }
+
+        private void sendDraft() {
+            String message = draft.getText().toString();
+            String trimmed = message.trim();
+            if ((trimmed.isEmpty() && attachments().isEmpty()) || sending || loadingChat || focusChanging) return;
+            if (trimmed.codePointCount(0, trimmed.length()) > 40000) {
+                draft.setError("Use até 40.000 caracteres por mensagem.");
+                return;
+            }
+            if (devMode && focusWorkspace.isEmpty() && projectWorkspace.isEmpty()) {
+                toast("Escolha a pasta do projeto antes de enviar.");
+                return;
+            }
+            ArrayList<OrbitAssistantImages.Item> selected = new ArrayList<>(attachments());
+            Message anchor = editingMessage;
+            if (anchor != null) {
+                confirmRewind(anchor, trimmed, selected);
+                return;
+            }
+            draft.setText("");
+            attachments().clear();
+            send(message, selected, null);
+        }
+
+        private void dictation() {
+            long generation = chatGeneration;
+            host.dictate(text -> activity.runOnUiThread(() -> {
+                if (activity.isDestroyed() || currentChat != this || generation != chatGeneration) return;
+                if (text == null || text.trim().isEmpty()) {
+                    toast("Nenhum ditado recebido.");
+                    return;
+                }
+                String separator = draft.length() == 0 ? "" : " ";
+                draft.append(separator + text.trim());
+                draft.setSelection(draft.length());
+            }));
+        }
+
+        void updateComposer() {
+            boolean hasDraft = !draft.getText().toString().trim().isEmpty() || !attachments().isEmpty();
+            editBar.setVisibility(editingMessage == null ? View.GONE : View.VISIBLE);
+            boolean canSteer = sending && !pendingChatId.isEmpty() && !cancelRequested && hasDraft;
+            String glyph = (sending && !canSteer) ? "stop" : "up";
+            boolean ready = !loadingChat && !focusChanging
+                    && (canSteer || (sending ? !pendingChatId.isEmpty() && !cancelRequested : hasDraft));
+            mic.setVisibility(devMode ? View.GONE : View.VISIBLE);
+            draft.setHint(devMode ? "Pedir uma mudança..." : "Perguntar à Órbita...");
+            if (!glyph.equals(composerGlyph) || ready != composerReady) {
+                boolean animate = !composerGlyph.isEmpty() && !glyph.equals(composerGlyph);
+                composerGlyph = glyph;
+                composerReady = ready;
+                ImageView control = ui.icon(glyph, 17, BG);
+                ui.clickable(control, TEXT, 50, 0, () -> {
+                    if (loadingChat || focusChanging) return;
+                    if (!sending) sendDraft();
+                    else if (draft.getText().toString().trim().isEmpty() && attachments().isEmpty()) cancelResponse();
+                    else steerDraft();
+                });
+                ui.tactile(control);
+                control.setEnabled(ready);
+                control.setAlpha(ready ? 1f : .52f);
+                sendControl.removeAllViews();
+                sendControl.addView(control, new FrameLayout.LayoutParams(MATCH, MATCH));
+                if (animate && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    control.setAlpha(0);
+                    control.setRotation(sending ? -18f : 18f);
+                    control.setScaleX(.72f);
+                    control.setScaleY(.72f);
+                    control.animate().alpha(ready ? 1f : .52f).rotation(0).scaleX(1).scaleY(1)
+                            .setDuration(200).setInterpolator(OrbitAssistantViewVisual.SPRING).start();
+                }
+            }
+            updateThinking();
+            updateStatus();
+        }
+
+        private void steerDraft() {
+            if (!sending || pendingChatId.isEmpty() || cancelRequested) return;
+            String rawText = draft.getText().toString().trim();
+            ArrayList<OrbitAssistantImages.Item> selected = new ArrayList<>(attachments());
+            if (rawText.isEmpty() && selected.isEmpty()) return;
+            if (rawText.codePointCount(0, rawText.length()) > 40000) {
+                draft.setError("Use até 40.000 caracteres por mensagem.");
+                return;
+            }
+            String text = rawText.isEmpty() ? "Analise as imagens anexadas." : rawText;
+            String id = pendingChatId;
+            draft.setText("");
+            attachments().clear();
+            Message steered = new Message(text, true, System.currentTimeMillis() / 1000L, "");
+            steered.localImages.addAll(selected);
+            int responseIndex = pendingResponse == null ? -1 : messages.indexOf(pendingResponse);
+            if (responseIndex >= 0) {
+                messages.add(responseIndex, steered);
+                pendingResponse.text = "";
+            } else {
+                messages.add(steered);
+            }
+            executionAnchor = steered;
+            updateComposer();
+            render(true);
+            ui.chatArrival(messageRows.get(steered));
+            scrollToEnd();
+            JSONObject payload = json("id", id, "text", text);
+            if (!selected.isEmpty()) {
+                JSONArray encoded = new JSONArray();
+                for (OrbitAssistantImages.Item item : selected) encoded.put(item.payload());
+                put(payload, "images", encoded);
+            }
+            request("chat.steer", payload, answer -> {
+                if (!id.equals(pendingChatId)) return;
+                toast("Instrução enviada!");
+            }, error -> {
+                messages.remove(steered);
+                if (currentChat == this) {
+                    if (!selected.isEmpty() && attachments().isEmpty()) attachments().addAll(selected);
+                    render();
+                    if (!rawText.isEmpty() && draft.getText().toString().trim().isEmpty()) {
+                        draft.setText(rawText);
+                        draft.setSelection(rawText.length());
+                    }
+                }
+                toast(error);
+            });
+        }
+
+        private void cancelResponse() {
+            if (!sending || pendingChatId.isEmpty() || cancelRequested) return;
+            String id = pendingChatId;
+            cancelRequested = true;
+            updateComposer();
+            updateControl();
+            drawExecution();
+            request("chat.cancel", json("id", id), answer -> {
+                if (!id.equals(pendingChatId)) return;
+                if (currentChat != null) currentChat.updateStatus();
+            }, error -> {
+                if (!id.equals(pendingChatId)) return;
+                cancelRequested = false;
+                if (currentChat != null) {
+                    currentChat.updateComposer();
+                    currentChat.updateControl();
+                    currentChat.drawExecution();
+                }
+                toast(error);
+            });
+        }
+
+        void finishResponse(Message response) {
+            updateContextPill();
+            View previous = messageRows.get(response);
+            boolean firstAppearance = previous == null || previous.getVisibility() != View.VISIBLE;
+            animatedMessage = response;
+            render(nearEnd());
+            animatedMessage = null;
+            if (firstAppearance) ui.chatArrival(messageRows.get(response));
+        }
+
+        void render() {
+            render(true);
+        }
+
+        private void render(boolean follow) {
+            int position = scroll.getScrollY();
+            contents.clear();
+            messageRows.clear();
+            if (execution.getParent() instanceof ViewGroup) ((ViewGroup) execution.getParent()).removeView(execution);
+            feed.removeAllViews();
+            if (messages.isEmpty()) {
+                if (loadingChat) dayMarker("Carregando conversa…");
+
+            } else {
+                String previous = "";
+                boolean nextResponseHasActivity = false;
+                for (Message message : messages) {
+                    String date = ui.day(message.at);
+                    if (!date.equals(previous) && !date.isEmpty()) dayMarker(date);
+                    previous = date;
+                    boolean showActivity = nextResponseHasActivity && !message.mine;
+                    addMessage(message, showActivity);
+                    nextResponseHasActivity = (devMode || hasChatToolActivity()) && message == executionAnchor;
+                }
+                if (nextResponseHasActivity) addExecution(feed);
+            }
+            ui.add(feed, approvals, MATCH, WRAP);
+            if (chatError != null && !chatError.isEmpty()) {
+                TextView error = ui.text(chatError, 12, ROSE);
+                ui.padding(error, 12, 10);
+                error.setBackground(ui.background(SURFACE, 8, BORDER));
+                ui.add(feed, error, MATCH, WRAP);
+                if (!recoverablePrompt.isEmpty()) {
+                    ui.gap(feed, 6);
+                    ui.add(feed, ui.button("Tentar novamente", () -> {
+                        String original = recoverablePrompt;
+                        if (original.isEmpty()) return;
+                        if (executionEvents.isEmpty() && !sending && draft.length() == 0
+                                && (!devMode || !focusWorkspace.isEmpty() || !projectWorkspace.isEmpty())) {
+                            ArrayList<OrbitAssistantImages.Item> selected = new ArrayList<>(attachments());
+                            attachments().clear();
+                            send(original, selected, null);
+                            return;
+                        }
+                        if (draft.length() > 0) draft.append("\n\n");
+                        draft.append(original);
+                        draft.setSelection(draft.length());
+                        recoverablePrompt = "";
+                        render(nearEnd());
+                    }), MATCH, 42);
+                }
+                if (!sending && !activeSession.isEmpty() && messages.isEmpty()) {
+                    ui.gap(feed, 5);
+                    ui.add(feed, ui.button("Tentar novamente", () -> readHistory(true)), MATCH, 42);
+                }
+            }
+            rebuildAttachments(null);
+            updateComposer();
+            updateFolder();
+            updateControl();
+            drawExecution();
+            if (follow) scrollToEnd();
+            else {
+                long generation = chatGeneration;
+                scroll.post(() -> { if (generation == chatGeneration) scroll.scrollTo(0, position); });
+            }
+        }
+
+        private void dayMarker(String label) {
+            TextView date = ui.text(label, 10, MUTED);
+            date.setGravity(Gravity.CENTER);
+            ui.padding(date, 10, 3);
+            date.setBackground(ui.background(SURFACE, 12, BORDER));
+            LinearLayout divider = ui.row();
+            divider.addView(ui.line(), new LinearLayout.LayoutParams(0, 1, 1));
+            ui.gap(divider, 5);
+            ui.add(divider, date, WRAP, WRAP);
+            ui.gap(divider, 5);
+            divider.addView(ui.line(), new LinearLayout.LayoutParams(0, 1, 1));
+            ui.add(feed, divider, MATCH, WRAP);
+            ui.gap(feed, 9);
+        }
+
+        private void addExecution(LinearLayout container) {
+            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(WRAP, WRAP);
+            layout.topMargin = ui.dp(4);
+            layout.bottomMargin = ui.dp(7);
+            container.addView(execution, layout);
+        }
+
+        private void showMessageImages(LinearLayout target, Message message) {
+            boolean local = !message.localImages.isEmpty();
+            int count = local ? message.localImages.size() : message.remoteImages == null ? 0 : message.remoteImages.length();
+            if (count == 0) return;
+            LinearLayout grid = ui.column();
+            for (int index = 0; index < count; index += 2) {
+                LinearLayout line = ui.row();
+                for (int column = index; column < Math.min(index + 2, count); column++) {
+                    final int colIndex = column;
+                    ImageView photo = new ImageView(activity);
+                    photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    photo.setBackground(ui.background(SURFACE, 10, BORDER));
+                    photo.setClipToOutline(true);
+                    photo.setContentDescription("Ampliar imagem " + (column + 1));
+                    final String id;
+                    if (local) {
+                        OrbitAssistantImages.Item item = message.localImages.get(column);
+                        photo.setImageBitmap(item.thumbnail);
+                        id = item.id;
+                        photo.setOnClickListener(view -> images.load(item, image -> images.show(photo, image)));
+                    } else {
+                        JSONObject item = message.remoteImages.optJSONObject(column);
+                        id = item == null ? "" : item.optString("id");
+                        if (!id.isEmpty()) {
+                            images.load(id, bitmap -> {
+                                photo.setImageBitmap(bitmap);
+                                ui.popIn(photo, colIndex * 50);
+                            });
+                            photo.setOnClickListener(view -> images.load(id, image -> images.show(photo, image)));
+                        }
+                    }
+                    ui.tactile(photo);
+                    if (line.getChildCount() > 0) ui.gap(line, 5);
+                    int size = message.mine ? 96 : 220;
+                    int height = message.mine ? 92 : 220;
+                    ui.add(line, photo, size, height);
+                }
+                ui.add(grid, line, WRAP, WRAP);
+                ui.gap(grid, 5);
+            }
+            ui.add(target, grid, WRAP, WRAP);
+        }
+
+        private void messageExtras(LinearLayout row, Message message) {
+            if (message.memories != null) {
+                boolean saved = array(message.memories, "saved").length() > 0;
+                JSONArray ids = new JSONArray();
+                for (String type : new String[]{"saved", "recalled"}) {
+                    JSONArray group = array(message.memories, type);
+                    for (int i = 0; i < group.length(); i++) ids.put(group.optInt(i));
+                }
+                if (ids.length() > 0) {
+                    String session = devMode ? activeSession : "";
+                    TextView marker = ui.pill(saved ? "Memória atualizada" : "Memória consultada", "memory", false,
+                            () -> memory.open(session, "Órbita Memory", ids));
+                    ui.add(row, marker, WRAP, 28);
+                    if (pulseMemory == message || animatedMessage == message)
+                        ui.radialPulse(marker);
+                }
+            }
+            if (devMode && message.canUndo) {
+                LinearLayout action = ui.row();
+                ImageView marker = ui.icon("undo", 14, TEXT);
+                ui.add(action, marker, 22, 27);
+                TextView label = ui.text("Desfazer rodada", 11, TEXT);
+                ui.add(action, label, WRAP, 27);
+                ui.padding(action, 5, 0);
+                ui.materialAction(action, 8, () -> undo(message, action, marker));
+                ui.add(row, action, WRAP, 29);
+            }
+        }
+
+        private void addMessage(Message message, boolean showActivity) {
+            LinearLayout row = ui.column();
+            row.setGravity(message.mine ? Gravity.END : Gravity.START);
+            LinearLayout bubble = ui.column();
+            int width = activity.getResources().getDisplayMetrics().widthPixels;
+            int maxWidth = message.mine ? Math.round(width * .74f) - ui.dp(24) : width - ui.dp(28);
+            if (message.mine) {
+                ui.padding(bubble, 12, 8);
+                bubble.setBackground(ui.background(0xff1e1e1e, 12, 0xff2c2c2c));
+            } else {
+                LinearLayout header = ui.row();
+                ui.add(header, ui.moon(19), 31, 31);
+                ui.gap(header, 9);
+                LinearLayout name = ui.column();
+                ui.add(name, ui.title("Órbita", 13), MATCH, WRAP);
+                ui.add(name, ui.text(devMode ? "Agente · Desenvolvimento" : "Assistente pessoal", 10, MUTED), MATCH, WRAP);
+                ui.flex(header, name);
+                if (prefs.getBoolean("chatTimestamps", true)) ui.add(header, clock(message, false), WRAP, WRAP);
+                ui.add(row, header, MATCH, 33);
+                ui.gap(row, 3);
+                if (showActivity) addExecution(row);
+            }
+            JSONArray sources = message.grounding == null ? null : message.grounding.optJSONArray("sources");
+            String rendered = citedText(message);
+            if (message.mine) showMessageImages(bubble, message);
+            if (message == pendingResponse || message.mine || !addCodeBlocks(bubble, rendered, maxWidth, sources)) {
+                TextView body = messageText(rendered, maxWidth, true, sources);
+                ui.add(bubble, body, WRAP, WRAP);
+                contents.put(message, body);
+            }
+            if (!message.mine) showMessageImages(bubble, message);
+            ui.add(row, bubble, message.mine ? WRAP : MATCH, WRAP);
+            if (sources != null && sources.length() > 0) addSources(row, message, sources);
+            if (message == animatedMessage) {
+                for (int i = 0; i < bubble.getChildCount(); i++)
+                    ui.reveal(bubble.getChildAt(i), 5, Math.min(i * 40, 320));
+            }
+            if (message.mine) {
+                LinearLayout details = ui.row();
+                if (prefs.getBoolean("chatTimestamps", true))
+                    ui.add(details, clock(message, !message.id.isEmpty()), WRAP, WRAP);
+                if (!message.id.isEmpty()) ui.add(details, ui.iconButton("dots_h", "Opções da mensagem enviada", 14,
+                        () -> messageMenu(message)), 29, 27);
+                ui.add(row, details, WRAP, WRAP);
+            }
+            if (message != pendingResponse && !message.text.isEmpty()) {
+                if (!message.mine) {
+                    LinearLayout actions = ui.row();
+                    ui.add(actions, ui.iconButton("speaker", "Ouvir", 16, () -> host.play(message.text)), 34, 30);
+                    ui.add(actions, ui.iconButton("copy", "Copiar", 15, () -> copyText("Resposta da Órbita", message.text)), 34, 30);
+                    if (original(message) != null) {
+                        ImageView regenerate = ui.icon("regenerate", 15, TEXT);
+                        regenerate.setContentDescription("Regenerar resposta");
+                        ui.clickable(regenerate, 0, 12, 0, () -> regenerate(message, regenerate));
+                        ui.tactile(regenerate);
+                        ui.add(actions, regenerate, 34, 30);
+                    }
+                    ui.add(actions, ui.iconButton("dots_h", "Opções da mensagem", 15, () -> messageMenu(message)), 34, 30);
+                    if (pinned().contains(message.id)) ui.add(actions, ui.icon("star", 12, MUTED), 20, 30);
+                    ui.add(row, actions, MATCH, 30);
+                    messageExtras(row, message);
+                }
+                bubble.setOnLongClickListener(view -> { messageMenu(message); return true; });
+            }
+            ui.add(feed, row, MATCH, WRAP);
+            ui.gap(feed, 9);
+            messageRows.put(message, row);
+            boolean hasImages = message.remoteImages != null && message.remoteImages.length() > 0;
+            if (message == pendingResponse && message.text.isEmpty() && !hasImages && !showActivity) row.setVisibility(View.GONE);
+        }
+
+        private String citedText(Message message) {
+            JSONArray citations = message.grounding == null ? null : message.grounding.optJSONArray("citations");
+            if (citations == null || citations.length() == 0) return message.text;
+            java.util.TreeMap<Integer, java.util.TreeSet<Integer>> offsets = new java.util.TreeMap<>(java.util.Collections.reverseOrder());
+            int size = message.text.codePointCount(0, message.text.length());
+            for (int i = 0; i < citations.length(); i++) {
+                JSONObject cite = citations.optJSONObject(i);
+                if (cite == null) continue;
+                int end = cite.optInt("end");
+                if (end > 0 && end <= size)
+                    offsets.computeIfAbsent(end, ignored -> new java.util.TreeSet<>()).add(cite.optInt("source"));
+            }
+            StringBuilder text = new StringBuilder(message.text);
+            offsets.forEach((end, numbers) -> {
+                StringBuilder badges = new StringBuilder();
+                for (Integer number : numbers) badges.append(" [").append(number).append(']');
+                text.insert(message.text.offsetByCodePoints(0, end), badges);
+            });
+            return text.toString();
+        }
+
+        private void addSources(LinearLayout row, Message message, JSONArray sources) {
+            LinearLayout group = ui.column();
+            android.widget.HorizontalScrollView shelf = new android.widget.HorizontalScrollView(activity);
+            shelf.setHorizontalScrollBarEnabled(false);
+            LinearLayout details = ui.column();
+            JSONArray queries = message.grounding.optJSONArray("queries");
+            if (queries != null && queries.length() > 0) {
+                ArrayList<String> terms = new ArrayList<>();
+                for (int i = 0; i < queries.length(); i++) terms.add(queries.optString(i));
+                TextView termsLabel = ui.text("Consultas · " + android.text.TextUtils.join(" · ", terms), 10, MUTED);
+                termsLabel.setMaxLines(3);
+                termsLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                ui.padding(termsLabel, 6, 3);
+                ui.add(details, termsLabel, MATCH, WRAP);
+            }
+            LinearLayout cards = ui.row();
+            shelf.addView(cards);
+            ui.add(details, shelf, MATCH, WRAP);
+            ImageView arrow = ui.icon("down", 12, MUTED);
+            LinearLayout toggle = ui.row();
+            ui.add(toggle, ui.title("Fontes · " + sources.length(), 11), WRAP, WRAP);
+            ui.add(toggle, arrow, 23, 24);
+            ui.padding(toggle, 8, 0);
+            details.setVisibility(expandedSources.contains(message.id) ? View.VISIBLE : View.GONE);
+            arrow.setRotation(expandedSources.contains(message.id) ? 180 : 0);
+            ui.materialAction(toggle, 14, () -> {
+                ui.expand(group);
+                boolean expanded = !expandedSources.remove(message.id);
+                if (expanded) expandedSources.add(message.id);
+                details.setVisibility(expanded ? View.VISIBLE : View.GONE);
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    arrow.animate().rotation(expanded ? 180 : 0).setDuration(220).start();
+                    if (expanded) for (int i = 0; i < cards.getChildCount(); i++)
+                        ui.reveal(cards.getChildAt(i), 6, Math.min(i * 40, 320));
+                } else arrow.setRotation(expanded ? 180 : 0);
+            });
+            ui.add(group, toggle, WRAP, 28);
+            ui.gap(group, 4);
+            ui.add(group, details, MATCH, WRAP);
+            for (int i = 0; i < sources.length(); i++) {
+                JSONObject source = sources.optJSONObject(i);
+                if (source == null) continue;
+                String url = source.optString("url");
+                String domain = source.optString("domain");
+                String title = source.optString("title", domain);
+                LinearLayout card = ui.column();
+                ui.padding(card, 9, 7);
+                TextView domainLabel = ui.text("[" + (i + 1) + "]  " + domain, 10, MUTED);
+                TextView titleLabel = ui.title(title, 12);
+                TextView urlLabel = ui.text(url.replaceFirst("^https?://", ""), 10, MUTED);
+                ui.single(domainLabel);
+                ui.single(titleLabel);
+                ui.single(urlLabel);
+                ui.add(card, domainLabel, MATCH, WRAP);
+                ui.add(card, titleLabel, MATCH, WRAP);
+                ui.add(card, urlLabel, MATCH, WRAP);
+                ui.clickable(card, SURFACE, 8, BORDER, () -> openLink(url));
+                ui.tactile(card);
+                if (cards.getChildCount() > 0) ui.gap(cards, 6);
+                ui.add(cards, card, 174, WRAP);
+            }
+            ui.add(row, group, MATCH, WRAP);
+        }
+
+        private void openLink(String address) {
+            android.net.Uri url = android.net.Uri.parse(address);
+            String scheme = url.getScheme();
+            String hostName = url.getHost();
+            if (hostName == null || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) return;
+            if ("localhost".equalsIgnoreCase(hostName) || "127.0.0.1".equals(hostName) || "0.0.0.0".equals(hostName)) {
+                dev.openPreviewLink(url);
+                return;
+            }
+            try {
+                activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, url));
+            } catch (android.content.ActivityNotFoundException error) {
+                toast("Nenhum navegador disponível.");
+            }
+        }
+
+        private URLSpan link(String url, boolean citation) {
+            return new URLSpan(url) {
+                @Override public void onClick(View view) { openLink(url); }
+                @Override public void updateDrawState(android.text.TextPaint paint) {
+                    paint.setColor(citation ? MUTED : TEXT);
+                    paint.setUnderlineText(!citation);
+                }
+            };
+        }
+
+        private TextView clock(Message message, boolean delivered) {
+            TextView timestamp = ui.text(ui.time(message.at) + (delivered ? "  ✓✓" : ""), 10, MUTED);
+            timestamp.setFontFeatureSettings("tnum");
+            return timestamp;
+        }
+
+        private TextView messageText(String content, int width, boolean format, JSONArray sources) {
+            TextView body = ui.text(content, prefs.getInt("chatTextSize", 14), BODY);
+            body.setLineSpacing(ui.dp(3), 1.07f);
+            body.setTextIsSelectable(!content.isEmpty());
+            body.setMaxWidth(width);
+            if (format) applyMarkdown(body, content, sources);
+            return body;
+        }
+
+        private void applyMarkdown(TextView body, String content, JSONArray sources) {
+            OrbitChatMarkdown markdown = OrbitChatMarkdown.parse(content);
+            SpannableStringBuilder styled = new SpannableStringBuilder(markdown.text);
+            boolean hasLinks = false;
+            for (OrbitChatMarkdown.Run run : markdown.runs) {
+                switch (run.style) {
+                    case BOLD:
+                        span(styled, run, new StyleSpan(Typeface.BOLD));
+                        break;
+                    case ITALIC:
+                        span(styled, run, new StyleSpan(Typeface.ITALIC));
+                        break;
+                    case CODE:
+                        span(styled, run, new TypefaceSpan("monospace"));
+                        span(styled, run, new BackgroundColorSpan(ITEM));
+                        span(styled, run, new ForegroundColorSpan(MUTED));
+                        break;
+                    case LINK:
+                        hasLinks = true;
+                        span(styled, run, link(run.target, false));
+                        span(styled, run, new ForegroundColorSpan(TEXT));
+                        break;
+                    case CITATION:
+                        JSONObject source = sources == null ? null : sources.optJSONObject(run.level - 1);
+                        if (source != null) {
+                            hasLinks = true;
+                            span(styled, run, link(source.optString("url"), true));
+                            span(styled, run, new BackgroundColorSpan(ITEM));
+                            span(styled, run, new RelativeSizeSpan(.84f));
+                        }
+                        break;
+                    case HEADING:
+                        span(styled, run, new StyleSpan(Typeface.BOLD));
+                        span(styled, run, new RelativeSizeSpan(run.level < 3 ? 1.46f : 1.28f));
+                        span(styled, run, new ForegroundColorSpan(TEXT));
+                        break;
+                    case LIST:
+                        span(styled, run, new LeadingMarginSpan.Standard(ui.dp(run.level * 10), ui.dp(run.level * 10 + 13)));
+                        break;
+                    case QUOTE:
+                        span(styled, run, new QuoteSpan(TEXT));
+                        span(styled, run, new ForegroundColorSpan(MUTED));
+                        break;
+                }
+            }
+            body.setText(styled);
+            if (!content.isEmpty() && !body.isTextSelectable()) body.setTextIsSelectable(true);
+            if (hasLinks) {
+                body.setLinkTextColor(TEXT);
+                body.setMovementMethod(LinkMovementMethod.getInstance());
+            }
+        }
+
+        private void span(SpannableStringBuilder target, OrbitChatMarkdown.Run run, Object styling) {
+            target.setSpan(styling, run.start, run.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+
+        private boolean addCodeBlocks(LinearLayout bubble, String text, int width, JSONArray sources) {
+            Matcher starts = CODE_FENCE.matcher(text);
+            int cursor = 0;
+            boolean found = false;
+            while (starts.find(cursor)) {
+                String fence = starts.group(1);
+                String language = starts.group(2).toLowerCase(Locale.ROOT);
+                Matcher closing = Pattern.compile("(?m)^ {0,3}" + Pattern.quote(fence)
+                        + Pattern.quote(fence.substring(0, 1)) + "*[ \\t]*(?:\\r?$)").matcher(text);
+                if (!closing.find(starts.end())) break;
+                String prose = text.substring(cursor, starts.start()).trim();
+                if (!prose.isEmpty()) ui.add(bubble, messageText(prose, width, true, sources), WRAP, WRAP);
+                String code = text.substring(starts.end(), closing.start()).replaceFirst("\\r?\\n$", "");
+                if (!code.isEmpty()) codeBlock(bubble, language, code, width);
+                else ui.add(bubble, messageText(text.substring(starts.start(), closing.end()), width, false, null), WRAP, WRAP);
+                cursor = closing.end();
+                found = true;
+            }
+            if (found) {
+                String tail = text.substring(cursor).trim();
+                if (!tail.isEmpty()) ui.add(bubble, messageText(tail, width, true, sources), WRAP, WRAP);
+            }
+            return found;
+        }
+
+        private void codeBlock(LinearLayout bubble, String language, String code, int width) {
+            LinearLayout card = ui.column();
+            ui.padding(card, 9, 6);
+            card.setBackground(ui.background(SURFACE, 8, BORDER));
+            ui.gap(bubble, 6);
+            bubble.addView(card, new LinearLayout.LayoutParams(width, WRAP));
+            LinearLayout header = ui.row();
+            TextView tag = ui.title(language.isEmpty() ? "Código" : language, 11);
+            tag.setSingleLine();
+            tag.setTextColor(MUTED);
+            tag.setTypeface(Typeface.MONOSPACE);
+            tag.setEllipsize(TextUtils.TruncateAt.END);
+            ui.flex(header, tag);
+            ui.add(header, ui.iconButton("copy", "Copiar código", 15, () -> copyText("Código", code)), 38, 37);
+            if (devMode && code.length() <= 32000 && java.util.Arrays.asList("python", "python3", "py", "bash", "sh",
+                    "shell", "zsh", "terminal", "console").contains(language)) {
+                ui.add(header, ui.button("Rodar", () -> runCode(language, code)), WRAP, WRAP);
+            }
+            ui.add(card, header, MATCH, WRAP);
+            HorizontalScrollView codeScroll = new HorizontalScrollView(activity);
+            codeScroll.setHorizontalScrollBarEnabled(true);
+            TextView snippet = ui.text(code, 12, TEXT);
+            snippet.setTypeface(Typeface.MONOSPACE);
+            snippet.setTextIsSelectable(true);
+            snippet.setHorizontallyScrolling(true);
+            ui.padding(snippet, 3, 6);
+            codeScroll.addView(snippet, new FrameLayout.LayoutParams(WRAP, WRAP));
+            ui.add(card, codeScroll, MATCH, WRAP);
+            ui.gap(bubble, 6);
+        }
+
+        private void runCode(String language, String code) {
+            if (focusChanging || loadingChat) return;
+            JSONObject input = json("code", code, "language", language, "confirm", true);
+            addChatIdentity(input);
+            long generation = chatGeneration;
+            String folder = focusPath;
+            ui.confirm("Rodar no Termux", folder.isEmpty() ? "Use o diretório de trabalho desta conversa."
+                    : "Pasta de trabalho: ~/" + folder, "Rodar", () -> {
+                if (generation != chatGeneration || focusChanging || !folder.equals(focusPath)) return;
+                request("chat.code.run", input, result -> {
+                    JSONObject process = object(result, "process");
+                    if (!process.optString("id").isEmpty()) {
+                        openTerminal(process);
+                    }
+                });
+            });
+        }
+
+        void delta(Message message) {
+            TextView text = contents.get(message);
+            boolean follow = nearEnd();
+            if (text == null) {
+                render(follow);
+                return;
+            }
+            applyMarkdown(text, message.text, null);
+            View row = messageRows.get(message);
+            if (row != null && message.text.isEmpty() && execution.getParent() != row) row.setVisibility(View.GONE);
+            if (row != null && !message.text.isEmpty() && row.getVisibility() != View.VISIBLE) {
+                row.setVisibility(View.VISIBLE);
+                ui.chatArrival(row);
+            }
+            if (follow) scrollToEnd();
+        }
+
+        private boolean nearEnd() {
+            return !scroll.canScrollVertically(1)
+                    || feed.getHeight() - scroll.getScrollY() - scroll.getHeight() < ui.dp(72);
+        }
+
+        private void updateJump() {
+            boolean visible = feed.getHeight() - scroll.getScrollY() - scroll.getHeight() > ui.dp(150);
+            if (jumpVisible == visible) return;
+            jumpVisible = visible;
+            jump.animate().cancel();
+            if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                jump.setVisibility(visible ? View.VISIBLE : View.GONE);
+                return;
+            }
+            if (visible) {
+                if (jump.getVisibility() != View.VISIBLE) {
+                    jump.setAlpha(0);
+                    jump.setScaleX(.72f);
+                    jump.setScaleY(.72f);
+                    jump.setVisibility(View.VISIBLE);
+                }
+                jump.animate().alpha(1).scaleX(1).scaleY(1).setDuration(180).withEndAction(null).start();
+            } else {
+                jump.animate().alpha(0).scaleX(.72f).scaleY(.72f).setDuration(150)
+                        .withEndAction(() -> { if (!jumpVisible) jump.setVisibility(View.GONE); }).start();
+            }
+        }
+
+        private void scrollToEnd() {
+            long generation = chatGeneration;
+            scroll.post(() -> {
+                if (generation != chatGeneration) return;
+                scroll.scrollTo(0, feed.getHeight());
+                updateJump();
+            });
+        }
+    }
+
+    private String controlState(JSONObject job) {
+        if (job == null) return "";
+        return job.optString("state") + "\n" + job.optString("approval") + "\n" + job.optString("terminal");
+    }
+
+    void presentApproval(String kind, JSONObject job, Consumer<JSONObject> next) {
+        String id = job.optString("id");
+        if (job.optString("state").equals("unknown")) {
+            ui.confirm("Execução incerta", "Encerrar acompanhamento sem repetir o pedido?", "Encerrar",
+                    () -> request(kind + ".cancel", json("id", id), next));
+            return;
+        }
+        Object payload = job.opt("approval");
+        if (payload instanceof JSONArray) {
+            JSONArray controls = (JSONArray) payload;
+            if (controls.length() == 1 && controls.optJSONObject(0) != null) {
+                presentControl(kind, id, controls.optJSONObject(0), next);
+            } else {
+                ArrayList<JSONObject> options = new ArrayList<>();
+                ArrayList<String> labels = new ArrayList<>();
+                for (int i = 0; i < controls.length(); i++) {
+                    JSONObject item = controls.optJSONObject(i);
+                    if (item == null) continue;
+                    options.add(item);
+                    labels.add(item.optString("title", "Decisão " + (i + 1)));
+                }
+                if (options.isEmpty()) toast("A ponte ainda não informou os detalhes da decisão.");
+                else ui.choose("Decisões pendentes", labels.toArray(new String[0]),
+                        i -> presentControl(kind, id, options.get(i), next));
+            }
+        } else if (payload instanceof JSONObject) {
+            presentControl(kind, id, (JSONObject) payload, next);
+        } else {
+            toast("A ponte ainda não informou os detalhes da decisão.");
+        }
+    }
+
+    private void showCheckpoints() {
+        if (activeSession.isEmpty()) {
+            toast("Abra uma conversa com alterações.");
+            return;
+        }
+        String session = activeSession;
+        request("chat.checkpoints", json("session_id", session), result -> {
+            JSONArray items = array(result, "items");
+            ArrayList<JSONObject> points = new ArrayList<>();
+            ArrayList<String> labels = new ArrayList<>();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null || !"applied".equals(item.optString("state"))) continue;
+                JSONArray paths = item.optJSONArray("paths");
+                int count = paths == null ? 0 : paths.length();
+                points.add(item);
+                labels.add(ui.ago(item.optLong("created_at")) + " · " + count + " arquivo(s)"
+                        + (count == 0 ? "" : "\n" + paths.optString(0)));
+            }
+            if (points.isEmpty()) {
+                toast("Nenhum ponto de restauração nesta conversa.");
+                return;
+            }
+            ui.choose("Pontos da conversa", labels.toArray(new String[0]), index -> {
+                if (!activeSession.equals(session)) return;
+                JSONObject input = json("session_id", session, "checkpoint_id", points.get(index).optString("id"));
+                request("chat.restore.preview", input, review -> {
+                    if (!activeSession.equals(session)) return;
+                    OrbitAssistantSheet.Builder sheet = new OrbitAssistantSheet.Builder(ui)
+                            .setTitle("Restaurar arquivos")
+                            .setMessage("Voltar os arquivos para antes do ponto escolhido? O histórico da conversa será preservado.")
+                            .setNegativeButton("Cancelar", null)
+                            .setPositiveButton("Restaurar", (dialog, which) -> request("chat.restore.apply",
+                                    put(input, "review", review.optString("review")),
+                                    restored -> toast("Arquivos restaurados.")));
+                    addDiff(sheet, review.optString("diff"));
+                    sheet.show();
+                });
+            });
+        });
+    }
+
+    private void addDiff(OrbitAssistantSheet.Builder sheet, String diff) {
+        if (diff.isEmpty()) return;
+        ScrollView preview = ui.scroll();
+        TextView patch = ui.text(diff, 12, TEXT);
+        patch.setTypeface(android.graphics.Typeface.MONOSPACE);
+        patch.setTextIsSelectable(true);
+        ui.padding(patch, 12, 8);
+        preview.addView(patch);
+        LinearLayout changes = ui.column();
+        ui.add(changes, preview, MATCH, 230);
+        sheet.setView(changes);
+    }
+
+    private void presentControl(String kind, String id, JSONObject control, Consumer<JSONObject> next) {
+        String controlId = control.optString("request_id", control.optString("prompt_id"));
+        JSONObject input = json("id", id);
+        if (!controlId.isEmpty()) put(input, "request_id", controlId);
+        String question = control.optString("question");
+        String type = control.optString("type", control.optString("kind"));
+        String subagent = control.optString("subagent");
+        if (!question.isEmpty() || type.contains("clarif")) {
+            ui.ask(subagent.isEmpty() ? "Pergunta da Órbita" : subagent, question.isEmpty() ? "Sua resposta" : question, "", true,
+                    answer -> request(kind + ".approve", put(input, "answer", answer), next));
+            return;
+        }
+        JSONArray steps = control.optJSONArray("steps");
+        StringBuilder description = new StringBuilder(control.optString("description",
+                control.optString("command", control.optString("prompt", "Permitir esta ação uma vez?"))));
+        if (steps != null) for (int i = 0; i < steps.length(); i++) {
+            JSONObject step = steps.optJSONObject(i);
+            if (step != null) {
+                JSONObject args = step.optJSONObject("payload");
+                description.append("\n").append(i + 1).append(". ").append(operationName(step.optString("action")));
+                if (args != null) {
+                    String path = args.optString("path"), destination = args.optString("destination");
+                    if (!path.isEmpty()) description.append(" · ").append(path);
+                    if (!destination.isEmpty()) description.append(" → ").append(destination);
+                }
+            }
+        }
+        OrbitAssistantSheet.Builder sheet = new OrbitAssistantSheet.Builder(ui)
+                .setTitle(subagent.isEmpty() ? "Autorizar ação da Órbita" : "Autorizar · " + subagent)
+                .setMessage(description).setNeutralButton("Agora não", null);
+        addDiff(sheet, control.optString("diff"));
+        sheet
+                .setNegativeButton("Recusar", (dialog, which) -> request(kind + ".reject", input, next))
+                .setPositiveButton("Autorizar", (dialog, which) -> request(kind + ".approve", input, next)).show();
+    }
+
+    private static class Message {
+        String text;
+        final boolean mine;
+        final long at;
+        String id;
+        JSONObject grounding;
+        JSONObject memories;
+        JSONArray remoteImages;
+        boolean canUndo;
+        final ArrayList<OrbitAssistantImages.Item> localImages = new ArrayList<>();
+
+        Message(String text, boolean mine, long at, String id) {
+            this.text = text;
+            this.mine = mine;
+            this.at = at;
+            this.id = id;
+        }
+    }
+
+    static JSONObject json(Object... entries) {
+        JSONObject result = new JSONObject();
+        for (int i = 0; i + 1 < entries.length; i += 2) put(result, entries[i].toString(), entries[i + 1]);
+        return result;
+    }
+
+    static JSONObject put(JSONObject result, String key, Object value) {
+        try { result.put(key, value); } catch (JSONException ignored) { }
+        return result;
+    }
+
+    private static JSONObject object(JSONObject data, String key) {
+        JSONObject value = data.optJSONObject(key);
+        return value == null ? new JSONObject() : value;
+    }
+
+    static JSONArray array(JSONObject object, String key) {
+        JSONArray value = object.optJSONArray(key);
+        return value == null ? new JSONArray() : value;
+    }
+}

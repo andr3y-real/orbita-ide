@@ -1,0 +1,5 @@
+<resources><style name="AppTheme" parent="android:style/Theme.Material.NoActionBar"><item name="android:fontFamily">sans</item><item name="android:windowLightStatusBar">false</item><item name="android:windowLightNavigationBar">false</item><item name="android:statusBarColor">#0a0b0e</item><item name="android:navigationBarColor">#0a0b0e</item><item name="android:windowActionModeOverlay">true</item><item name="android:colorAccent">#d0d4db</item><item name="android:windowBackground">#0a0b0e</item></style>    <style name="OrbitAssistantSheetMotion">
+        <item name="android:windowEnterAnimation">@anim/orbit_assistant_sheet_in</item>
+        <item name="android:windowExitAnimation">@anim/orbit_assistant_sheet_out</item>
+    </style>
+</resources>

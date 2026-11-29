@@ -1,0 +1,241 @@
+# Órbita IDE
+
+IDE agêntica local para Android + Termux. Interface 100% nativa em Java (sem Gradle, sem WebView no editor/chat) conectada a uma ponte Python local com agente de código, terminal PTY, Git, checkpoints atômicos, memória SQLite/MCP e suporte multi-provedor.
+
+![Android API 26–34](https://img.shields.io/badge/Android-API%2026--34-111019?style=flat-square)
+![UI Java Nativa](https://img.shields.io/badge/UI-Java%20Nativo-111019?style=flat-square)
+![Bridge Python 3](https://img.shields.io/badge/Bridge-Python%203%20%2F%20Termux-111019?style=flat-square)
+![Versão 1.0.4](https://img.shields.io/badge/versão-1.0.4-111019?style=flat-square)
+![Licença GPL-3.0](https://img.shields.io/badge/licença-GPL--3.0-111019?style=flat-square)
+
+<!--
+  Substitua o bloco abaixo por um GIF/vídeo curto (30–40s) ou 3 prints lado a lado:
+  1. Modo Dev (agente + diff/aprovação inline)
+  2. Seletor de provedores e modelos (models.dev)
+  3. Painel de Contexto e Tokens
+-->
+<!-- <p align="center"><img src="docs/demo.gif" width="320" alt="Órbita IDE rodando no Android" /></p> -->
+
+---
+
+## Por que existe
+
+Desenvolver direto no Android costuma significar alternar entre um terminal apertado no Termux, um editor improvisado e abas de navegador copiando código na mão. A Órbita junta o ciclo completo em um cliente nativo leve que conversa apenas com a ponte local no seu aparelho (`127.0.0.1:8766`), mantendo código, credenciais e histórico sob seu controle.
+
+## Recursos
+
+### Agente de código com controle explícito
+- **Aprovações inline com diff:** edições de arquivo, commits, builds, testes e comandos de terminal geram um plano revisável antes da execução (com opção de aprovação automática nas configurações).
+- **Checkpoints transacionais e rollback:** toda alteração feita pelo agente valida hash SHA-256, grava snapshots atômicos em SQLite e permite desfazer a última rodada (`chat.round.undo`) ou voltar o histórico e os arquivos juntos (`chat.rewind`).
+- **Intervenção em voo (*steer*):** envie correções ou contexto extra enquanto o agente ainda está rodando, sem precisar cancelar a tarefa.
+- **Subagentes paralelos:** execução concorrente de até 3 subagentes isolados com cancelamento individual.
+- **Git worktrees:** criação e limpeza de worktrees isolados em `.orbita-worktrees/` para testar mudanças sem sujar a branch atual.
+- **Regras por repositório:** suporte a instruções específicas do projeto via `ORBITA.md`.
+
+### Ambiente Dev integrado
+- **Arquivos:** navegador de projetos, leitura com numeração, busca por texto/regex, edição com controle otimista de versão, revisões, lixeira e compactação.
+- **Terminal PTY real:** múltiplas sessões interativas rodando no Termux com histórico, envio de sinais (`SIGINT`/stop) e redação automática de segredos na saída.
+- **Git nativo:** status, diff (staged/unstaged), stage seletivo, troca/criação de branches, commit e sync.
+- **Prévia local:** WebView restrita a servidores em `127.0.0.1` com detecção de porta e captura de tela direto para o chat.
+
+### Multi-provedor e modelos independentes
+- **Chat e Dev desacoplados:** escolha um provedor/modelo rápido para o Chat e outro para engenharia no modo Dev, sem roteamento oculto.
+- **OpenAI-compatible (BYOK):** conecte qualquer endpoint `/v1/chat/completions` + `/v1/models` (OpenRouter, Groq, DeepSeek, Ollama, servidores locais, etc.) com streaming SSE e reconstrução de `tool_calls`.
+- **Catálogo `models.dev` offline:** importe provedores com 1 toque sem caçar Base URL; modelos exibem janela de contexto, tags de `Raciocínio`/`Tools` e estimativa de custo a partir de um cache local sincronizado em background.
+- **Google OAuth + failover:** suporte a múltiplas contas Google (PKCE S256), níveis de raciocínio, barras de cota e failover automático em HTTP 429.
+
+### Monitor de contexto e compactação
+- **Medição real + fallback:** extrai `usageMetadata` (Google) e `usage` via SSE (OpenAI-compatible), com estimativa aproximada (`~`) quando o endpoint não reporta tokens.
+- **Janela de contexto precisa:** precedência `manual > /models > provedor > models.dev > tabela conhecida > 128k`, com alerta visual na barra e detalhamento por turno/sessão.
+- **Compactação de histórico:** resume turnos antigos em um bloco técnico estruturado preservando as mensagens recentes.
+
+### Memória técnica local e MCP
+- **Motor SQLite WAL isolado por escopo:** busca híbrida combinando FTS5 (BM25), embeddings densos 128d em Python puro, Reciprocal Rank Fusion (RRF), decaimento temporal e grafo de entidades.
+- **MCP (`stdio`):** servidor MCP embutido para o motor de memória e cliente JSON-RPC 2.0 para conectar servidores MCP externos.
+
+---
+
+## Arquitetura
+
+```text
+┌────────────────────────────────────────────────────────────────────┐
+│                   Android Nativo (Java / API 26–34)                │
+│  MainActivity -> OrbitAssistantController -> OrbitAssistantView    │
+│    • Chat / Modo Dev (Markdown, timeline, aprovações, checkpoints) │
+│    • Arquivos / Terminal PTY / Git / Prévia loopback (WebView)     │
+│    • OrbitModelPicker / OrbitProviderEditor / OrbitContextSheet    │
+│    • OrbitAssistantBridge (Bearer cifrado no AndroidKeyStore)      │
+└─────────────────────────────────┬──────────────────────────────────┘
+                                  │ HTTP Loopback (127.0.0.1:8766)
+                                  │ POST /v1/orbita/<action> + SSE
+┌─────────────────────────────────▼──────────────────────────────────┐
+│                     Bridge Python (Termux / Local)                 │
+│  orbita_server.py -> LocalEngine -> AgentRunner                    │
+│    • WorkspaceOps (Arquivos, PTY, Git, Builds, Preview)            │
+│    • AgentCheckpoints (Diff, escrita atômica, rollback/rewind)     │
+│    • Provedores (OpenAI-compat, Google OAuth, models.dev, tokens)  │
+│    • OrbitMemory (SQLite WAL + FTS5 + Embeddings 128d + MCP)       │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+A execução é durável: jobs, eventos incrementais, recibos de idempotência e checkpoints ficam em SQLite WAL, permitindo retomar o estado após quedas ou reinícios da ponte.
+
+---
+
+## Segurança
+
+- **Somente loopback:** a ponte aceita conexões apenas em `127.0.0.1` e bloqueia requisições cross-site (`Origin` e `Sec-Fetch-Site`).
+- **Autenticação cifrada:** o token `Bearer` fica em `bridge.token` (`0600`) no Termux e é armazenado no Android cifrado com AES-GCM via `AndroidKeyStore`.
+- **Rede e backup restritos:** `allowBackup="false"` e tráfego HTTP cleartext bloqueado globalmente pelo `network_security.xml`, liberando apenas `localhost`, `127.0.0.1` e `::1`.
+- **Proteção de filesystem:** validação contra path traversal, symlinks escapando do escopo e leitura/escrita acidental em arquivos sensíveis (`.env`, `.git`, keystores e credenciais).
+- **Anti-SSRF:** `web_fetch` e downloads bloqueiam IPs privados/locais tanto na URL inicial quanto após resolução DNS e redirecionamentos.
+
+---
+
+## Início Rápido
+
+### Pré-requisitos
+- Android 8.0+ (API 26 ou superior)
+- [Termux](https://termux.dev/) com Python 3 e Git instalados (`pkg install python git`)
+
+### 1. Instale o APK
+Baixe o APK mais recente na aba **Releases** (ou compile localmente na seção abaixo) e instale no aparelho.
+
+### 2. Suba a ponte no Termux
+Clone o repositório, exporte o arquivo de pareamento e inicie o servidor local:
+
+```bash
+git clone https://github.com/andr3y-real/orbita-ide.git
+cd orbita-ide
+
+# Gera o arquivo JSON com porta e token para importar no app
+python3 bridge/orbita_server.py --export-pairing ~/orbita-ide-pairing.json
+
+# Inicia a ponte na porta padrão (8766)
+python3 bridge/orbita_server.py
+```
+
+Opções úteis da CLI:
+
+| Flag | Padrão | Descrição |
+| --- | --- | --- |
+| `--port` | `8766` | Porta local da ponte (também aceita `ORBITA_PORT`) |
+| `--state` | `~/.local/share/orbita-ide/state` | Diretório de bancos SQLite, caches e token |
+| `--root` | `$HOME` | Raiz permitida para workspaces (pode ser repetida) |
+| `--export-pairing` | — | Exporta JSON de pareamento e encerra |
+
+### 3. Pareie e configure um provedor
+1. Abra a **Órbita IDE**, vá em **Configurações** e importe `orbita-ide-pairing.json` (ou informe porta `8766` e o conteúdo de `state/bridge.token`).
+2. Toque no seletor de modelo → **+ Adicionar provedor**.
+3. Use **Importar do models.dev** (ex.: OpenRouter, Groq, DeepSeek) ou informe sua Base URL manualmente, cole a API Key e teste a listagem de modelos.
+4. Escolha seu modelo de **Chat** e seu modelo de **Dev** de forma independente.
+
+---
+
+## Compilando do Zero (sem Gradle)
+
+O cliente Android é compilado diretamente com a toolchain de linha de comando (`aapt2`, `ecj.jar`, `d8.jar`, `apksigner.jar` e `android.jar`) — funciona inclusive dentro do próprio Termux.
+
+### Compilação de teste (sem assinatura de release)
+```bash
+bash android-native/build-apk.sh --compile-only
+```
+
+### Build assinado
+Configure as credenciais de assinatura via variáveis de ambiente ou em `~/.config/orbita-ide-build/credentials.json`:
+
+```json
+{
+  "ORBITA_IDE_SIGNING_KEY": "/caminho/para/sua-chave.p12",
+  "ORBITA_IDE_KS_PASS": "senha-da-keystore",
+  "ORBITA_IDE_KEY_PASS": "senha-da-chave",
+  "ORBITA_IDE_KEY_ALIAS": "alias-da-chave"
+}
+```
+
+Depois execute:
+
+```bash
+bash android-native/build-apk.sh
+```
+
+O APK alinhado, assinado e verificado (`apksigner verify` + `aapt2 dump badging`) será gerado em `android-native/build/Orbita-IDE-<versão>.apk`.
+
+---
+
+## Testes
+
+### Suíte Python (16 módulos `unittest`)
+Cobre agente, subagentes, checkpoints, worktrees, provedores externos, Google OAuth/failover, `models.dev`, contagem de tokens, compactação, memória e operações de workspace:
+
+```bash
+python3 -m unittest discover -s bridge/tests -v
+```
+
+### Parser de Markdown (Android/Java)
+```bash
+javac -d /tmp/orbita-md-test \
+  android-native/src/com/orbita/ide/OrbitChatMarkdown.java \
+  android-native/tests/ChatMarkdownTest.java
+java -cp /tmp/orbita-md-test com.orbita.ide.ChatMarkdownTest
+```
+
+---
+
+## Estrutura do Repositório
+
+```text
+orbita-ide/
+├── android-native/
+│   ├── src/com/orbita/ide/     # UI nativa, bridge HTTP, terminal, Git, pickers
+│   ├── res/                    # Animações, estilos, ícone vetorial, network_security
+│   ├── tests/                  # Testes unitários Java (Markdown)
+│   ├── tools/                  # Orquestrador de build/assinatura e zipalign em Python
+│   ├── AndroidManifest.xml
+│   └── build-apk.sh
+└── bridge/
+    ├── orbita_server.py        # Servidor HTTP/SSE loopback e roteador RPC
+    ├── local_engine.py         # Scheduler local, subagentes, crons e stop replies
+    ├── agent_runner.py         # Loop do agente, 40+ tools, aprovações e steer
+    ├── agent_checkpoints.py    # Edições atômicas, diffs e rollback
+    ├── workspace_ops.py        # Filesystem, PTY, builds, preview e auditoria
+    ├── openai_compat_provider.py / external_providers.py
+    ├── google_ide_provider.py  / google_accounts.py
+    ├── models_dev.py           # Cache e busca do catálogo models.dev
+    ├── token_usage.py          # Contabilidade de tokens, limites e compactação
+    ├── orbita_memory.py        # Integração de memória por escopo
+    ├── memory_core/            # Motor SQLite WAL + FTS5 + Embeddings 128d + MCP
+    └── tests/                  # Suíte de testes automatizados
+```
+
+---
+
+## Persistência Local
+
+Todos os dados ficam em `~/.local/share/orbita-ide/state` (ou no caminho passado em `--state`):
+
+| Arquivo / Pasta | Conteúdo |
+| --- | --- |
+| `orbita.sqlite3` | Projetos, sessões, jobs, eventos, mensagens, crons e uso de tokens |
+| `workspace.sqlite` | Workspaces, revisões de arquivos, processos, builds e checkpoints |
+| `google-accounts.sqlite3` | Contas Google OAuth, failover e seleção de raciocínio |
+| `external_providers.json` | Provedores OpenAI-compatíveis, favoritos e overrides de contexto |
+| `models_dev_cache.json` | Índice compactado local do catálogo `models.dev` (TTL 7 dias) |
+| `orbita-memory/*.sqlite` | Bancos isolados de memória cognitiva (pessoal e por pasta de projeto) |
+| `bridge.token` | Token Bearer de autenticação local (`0600`) |
+
+---
+
+## Licença
+
+Distribuído sob a licença **GNU General Public License v3.0 (GPL-3.0)**. Veja o arquivo [LICENSE](LICENSE) para o texto completo.
+
+Qualquer modificação ou distribuição derivada (incluindo builds/APKs modificados) deve manter o código-fonte aberto sob os mesmos termos da GPL-3.0.
+
+---
+
+## Nota sobre o Login Google (OAuth)
+
+- O login com conta Google é um recurso **opcional/experimental** que utiliza uma credencial OAuth padrão decodificada em runtime pela ponte para facilitar o uso imediato.
+- Por depender de endpoints externos que podem mudar ou exigir manutenção, o modo **recomendado e mais estável** para uso contínuo é **BYOK** (API Key própria via Google AI Studio, OpenRouter, DeepSeek, Groq ou qualquer provedor OpenAI-compatible pelo catálogo `models.dev`).
+- Caso prefira usar suas próprias credenciais OAuth no fluxo Google, informe um arquivo JSON via `--google-oauth-client` (ou configure `ORBITA_GOOGLE_CLIENT_ID` e `ORBITA_GOOGLE_CLIENT_SECRET`).
