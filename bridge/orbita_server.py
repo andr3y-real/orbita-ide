@@ -195,7 +195,10 @@ class Bridge:
             return self.store.sessions(action[5:], payload)
         if action == "tasks.list":
             return self.store.task_list(string(payload, "project_id", 128) or None)
-        if action in {"chat.poll", "chat.cancel", "chat.steer", "chat.approve", "chat.reject", "chat.subagent.cancel",
+        if action == "chat.subagent.detail":
+            return self.store.subagent_detail(string(payload, "id", 128, required=True),
+                                              string(payload, "subagent_id", 128, required=True))
+        if action in {"chat.poll", "chat.cancel", "chat.resume", "chat.steer", "chat.approve", "chat.reject", "chat.subagent.cancel",
                       "tasks.get", "tasks.cancel", "tasks.approve", "tasks.reject"}:
             return self._control(action, payload)
         if action == "voice":
@@ -223,15 +226,21 @@ class Bridge:
         kind = "chat" if action.startswith("chat.") else "task"
         if job["kind"] != kind:
             raise KeyError("Execução não encontrada.")
-        if action == "chat.subagent.cancel":
+        if action == "chat.resume":
+            pause_id = string(payload, "pause_id", 128, required=True)
+            text = string(payload, "text", 100_000) or ""
+            job = self.store.resume_agent_quota(identifier, pause_id, text=text.strip())
+            self.engine.wake()
+        elif action == "chat.subagent.cancel":
             subagent = string(payload, "subagent_id", 128, required=True)
             job = self.store.cancel_subagent(identifier, subagent)
             self.engine.wake()
         elif action == "chat.steer":
             images = self.store.checked_images(payload)
-            text = string(payload, "text", 100_000, default="Analise as imagens anexadas." if images else None,
-                          required=not images)
-            job = self.store.steer_job(identifier, text, images=images)
+            files = self.store.checked_files(payload)
+            text = string(payload, "text", 100_000, default="Analise as imagens anexadas." if images and not files else None,
+                          required=not (images or files))
+            job = self.store.steer_job(identifier, text, images=images, files=files)
             self.engine.wake()
         elif action.endswith(".cancel"):
             job = self.engine.cancel(job)

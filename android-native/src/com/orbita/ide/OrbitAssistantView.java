@@ -76,6 +76,7 @@ public final class OrbitAssistantView {
     final OrbitAssistantViewWork work;
     final OrbitAssistantImages images;
     final OrbitAssistantMemory memory;
+    private final java.util.Map<String, ArrayList<JSONObject>> fileDrafts = new java.util.HashMap<>();
     private final java.util.Map<String, ArrayList<OrbitAssistantImages.Item>> attachmentDrafts = new java.util.HashMap<>();
     final SharedPreferences prefs;
 
@@ -121,14 +122,14 @@ public final class OrbitAssistantView {
     private String currentDraftKey = "chat";
     private String modePreference() { return devMode ? "chat:dev" : "chat:personal"; }
     private final java.util.LinkedHashMap<String, String> drafts = new java.util.LinkedHashMap<>();
-    private String recoverablePrompt = "";
-    private String unsentFingerprint = "";
-    private String unsentRequestId = "";
+    private Runnable retryChat;
+    private String requestedPause = "";
     private String chatError = "";
     private JSONObject chatProgress;
     private JSONObject sessionUsage;
     private JSONObject lastTerminal;
     private JSONArray subagents = new JSONArray();
+    private String subagentJobId = "";
     private Message pendingResponse;
     private Message executionAnchor;
     private final ArrayList<JSONObject> executionEvents = new ArrayList<>();
@@ -511,7 +512,7 @@ public final class OrbitAssistantView {
         executionEvents.clear();
         currentTodos = new JSONArray();
         chatCancelled = false;
-        subagents = new JSONArray();
+        resetSubagents();
         executionAnchor = null;
         executionSequence = 0;
         executionExpanded = expandedActivity.contains(session);
@@ -520,9 +521,8 @@ public final class OrbitAssistantView {
         sessionUsage = null;
         lastTerminal = null;
         chatDraft = drafts.getOrDefault(currentDraftKey, "");
-        recoverablePrompt = "";
-        unsentFingerprint = "";
-        unsentRequestId = "";
+        retryChat = null;
+        requestedPause = "";
         clearedDraft = "";
         lastSearch = "";
         messages.clear();
@@ -585,6 +585,11 @@ public final class OrbitAssistantView {
             if (generation != chatGeneration) return;
             loadingChat = false;
             chatError = "";
+            sessionUsage = response.optJSONObject("usage");
+            if (currentChat != null) {
+                currentChat.updateContextPill();
+                if (sessionUsage == null) refreshUsage();
+            }
             JSONObject session = object(response, "session");
             if (!session.optString("type", devMode ? "dev" : "chat").equals(devMode ? "dev" : "chat")) {
                 switchChat("", "");
@@ -606,11 +611,6 @@ public final class OrbitAssistantView {
                 }
                 rememberFolder(session);
             }
-            JSONObject usage = response.optJSONObject("usage");
-            if (usage != null) {
-                sessionUsage = usage;
-                if (currentChat != null) currentChat.updateContextPill();
-            }
             messages.clear();
             JSONArray items = array(response, "items");
             for (int i = 0; i < items.length(); i++) {
@@ -618,8 +618,10 @@ public final class OrbitAssistantView {
                 if (item == null) continue;
                 String text = item.optString("text");
                 String role = item.optString("role");
-                if (!text.isEmpty() && (role.equals("assistant") || role.equals("user"))) {
+                JSONArray files = item.optJSONArray("files");
+                if ((!text.isEmpty() || (files != null && files.length() > 0)) && (role.equals("assistant") || role.equals("user"))) {
                     Message message = new Message(text, role.equals("user"), item.optLong("created_at"), item.optString("id"));
+                    message.remoteFiles = files;
                     message.grounding = item.optJSONObject("grounding");
                     message.remoteImages = item.optJSONArray(role.equals("user") ? "images" : "generated_images");
                     message.memories = item.optJSONObject("memories");
@@ -633,7 +635,7 @@ public final class OrbitAssistantView {
                 String job = response.optString("latest_job_id");
                 request("chat.poll", json("id", job), latest -> {
                     if (generation != chatGeneration || sending) return;
-                    subagents = array(latest, "subagents");
+                    updateSubagents(latest);
                     chatCancelled = isCancelledChat(latest);
                     lastTerminal = latest.optJSONObject("terminal");
                     consumeExecution(latest.optJSONArray("events"));
@@ -642,7 +644,8 @@ public final class OrbitAssistantView {
                     }
                     String state = latest.optString("state");
                     if (executionAnchor != null && (state.equals("failed") || state.equals("interrupted"))) {
-                        recoverablePrompt = executionAnchor.text;
+                        Message failed = executionAnchor;
+                        retryChat = () -> retryStored(failed);
                         chatError = latest.isNull("error") || latest.optString("error").isEmpty()
                                 ? "Não foi possível obter a resposta." : latest.optString("error");
                     }
@@ -698,50 +701,22 @@ public final class OrbitAssistantView {
         }, 200);
     }
 
-    private void send(String message) {
-        send(message, java.util.Collections.emptyList(), null);
-    }
-
-    private void send(String message, java.util.List<OrbitAssistantImages.Item> attachments, Message anchor) {
-        if (sending || loadingChat || focusChanging || (message.trim().isEmpty() && attachments.isEmpty())) return;
+    private void send(String message, java.util.List<OrbitAssistantImages.Item> attachments,
+                      java.util.List<JSONObject> files, Message anchor) {
+        if (sending || loadingChat || focusChanging) return;
+        if (message.trim().isEmpty() && attachments.isEmpty() && files.isEmpty()
+                && (anchor == null || !anchor.hasFiles())) return;
         if (devMode && focusWorkspace.isEmpty() && projectWorkspace.isEmpty()) {
             toast("Escolha a pasta do projeto antes de enviar.");
             return;
         }
-        chatError = "";
-        chatProgress = null;
-        lastTerminal = null;
-        executionEvents.clear();
-        currentTodos = new JSONArray();
-        chatCancelled = false;
-        subagents = new JSONArray();
-        executionAnchor = null;
-        executionSequence = 0;
-        executionExpanded = false;
-        expandedActivity.remove(activeSession);
-        recoverablePrompt = "";
-        cancelRequested = false;
-        sending = true;
-        runStartedAt = System.currentTimeMillis();
-        pendingChatId = "";
-        drawHome();
         long now = System.currentTimeMillis() / 1000L;
-        String submitted = message.trim().isEmpty() ? "Analise as imagens anexadas." : message.trim();
+        String submitted = message.trim().isEmpty() && !attachments.isEmpty() && files.isEmpty()
+                ? "Analise as imagens anexadas." : message.trim();
         Message user = new Message(submitted, true, now, "");
         user.localImages.addAll(attachments);
+        user.localFiles.addAll(files);
         Message response = new Message("", false, now, "");
-        Message last = messages.isEmpty() ? null : messages.get(messages.size() - 1);
-        boolean retry = anchor == null && last != null && last.mine && !last.id.isEmpty() && last.text.equals(submitted);
-        if (!retry) {
-            messages.add(user);
-            messages.add(response);
-        }
-        pendingResponse = response;
-        executionAnchor = retry ? last : user;
-        if (currentChat != null && anchor == null) {
-            currentChat.render();
-            if (!retry) ui.chatArrival(currentChat.messageRows.get(user));
-        }
         JSONObject payload = json("text", submitted, "access", devMode ? "manual" : "off", "type", devMode ? "dev" : "chat",
                 "web_search", prefs.getBoolean("webSearch", false));
         if (!attachments.isEmpty()) {
@@ -749,44 +724,70 @@ public final class OrbitAssistantView {
             for (OrbitAssistantImages.Item item : attachments) encoded.put(item.payload());
             put(payload, "images", encoded);
         }
+        if (!files.isEmpty()) put(payload, "files", new JSONArray(files));
         if (anchor != null) put(payload, "rewind_id", anchor.id);
-        if (retry) put(payload, "retry_id", last.id);
         if (!activeSession.isEmpty()) put(payload, "session_id", activeSession);
         if (!chatProject.isEmpty()) put(payload, "project_id", chatProject);
-        String fingerprint = payload.toString();
-        if (!fingerprint.equals(unsentFingerprint) || unsentRequestId.isEmpty()) {
-            unsentFingerprint = fingerprint;
-            unsentRequestId = java.util.UUID.randomUUID().toString();
-        }
-        put(payload, "request_id", unsentRequestId);
-        host.stream(anchor == null ? "chat" : "chat.rewind", payload, chatCallbacks(user, response, submitted, anchor));
+        put(payload, "request_id", java.util.UUID.randomUUID().toString());
+        startChat(anchor == null ? "chat" : "chat.rewind", payload, user, response, anchor);
+    }
+
+    private void retryStored(Message user) {
+        JSONObject payload = json("text", user.text, "access", devMode ? "manual" : "off",
+                "type", devMode ? "dev" : "chat", "session_id", activeSession, "retry_id", user.id,
+                "web_search", prefs.getBoolean("webSearch", false),
+                "request_id", java.util.UUID.randomUUID().toString());
+        if (!chatProject.isEmpty()) put(payload, "project_id", chatProject);
+        startChat("chat", payload, user, new Message("", false, user.at, ""), null);
     }
 
     private void resumeChat(String id) {
-        Message user = null;
-        for (Message item : messages) {
-            if (item.mine && (id + "-u").equals(item.id)) user = item;
+        for (Message user : messages) {
+            if (user.mine && (id + "-u").equals(user.id)) {
+                startChat("chat.poll", json("id", id), user, new Message("", false, user.at, id + "-a"), null);
+                return;
+            }
         }
-        if (user == null) return;
-        sending = true;
-        runStartedAt = System.currentTimeMillis();
-        pendingChatId = id;
-        drawHome();
-        cancelRequested = false;
+    }
+
+    private void startChat(String action, JSONObject payload, Message user, Message response, Message anchor) {
+        if (sending || loadingChat || focusChanging) return;
+        chatError = "";
         chatProgress = null;
+        lastTerminal = null;
         executionEvents.clear();
         currentTodos = new JSONArray();
         chatCancelled = false;
-        subagents = new JSONArray();
+        resetSubagents();
+        executionAnchor = null;
         executionSequence = 0;
-        executionAnchor = user;
-        Message response = new Message("", false, user.at, id + "-a");
+        executionExpanded = false;
+        expandedActivity.remove(activeSession);
+        retryChat = null;
+        requestedPause = "";
+        cancelRequested = false;
+        sending = true;
+        runStartedAt = System.currentTimeMillis();
+        pendingChatId = "";
+        drawHome();
+        boolean polling = action.equals("chat.poll");
+        if (polling) pendingChatId = payload.optString("id");
         pendingResponse = response;
-        messages.add(response);
-        host.stream("chat.poll", json("id", id), chatCallbacks(user, response, user.text, null));
+        executionAnchor = user;
+        if (anchor == null) {
+            boolean newMessage = !messages.contains(user);
+            if (newMessage) messages.add(user);
+            messages.add(response);
+            if (currentChat != null) {
+                currentChat.render();
+                if (newMessage) ui.chatArrival(currentChat.messageRows.get(user));
+            }
+        }
+        host.stream(action, payload, chatCallbacks(user, response, anchor,
+                () -> startChat(action, payload, user, new Message("", false, user.at, ""), anchor)));
     }
 
-    private Stream chatCallbacks(Message user, Message response, String submitted, Message anchor) {
+    private Stream chatCallbacks(Message user, Message response, Message anchor, Runnable resend) {
         long generation = chatGeneration;
         String preference = modePreference();
         return new Stream() {
@@ -801,13 +802,13 @@ public final class OrbitAssistantView {
                     }
                     pendingChatId = result.optString("id");
                     if (!pendingChatId.isEmpty()) {
-                        unsentFingerprint = "";
-                        unsentRequestId = "";
                         user.id = pendingChatId + "-u";
                         response.id = pendingChatId + "-a";
                     }
                     acceptSession(result);
                     user.remoteImages = array(result, "images");
+                    user.remoteFiles = array(result, "files");
+                    if (user.remoteFiles.length() > 0) user.localFiles.clear();
                     if (anchor != null) applyRewind(anchor, user, response);
                     if (!messages.contains(user)) {
                         String replaced = result.optString("replaces_message_id");
@@ -827,11 +828,6 @@ public final class OrbitAssistantView {
                     if (activity.isDestroyed() || generation != chatGeneration || !sending) return;
                     JSONObject previously = chatProgress;
                     chatProgress = result;
-                    JSONObject liveUsage = result.optJSONObject("usage");
-                    if (liveUsage != null) {
-                        sessionUsage = liveUsage;
-                        if (currentChat != null) currentChat.updateContextPill();
-                    }
                     if (!cancelRequested && result.has("stream_text")) {
                         String streamed = result.optString("stream_text");
                         if (!streamed.equals(response.text)) {
@@ -842,11 +838,13 @@ public final class OrbitAssistantView {
                     JSONArray gen = result.optJSONArray("generated_images");
                     if (gen != null && gen.length() > 0) response.remoteImages = gen;
                     if (currentChat != null) currentChat.updateThinking();
+                    if (result.optJSONObject("usage") != null) {
+                        sessionUsage = result.optJSONObject("usage");
+                        if (currentChat != null) currentChat.updateContextPill();
+                    }
                     if (result.optJSONObject("terminal") != null) lastTerminal = result.optJSONObject("terminal");
                     boolean updated = consumeExecution(result.optJSONArray("events"));
-                    JSONArray nextSubagents = array(result, "subagents");
-                    updated |= !subagents.toString().equals(nextSubagents.toString());
-                    subagents = nextSubagents;
+                    updated |= updateSubagents(result);
                     boolean changed = !controlState(previously).equals(controlState(chatProgress));
                     if (updated || changed) drawHome();
                     if (currentChat != null && (updated || changed)) {
@@ -875,11 +873,12 @@ public final class OrbitAssistantView {
                 activity.runOnUiThread(() -> {
                     if (activity.isDestroyed() || generation != chatGeneration) return;
                     acceptSession(result);
-                    JSONObject finalUsage = result.optJSONObject("usage");
-                    if (finalUsage != null) sessionUsage = finalUsage;
+                    if (result.optJSONObject("usage") != null) {
+                        sessionUsage = result.optJSONObject("usage");
+                    }
                     if (result.optJSONObject("terminal") != null) lastTerminal = result.optJSONObject("terminal");
                     consumeExecution(result.optJSONArray("events"));
-                    subagents = array(result, "subagents");
+                    updateSubagents(result);
                     String finalText = result.isNull("text") ? "" : result.optString("text");
                     response.text = finalText;
                     response.grounding = result.optJSONObject("grounding");
@@ -896,7 +895,11 @@ public final class OrbitAssistantView {
                     chatProgress = null;
                     pendingChatId = "";
                     drawHome();
-                    if (currentChat != null) currentChat.finishResponse(response);
+                    if (currentChat != null) {
+                        currentChat.finishResponse(response);
+                        if (result.optJSONObject("usage") != null) currentChat.updateContextPill();
+                        else refreshUsage();
+                    }
                     if (!chatCancelled && !response.id.isEmpty() && !response.text.isEmpty())
                         refreshMemory(response, generation, 0);
                 });
@@ -906,12 +909,11 @@ public final class OrbitAssistantView {
                 activity.runOnUiThread(() -> {
                     if (activity.isDestroyed() || generation != chatGeneration) return;
                     messages.remove(response);
-                    if (user.id.isEmpty()) {
-                        messages.remove(user);
-                        if (!user.localImages.isEmpty())
-                            attachmentDrafts.computeIfAbsent(currentDraftKey, ignored -> new ArrayList<>()).addAll(user.localImages);
-                    }
-                    recoverablePrompt = submitted;
+                    String id = pendingChatId;
+                    String state = chatProgress == null ? "" : chatProgress.optString("state");
+                    if (state.equals("failed") || state.equals("interrupted")) retryChat = () -> retryStored(user);
+                    else if (!id.isEmpty()) retryChat = () -> resumeChat(id);
+                    else retryChat = resend;
                     sending = false;
                     pendingResponse = null;
                     chatProgress = null;
@@ -922,6 +924,26 @@ public final class OrbitAssistantView {
                 });
             }
         };
+    }
+
+    private void resetSubagents() {
+        subagents = new JSONArray();
+        subagentJobId = "";
+        if (currentChat != null && currentChat.subagentSheet != null) {
+            currentChat.subagentSheet.dismiss();
+            currentChat.subagentSheet = null;
+        }
+    }
+
+    private boolean updateSubagents(JSONObject result) {
+        JSONArray latest = array(result, "subagents");
+        if (subagents.toString().equals(latest.toString())) return false;
+        subagents = latest;
+        subagentJobId = result.optString("id");
+        if (currentChat != null && currentChat.subagentSheet != null) {
+            currentChat.subagentSheet.update(subagentJobId, latest);
+        }
+        return true;
     }
 
     private static boolean isCancelledChat(JSONObject result) {
@@ -1109,6 +1131,7 @@ public final class OrbitAssistantView {
         switch (event.optString("type")) {
             case "tool.started": return "Usando ferramenta · " + name;
             case "tool.completed": return "Ferramenta finalizada · " + name;
+            case "subagent.paused": return "Subagente pausado por cota · " + name;
             case "subagent.start": return "Subagente iniciado · " + name;
             case "subagent.complete": return "Subagente concluído · " + name;
             case "subagent.failed": return "Subagente falhou · " + name;
@@ -1213,6 +1236,7 @@ public final class OrbitAssistantView {
         final LinearLayout approvals = ui.column();
         final LinearLayout execution = ui.column();
         final TextView executionHeadline = ui.title("", 12);
+        private OrbitSubagentSheet subagentSheet;
         final TextView subagentButton = ui.button("Subagentes", this::showSubagents);
         final android.widget.ProgressBar executionSpinner = new android.widget.ProgressBar(activity);
         final LinearLayout todoBox = ui.column();
@@ -1392,7 +1416,8 @@ public final class OrbitAssistantView {
             draft.setBackgroundColor(Color.TRANSPARENT);
             draft.setImeOptions(EditorInfo.IME_ACTION_SEND);
             draft.setOnEditorActionListener((view, action, event) -> {
-                if (action != EditorInfo.IME_ACTION_SEND || sending) return false;
+                if (action != EditorInfo.IME_ACTION_SEND) return false;
+                if (sending) return resumeFromDraft();
                 sendDraft();
                 return true;
             });
@@ -1531,21 +1556,27 @@ public final class OrbitAssistantView {
 
         private void runProject() { dev.runMenu(); }
 
-        private void askFile(String path, String question, String excerpt) {
+        private void askFile(String name, String question, String content, long size) {
             if (sending || loadingChat || focusChanging) {
                 toast("Aguarde a resposta atual.");
                 return;
             }
-            setTab(0, true);
-            String context = "Arquivo de referência no projeto: " + path;
-            if (!excerpt.isEmpty()) context += "\n\nConteúdo do arquivo:\n" + excerpt;
-            if (!question.trim().isEmpty()) {
-                send(question.trim() + "\n\n" + context);
-            } else {
-                if (draft.length() > 0) draft.append("\n\n");
-                draft.append(context);
-                focusDraft();
+            JSONObject file = json("name", name, "size", size, "content", content);
+            String input = question.trim();
+            if (!input.isEmpty()) {
+                setTab(0, true);
+                send(input, java.util.Collections.emptyList(), java.util.Collections.singletonList(file), null);
+                return;
             }
+            if (fileAttachments().size() >= 4) {
+                toast("Anexe até quatro arquivos.");
+                return;
+            }
+            fileAttachments().add(file);
+            setTab(0, true);
+            rebuildAttachments(null);
+            updateComposer();
+            focusDraft();
         }
 
         private void newConversation() {
@@ -1794,6 +1825,10 @@ public final class OrbitAssistantView {
             return plus;
         }
 
+        private ArrayList<JSONObject> fileAttachments() {
+            return fileDrafts.computeIfAbsent(currentDraftKey, key -> new ArrayList<>());
+        }
+
         private ArrayList<OrbitAssistantImages.Item> attachments() {
             return attachmentDrafts.computeIfAbsent(currentDraftKey, key -> new ArrayList<>());
         }
@@ -1815,10 +1850,36 @@ public final class OrbitAssistantView {
             };
         }
 
+        private View fileChip(JSONObject file, Runnable remove) {
+            LinearLayout chip = ui.row();
+            chip.setBackground(ui.background(SURFACE, 11, BORDER));
+            ui.padding(chip, 7, 0);
+            String name = file.optString("name");
+            String size = android.text.format.Formatter.formatShortFileSize(activity, file.optLong("size"));
+            ui.add(chip, ui.icon("file", 14, MUTED), 22, 38);
+            TextView label = ui.text(name, 12, TEXT);
+            ui.single(label);
+            label.setMaxWidth(ui.dp(132));
+            ui.add(chip, label, WRAP, WRAP);
+            ui.gap(chip, 6);
+            ui.add(chip, ui.text(size, 10, MUTED), WRAP, WRAP);
+            if (remove != null) ui.add(chip, ui.iconButton("close", "Remover " + name, 12, remove), 28, 38);
+            return chip;
+        }
+
         private void rebuildAttachments(OrbitAssistantImages.Item arriving) {
             attachmentRow.removeAllViews();
             java.util.List<OrbitAssistantImages.Item> items = attachments();
-            attachmentStrip.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
+            ArrayList<JSONObject> files = fileAttachments();
+            attachmentStrip.setVisibility(items.isEmpty() && files.isEmpty() ? View.GONE : View.VISIBLE);
+            for (JSONObject file : files) {
+                if (attachmentRow.getChildCount() > 0) ui.gap(attachmentRow, 6);
+                ui.add(attachmentRow, fileChip(file, () -> {
+                    files.remove(file);
+                    rebuildAttachments(null);
+                    updateComposer();
+                }), WRAP, 38);
+            }
             for (OrbitAssistantImages.Item item : items) {
                 FrameLayout card = new FrameLayout(activity);
                 card.setBackground(ui.background(SURFACE, 11, BORDER));
@@ -2055,7 +2116,7 @@ public final class OrbitAssistantView {
                 draft.setText("");
                 if (!selected.isEmpty()) attachments().clear();
                 rebuildAttachments(null);
-                send(input, selected, anchor);
+                send(input, selected, takeDraftFiles(), anchor);
             });
         }
 
@@ -2182,11 +2243,13 @@ public final class OrbitAssistantView {
             if (!wasVisible) ui.popIn(execution, 0);
             drawTodoBox();
             String state = chatProgress == null ? "" : chatProgress.optString("state");
-            boolean waiting = state.equals("waiting_for_approval") || state.equals("unknown");
+            boolean paused = state.equals("paused_quota");
+            boolean waiting = paused || state.equals("waiting_for_approval") || state.equals("unknown");
             executionSpinner.setVisibility(sending && !waiting ? View.VISIBLE : View.GONE);
             JSONObject latest = executionEvents.isEmpty() ? null : executionEvents.get(executionEvents.size() - 1);
             String result;
             if (sending && cancelRequested) result = "Parando…";
+            else if (sending && paused) result = "Pausada por cota";
             else if (sending) result = waiting ? "Aguardando decisão" : latest == null ? "Em andamento" : executionLabel(latest);
             else if (chatCancelled) result = "Interrompido";
             else result = chatError.isEmpty() ? "✓ Concluído" : "Encerrado";
@@ -2196,8 +2259,15 @@ public final class OrbitAssistantView {
             executionHeadline.setText(result + (count > 0 ? " · " + count + (count == 1 ? " ação" : " ações") : ""));
             executionViewport.getLayoutParams().height = ui.dp(Math.min(220, Math.max(30, executionEvents.size() * 31)));
             executionViewport.setVisibility(executionExpanded ? View.VISIBLE : View.GONE);
-            subagentButton.setVisibility(executionExpanded && subagents.length() > 0 ? View.VISIBLE : View.GONE);
-            subagentButton.setText("Subagentes · " + subagents.length());
+            subagentButton.setVisibility(subagents.length() > 0 ? View.VISIBLE : View.GONE);
+            int activeAgents = 0;
+            for (int i = 0; i < subagents.length(); i++) {
+                JSONObject agent = subagents.optJSONObject(i);
+                if (agent != null && OrbitSubagentSheet.isActive(agent)) activeAgents++;
+            }
+            String agentCount = "Subagentes · " + subagents.length();
+            if (activeAgents > 0) agentCount += " · " + activeAgents + (activeAgents == 1 ? " ativo" : " ativos");
+            subagentButton.setText(agentCount);
             float rotation = executionExpanded ? 180f : 0f;
             if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
                 executionChevron.animate().rotation(rotation).setDuration(200).start();
@@ -2217,57 +2287,13 @@ public final class OrbitAssistantView {
         }
 
         private void showSubagents() {
-            LinearLayout list = ui.column();
-            ScrollView scroll = ui.scroll();
-            scroll.addView(list);
-            OrbitAssistantSheet sheet = new OrbitAssistantSheet.Builder(ui).setTitle("Subagentes")
-                    .setView(scroll).setPositiveButton("Fechar", null).show();
-            for (int i = 0; i < subagents.length(); i++) {
-                JSONObject child = subagents.optJSONObject(i);
-                if (child == null) continue;
-                String title = child.optString("title", "Subagente");
-                String mode = child.optString("mode").equals("research") ? "Pesquisa" : "Implementação";
-                String state = child.optString("state");
-                LinearLayout card = ui.boxed(12);
-                ui.add(list, card, MATCH, WRAP);
-                ui.add(card, ui.title(title, 15), MATCH, WRAP);
-                ui.add(card, ui.text(mode + " · " + subagentState(state), 12, MUTED), MATCH, WRAP);
-                ui.gap(card, 6);
-                ui.add(card, ui.text(child.optString("task"), 13, TEXT), MATCH, WRAP);
-                String result = child.optString("result");
-                if (result.isEmpty()) result = child.optString("error");
-                if (!result.isEmpty()) {
-                    ui.gap(card, 8);
-                    TextView outcome = ui.text(result, 13, TEXT);
-                    outcome.setTextIsSelectable(true);
-                    ui.add(card, outcome, MATCH, WRAP);
-                }
-                String job = pendingChatId;
-                if (sending && !job.isEmpty() && (state.equals("running") || state.equals("waiting_for_approval"))) {
-                    ui.add(card, ui.button("Interromper subagente", () ->
-                            request("chat.subagent.cancel", json("id", job, "subagent_id", child.optString("id")),
-                                    reply -> {
-                                        sheet.dismiss();
-                                        if (job.equals(pendingChatId)) {
-                                            subagents = array(reply, "subagents");
-                                            drawExecution();
-                                        }
-                                    })), MATCH, WRAP);
-                }
-                ui.gap(list, 7);
-            }
-        }
-
-        private String subagentState(String state) {
-            switch (state) {
-                case "running": return "Em execução";
-                case "waiting_for_approval": return "Aguardando aprovação";
-                case "stopping": return "Interrompendo";
-                case "completed": return "Concluído";
-                case "failed": return "Falhou";
-                case "unknown": return "Resultado incerto";
-                default: return "Interrompido";
-            }
+            if (subagentJobId.isEmpty() || subagents.length() == 0) return;
+            String job = subagentJobId;
+            subagentSheet = new OrbitSubagentSheet(OrbitAssistantView.this, job, subagents, latest -> {
+                if (!job.equals(subagentJobId)) return;
+                subagents = latest;
+                drawExecution();
+            }, value -> copyText("Resultado do subagente", value));
         }
 
         void updateStatus() {
@@ -2278,7 +2304,12 @@ public final class OrbitAssistantView {
             approvals.removeAllViews();
             updateStatus();
             String phase = chatProgress == null ? "" : chatProgress.optString("state");
-            if (sending && !cancelRequested && (phase.equals("waiting_for_approval") || phase.equals("unknown"))) {
+            if (sending && !cancelRequested && phase.equals("paused_quota")) {
+                ui.add(approvals, ui.text("Cota esgotada. A execução está pausada.", 12, OrbitAssistantViewVisual.MUTED), MATCH, WRAP);
+                TextView resume = ui.pill("Retomar execução", "play", true, () -> resumePaused(false));
+                resume.setEnabled(!chatProgress.optString("pause_id").equals(requestedPause));
+                ui.add(approvals, resume, WRAP, 36);
+            } else if (sending && !cancelRequested && (phase.equals("waiting_for_approval") || phase.equals("unknown"))) {
                 Object value = chatProgress.opt("approval");
                 JSONObject control = value instanceof JSONObject ? (JSONObject) value : null;
                 if (value instanceof JSONArray && ((JSONArray) value).length() == 1) {
@@ -2366,7 +2397,7 @@ public final class OrbitAssistantView {
         private void sendDraft() {
             String message = draft.getText().toString();
             String trimmed = message.trim();
-            if ((trimmed.isEmpty() && attachments().isEmpty()) || sending || loadingChat || focusChanging) return;
+            if ((trimmed.isEmpty() && attachments().isEmpty() && fileAttachments().isEmpty()) || sending || loadingChat || focusChanging) return;
             if (trimmed.codePointCount(0, trimmed.length()) > 40000) {
                 draft.setError("Use até 40.000 caracteres por mensagem.");
                 return;
@@ -2383,7 +2414,14 @@ public final class OrbitAssistantView {
             }
             draft.setText("");
             attachments().clear();
-            send(message, selected, null);
+            send(message, selected, takeDraftFiles(), null);
+        }
+
+        private ArrayList<JSONObject> takeDraftFiles() {
+            ArrayList<JSONObject> pending = fileAttachments();
+            ArrayList<JSONObject> files = new ArrayList<>(pending);
+            pending.clear();
+            return files;
         }
 
         private void dictation() {
@@ -2401,7 +2439,7 @@ public final class OrbitAssistantView {
         }
 
         void updateComposer() {
-            boolean hasDraft = !draft.getText().toString().trim().isEmpty() || !attachments().isEmpty();
+            boolean hasDraft = !draft.getText().toString().trim().isEmpty() || !attachments().isEmpty() || !fileAttachments().isEmpty();
             editBar.setVisibility(editingMessage == null ? View.GONE : View.VISIBLE);
             boolean canSteer = sending && !pendingChatId.isEmpty() && !cancelRequested && hasDraft;
             String glyph = (sending && !canSteer) ? "stop" : "up";
@@ -2417,7 +2455,7 @@ public final class OrbitAssistantView {
                 ui.clickable(control, TEXT, 50, 0, () -> {
                     if (loadingChat || focusChanging) return;
                     if (!sending) sendDraft();
-                    else if (draft.getText().toString().trim().isEmpty() && attachments().isEmpty()) cancelResponse();
+                    else if (draft.getText().toString().trim().isEmpty() && attachments().isEmpty() && fileAttachments().isEmpty()) cancelResponse();
                     else steerDraft();
                 });
                 ui.tactile(control);
@@ -2438,21 +2476,51 @@ public final class OrbitAssistantView {
             updateStatus();
         }
 
+        private boolean resumeFromDraft() {
+            return !draft.getText().toString().trim().isEmpty() && resumePaused(true);
+        }
+
+        private boolean resumePaused(boolean fromDraft) {
+            if (!sending || cancelRequested || loadingChat || focusChanging || chatProgress == null
+                    || !"paused_quota".equals(chatProgress.optString("state"))
+                    || pendingChatId.isEmpty() || !pendingChatId.equals(chatProgress.optString("id"))) return false;
+            String pauseId = chatProgress.optString("pause_id");
+            if (pauseId.isEmpty()) return false;
+            if (pauseId.equals(requestedPause)) return true;
+            String text = fromDraft ? draft.getText().toString() : "";
+            long generation = chatGeneration;
+            requestedPause = pauseId;
+            if (fromDraft) draft.setText("");
+            updateControl();
+            request("chat.resume", json("id", pendingChatId, "pause_id", pauseId, "text", text.trim()), result -> {}, error -> {
+                if (generation != chatGeneration || !pauseId.equals(requestedPause)) return;
+                requestedPause = "";
+                if (currentChat == this) {
+                    if (fromDraft && draft.length() == 0) draft.setText(text);
+                    updateControl();
+                }
+                toast(error);
+            });
+            return true;
+        }
+
         private void steerDraft() {
+            if (resumeFromDraft()) return;
             if (!sending || pendingChatId.isEmpty() || cancelRequested) return;
             String rawText = draft.getText().toString().trim();
             ArrayList<OrbitAssistantImages.Item> selected = new ArrayList<>(attachments());
-            if (rawText.isEmpty() && selected.isEmpty()) return;
-            if (rawText.codePointCount(0, rawText.length()) > 40000) {
-                draft.setError("Use até 40.000 caracteres por mensagem.");
-                return;
-            }
-            String text = rawText.isEmpty() ? "Analise as imagens anexadas." : rawText;
+            ArrayList<JSONObject> fileDraft = fileAttachments();
+            ArrayList<JSONObject> files = new ArrayList<>(fileDraft);
+            if (rawText.isEmpty() && selected.isEmpty() && files.isEmpty()) return;
+            String text = rawText.isEmpty() && files.isEmpty() ? "Analise as imagens anexadas." : rawText;
             String id = pendingChatId;
+            long generation = chatGeneration;
             draft.setText("");
             attachments().clear();
+            fileDraft.clear();
             Message steered = new Message(text, true, System.currentTimeMillis() / 1000L, "");
             steered.localImages.addAll(selected);
+            steered.localFiles.addAll(files);
             int responseIndex = pendingResponse == null ? -1 : messages.indexOf(pendingResponse);
             if (responseIndex >= 0) {
                 messages.add(responseIndex, steered);
@@ -2471,13 +2539,15 @@ public final class OrbitAssistantView {
                 for (OrbitAssistantImages.Item item : selected) encoded.put(item.payload());
                 put(payload, "images", encoded);
             }
+            if (!files.isEmpty()) put(payload, "files", new JSONArray(files));
             request("chat.steer", payload, answer -> {
                 if (!id.equals(pendingChatId)) return;
-                toast("Instrução enviada!");
+                toast("Instrução enviada para a Órbita!");
             }, error -> {
+                fileDraft.addAll(files);
                 messages.remove(steered);
-                if (currentChat == this) {
-                    if (!selected.isEmpty() && attachments().isEmpty()) attachments().addAll(selected);
+                if (currentChat == this && chatGeneration == generation) {
+                    if (!selected.isEmpty()) attachments().addAll(selected);
                     render();
                     if (!rawText.isEmpty() && draft.getText().toString().trim().isEmpty()) {
                         draft.setText(rawText);
@@ -2552,26 +2622,13 @@ public final class OrbitAssistantView {
                 ui.padding(error, 12, 10);
                 error.setBackground(ui.background(SURFACE, 8, BORDER));
                 ui.add(feed, error, MATCH, WRAP);
-                if (!recoverablePrompt.isEmpty()) {
+                if (retryChat != null) {
                     ui.gap(feed, 6);
                     ui.add(feed, ui.button("Tentar novamente", () -> {
-                        String original = recoverablePrompt;
-                        if (original.isEmpty()) return;
-                        if (executionEvents.isEmpty() && !sending && draft.length() == 0
-                                && (!devMode || !focusWorkspace.isEmpty() || !projectWorkspace.isEmpty())) {
-                            ArrayList<OrbitAssistantImages.Item> selected = new ArrayList<>(attachments());
-                            attachments().clear();
-                            send(original, selected, null);
-                            return;
-                        }
-                        if (draft.length() > 0) draft.append("\n\n");
-                        draft.append(original);
-                        draft.setSelection(draft.length());
-                        recoverablePrompt = "";
-                        render(nearEnd());
+                        if (!sending && retryChat != null) retryChat.run();
                     }), MATCH, 42);
                 }
-                if (!sending && !activeSession.isEmpty() && messages.isEmpty()) {
+                if (retryChat == null && !sending && !activeSession.isEmpty() && messages.isEmpty()) {
                     ui.gap(feed, 5);
                     ui.add(feed, ui.button("Tentar novamente", () -> readHistory(true)), MATCH, 42);
                 }
@@ -2706,8 +2763,16 @@ public final class OrbitAssistantView {
             }
             JSONArray sources = message.grounding == null ? null : message.grounding.optJSONArray("sources");
             String rendered = citedText(message);
-            if (message.mine) showMessageImages(bubble, message);
-            if (message == pendingResponse || message.mine || !addCodeBlocks(bubble, rendered, maxWidth, sources)) {
+            if (message.mine) {
+                showMessageImages(bubble, message);
+                JSONArray files = message.fileMetadata();
+                if (files != null) for (int i = 0; i < files.length(); i++) {
+                    JSONObject file = files.optJSONObject(i);
+                    if (file != null) ui.add(bubble, fileChip(file, null), WRAP, 38);
+                }
+            }
+            if (!(message.mine && rendered.isEmpty() && message.hasFiles())
+                    && (message == pendingResponse || message.mine || !addCodeBlocks(bubble, rendered, maxWidth, sources))) {
                 TextView body = messageText(rendered, maxWidth, true, sources);
                 ui.add(bubble, body, WRAP, WRAP);
                 contents.put(message, body);
@@ -3067,7 +3132,7 @@ public final class OrbitAssistantView {
 
     private String controlState(JSONObject job) {
         if (job == null) return "";
-        return job.optString("state") + "\n" + job.optString("approval") + "\n" + job.optString("terminal");
+        return job.optString("state") + "\n" + job.optString("pause_id") + "\n" + job.optString("approval") + "\n" + job.optString("terminal");
     }
 
     void presentApproval(String kind, JSONObject job, Consumer<JSONObject> next) {
@@ -3201,6 +3266,16 @@ public final class OrbitAssistantView {
         JSONObject grounding;
         JSONObject memories;
         JSONArray remoteImages;
+        JSONArray remoteFiles;
+        final ArrayList<JSONObject> localFiles = new ArrayList<>();
+
+        JSONArray fileMetadata() {
+            return remoteFiles != null && remoteFiles.length() > 0 ? remoteFiles : new JSONArray(localFiles);
+        }
+
+        boolean hasFiles() {
+            return fileMetadata().length() > 0;
+        }
         boolean canUndo;
         final ArrayList<OrbitAssistantImages.Item> localImages = new ArrayList<>();
 

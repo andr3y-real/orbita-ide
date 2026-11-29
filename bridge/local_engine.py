@@ -168,7 +168,7 @@ class LocalEngine(WorkspaceRunner):
     def _advance(self, job):
         try:
             job = self.store.job(job["id"])
-            if job["state"] in TERMINAL or job["state"] == "waiting_for_approval" or waiting_for_stop_reply(job):
+            if job["state"] in TERMINAL or job["state"] in {"waiting_for_approval", "paused_quota", "unknown"} or waiting_for_stop_reply(job):
                 return
             payload = json.loads(job["payload"])
             if job["cancel_requested"] and not payload.get("in_flight"):

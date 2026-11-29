@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from google_accounts import CLOUD, EXPLICIT_THINKING_LEVELS, GOOGLE_HTTP
 from local_services import BridgeError
-from provider_errors import ProviderError
+from provider_errors import ProviderError, ProviderQuotaError, ProviderUncertainQuotaError
 from token_usage import normalize_google_usage
 
 
@@ -22,8 +22,7 @@ IMAGE_MODELS = ("gemini-3-pro-image", "gemini-2.5-flash-image")
 LOG = logging.getLogger(__name__)
 
 
-class ProviderQuotaError(ProviderError):
-    pass
+# Kept importable from this module for existing consumers.
 
 
 def request_contents(history):
@@ -334,6 +333,8 @@ class GoogleIDEProvider:
                     provider_error = payload["error"]
                     if isinstance(provider_error, dict) and (provider_error.get("code") == 429
                             or provider_error.get("status") in {"RESOURCE_EXHAUSTED", "RATE_LIMIT_EXCEEDED"}):
+                        if parts or text or grounding["queries"] or grounding["sources"]:
+                            raise ProviderUncertainQuotaError("Cota esgotada após o início da resposta Google.")
                         raise ProviderQuotaError("A conta Google atingiu o limite de geração.")
                     if trace is not None:
                         error = payload["error"]

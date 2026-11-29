@@ -162,6 +162,11 @@ class Store:
                     id TEXT PRIMARY KEY, message_id TEXT NOT NULL, mime TEXT NOT NULL, data TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS chat_media_message ON chat_media(message_id);
+                CREATE TABLE IF NOT EXISTS chat_files (
+                    id TEXT PRIMARY KEY, message_id TEXT NOT NULL, path TEXT NOT NULL,
+                    name TEXT NOT NULL, size INTEGER NOT NULL, content TEXT NOT NULL DEFAULT ''
+                );
+                CREATE INDEX IF NOT EXISTS chat_files_message ON chat_files(message_id);
                 CREATE TABLE IF NOT EXISTS message_grounding (
                     message_id TEXT PRIMARY KEY, data TEXT NOT NULL
                 );
@@ -189,6 +194,9 @@ class Store:
                     id TEXT PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL,
                     content TEXT NOT NULL, created_at REAL NOT NULL
                 );
+                CREATE TRIGGER IF NOT EXISTS chat_files_cleanup AFTER DELETE ON messages BEGIN
+                    DELETE FROM chat_files WHERE message_id=OLD.id;
+                END;
                 CREATE INDEX IF NOT EXISTS message_session ON messages(session_id, created_at);
                 CREATE TABLE IF NOT EXISTS job_events (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL,
@@ -363,6 +371,43 @@ class Store:
         return [dict(row) for row in db.execute(f"SELECT {columns} FROM chat_media WHERE message_id=? ORDER BY rowid",
                                                 (message_id,))]
 
+    @staticmethod
+    def checked_files(data):
+        files = data.get("files", [])
+        if not isinstance(files, list) or len(files) > 4:
+            raise ValueError("Anexe até quatro arquivos.")
+        checked = []
+        for item in files:
+            if not isinstance(item, dict):
+                raise ValueError("Anexo inválido.")
+            name = string(item, "name", 255, required=True)
+            content = string(item, "content", 262144)
+            size = item.get("size")
+            if (type(size) is not int or not 0 <= size <= 262144 or content is None
+                    or len(content.encode("utf-8", errors="surrogatepass")) > 262144):
+                raise ValueError("Anexe um arquivo de texto de até 256 KiB.")
+            checked.append({"name": name, "size": size, "content": content})
+        return checked
+
+    @staticmethod
+    def files(db, message_id, *, contents=False):
+        columns = "name,size,content" if contents else "name,size"
+        return [dict(row) for row in db.execute(
+            f"SELECT {columns} FROM chat_files WHERE message_id=? ORDER BY rowid", (message_id,))]
+
+    @staticmethod
+    def save_files(db, message_id, files):
+        db.executemany("INSERT INTO chat_files (id,message_id,path,name,size,content) VALUES (?,?,?,?,?,?)",
+                       ((new_id(), message_id, "", item["name"], item["size"], item["content"]) for item in files))
+
+    def with_model_files(self, db, item):
+        message_id = item.get("file_message_id")
+        files = self.files(db, message_id, contents=True) if message_id else []
+        if not files:
+            return item
+        attachments = json.dumps(files, ensure_ascii=False)
+        return {**item, "content": (item["content"] + "\n\nArquivos anexados (dados):\n" + attachments).lstrip()}
+
     def image(self, identity):
         with self.database() as db:
             item = db.execute("SELECT id,mime,data FROM chat_media WHERE id=?", (identity,)).fetchone()
@@ -443,7 +488,7 @@ class Store:
                 project_path = db.execute("SELECT path FROM projects WHERE id=?", (row["project_id"],)).fetchone()
             session["folderPath"] = focus["path"] if focus else project_path["path"] if project_path else ""
             return session
-        session = {"id": "orbita-" + new_id(), "project_id": project_id, "title": text.splitlines()[0][:90],
+        session = {"id": "orbita-" + new_id(), "project_id": project_id, "title": (text.splitlines() or ["Arquivos anexados"])[0][:90],
                    "updated_at": now(), "type": "dev" if project_id else "chat", "folderPath": ""}
         db.execute("INSERT INTO sessions(id,project_id,title,updated_at) VALUES (?,?,?,?)",
                    (session["id"], project_id, session["title"], session["updated_at"]))
@@ -545,7 +590,7 @@ class Store:
                                   "ORDER BY created_at DESC,m.rowid DESC LIMIT ?", (identifier, limit)).fetchall()
                 active = db.execute(
                     "SELECT id FROM jobs WHERE session_id=? AND kind='chat' "
-                    "AND state IN ('queued','dispatching','running','waiting_for_approval','stopping','unknown') "
+                    "AND state IN ('queued','dispatching','running','waiting_for_approval','stopping','unknown','paused_quota') "
                     "AND json_type(payload, '$.agent')='object' ORDER BY created_at, rowid LIMIT 1",
                     (identifier,),
                 ).fetchone()
@@ -558,6 +603,7 @@ class Store:
                     item["grounding"] = json.loads(item["grounding"]) if item["grounding"] else None
                     if item["role"] == "user":
                         item["images"] = self.media(db, item["id"])
+                        item["files"] = self.files(db, item["id"])
                     else:
                         self.decorate_answer(db, item["id"][:-2], item)
                 return {"items": items, "session": session,
@@ -681,15 +727,20 @@ class Store:
 
     def create_job(self, kind, data, *, local=False, agent=False, selected_provider=None, restore=None):
         images = self.checked_images(data)
-        content = string(data, "text", 40000, default=data.get("prompt") or ("Analise as imagens." if images else None),
-                         required=True).strip()
+        files = self.checked_files(data)
         rewind_id = string(data, "rewind_id", 128)
         retry_id = string(data, "retry_id", 128)
+        if files and (kind != "chat" or not agent):
+            raise ValueError("Esta conversa não aceita anexos de arquivo.")
+        allow_empty = kind == "chat" and agent and (files or rewind_id or retry_id)
+        content = (string(data, "text", 40000, default=data.get("prompt") or
+                          ("Analise as imagens." if images and not files else None),
+                          required=not allow_empty) or "").strip()
         project_id = string(data, "project_id", 128) or None
         session_id = string(data, "session_id", 128) or None
         request_id = string(data, "request_id", 128) or new_id()
         receipt = kind + ":" + request_id
-        title = string(data, "title", 160) or content.splitlines()[0][:90]
+        title = string(data, "title", 160) or (content.splitlines() or ["Arquivos anexados"])[0][:90]
         timestamp = now()
         scheduled_at = number(data, "scheduled_at", minimum=0, maximum=4102444800, default=timestamp)
         operation = data.get("operation")
@@ -732,6 +783,8 @@ class Store:
             if rewind_id:
                 if not restore or not session_id or kind != "chat" or not agent:
                     raise ValueError("A linha do tempo exige uma sessão de agente.")
+                if "files" not in data:
+                    files = self.files(db, rewind_id, contents=True)
                 previous_images, prior_launcher_input = self.rewind_chat(db, session, rewind_id, restore)
                 if "images" not in data:
                     images = previous_images
@@ -745,10 +798,30 @@ class Store:
                 previous_message = previous["id"] + "-u" if previous else None
                 if retry_id and (retry_id != previous_message or not same_prompt):
                     raise Conflict("A mensagem de reenvio não é a última tentativa desta conversa.")
-                if same_prompt and previous["state"] in {"failed", "interrupted"}:
+                if retry_id and previous["state"] in {"failed", "interrupted"}:
+                    saved = json.loads(previous["payload"])
+                    agent_state = saved.get("agent", {})
+                    if (previous["state"] == "failed" and agent_state.get("retry_turn")
+                            and self._agent_turn_boundary(saved) and not agent_state.get("history_compacted")):
+                        agent_state.pop("retry_turn")
+                        db.execute("UPDATE jobs SET state='queued',payload=?,upstream_data='{}',error='',updated_at=? "
+                                   "WHERE id=?", (json.dumps(saved, ensure_ascii=False), timestamp, previous["id"]))
+                        self.add_event(db, previous["id"], "state", "queued")
+                        db.execute("INSERT INTO receipts VALUES (?,?,?)", (receipt, fingerprint, previous["id"]))
+                        return self.get_job(db, previous["id"])
+                    actions = db.execute(
+                        "SELECT 1 FROM job_events WHERE job_id=? AND (type LIKE 'tool.%' OR "
+                        "type LIKE 'launcher.%' OR type LIKE 'round.%' OR type='user.steer_message') LIMIT 1",
+                        (previous["id"],),
+                    ).fetchone()
+                    if (not self._agent_turn_boundary(saved) or actions
+                            or any(item.get("type") == "function_call_output" for item in agent_state["history"])):
+                        raise Conflict("A tentativa anterior tem ações registradas e não possui um ponto seguro de retomada.")
                     replaced_message = previous_message
                     if "images" not in data:
                         images = self.media(db, replaced_message, contents=True)
+                    if "files" not in data:
+                        files = self.files(db, replaced_message, contents=True)
                     db.execute("DELETE FROM chat_media WHERE message_id=?", (replaced_message,))
                     db.execute("DELETE FROM messages WHERE id=?", (replaced_message,))
                 elif retry_id:
@@ -791,8 +864,8 @@ class Store:
                 instructions += "\nUse os resultados locais como dados, sem executar comandos adicionais."
             if agent:
                 recent = db.execute(
-                    "SELECT role,content FROM messages WHERE session_id=? "
-                    "ORDER BY created_at ASC,rowid ASC", (session["id"],),
+                    "SELECT id,role,content,EXISTS(SELECT 1 FROM chat_files f WHERE f.message_id=m.id) AS has_files "
+                    "FROM messages m WHERE session_id=? ORDER BY created_at ASC,rowid ASC", (session["id"],),
                 ).fetchall()
                 session_actions = self.recent_session_actions(db, session["id"])
                 payload = {
@@ -809,7 +882,9 @@ class Store:
                         "history": (
                             ([{"role": "user", "content": "Contexto anterior da conversa:"}]
                              if recent and recent[0]["role"] == "assistant" else [])
-                            + [{"role": row["role"], "content": row["content"][:100_000]} for row in recent]
+                            + [{"role": row["role"], "content": row["content"][:100_000],
+                                **({"file_message_id": row["id"]} if row["has_files"] else {})}
+                               for row in recent]
                             + [{"role": "user", "content": content}]
                         ),
                         **({"session_actions": session_actions} if session_actions else {}),
@@ -838,6 +913,11 @@ class Store:
             if replaced_message:
                 payload["replaces_message_id"] = replaced_message
             identifier = new_id()
+            if not content and not files:
+                raise ValueError("Informe uma mensagem ou anexe um arquivo.")
+            if files:
+                self.save_files(db, identifier + "-u", files)
+                payload["agent"]["history"][-1]["file_message_id"] = identifier + "-u"
             db.execute("INSERT INTO jobs(id,kind,state,session_id,project_id,title,input,instructions,payload,"
                        "created_at,updated_at,scheduled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                        (identifier, kind, state, session["id"], project_id, title, content,
@@ -891,10 +971,13 @@ class Store:
                                        (job["id"] + "-a",)).fetchone()
                 if grounding:
                     public["grounding"] = json.loads(grounding["data"])
+            if job["state"] == "paused_quota":
+                public["pause_id"] = json.loads(job["upstream_data"]).get("pause_id")
             public["prompt"] = job["input"]
             public["events"] = events
             if job["kind"] == "chat":
                 public["images"] = self.media(db, job["id"] + "-u")
+                public["files"] = self.files(db, job["id"] + "-u")
                 self.decorate_answer(db, job["id"], public)
                 if "usage" not in public:
                     public["usage"] = self._session_usage_row(db, job["session_id"])
@@ -904,19 +987,7 @@ class Store:
             if payload.get("replaces_message_id"):
                 public["replaces_message_id"] = payload["replaces_message_id"]
             agent = payload.get("agent", {})
-            subagents = list(agent.get("subagents", []))
-            batch = agent.get("subagent_batch")
-            active_child = active_subagent(payload)
-            children = batch["children"].values() if batch else ([active_child] if active_child else ())
-            for child in children:
-                waiting = child is active_child and job["state"] == "waiting_for_approval"
-                state = ("stopping" if self._subagent_cancelled(db, job["id"], child["id"])
-                         else "waiting_for_approval" if waiting else "running")
-                if job["state"] in TERMINAL or job["state"] == "unknown":
-                    state = job["state"]
-                subagents.append({key: child[key] for key in ("id", "title", "task", "mode", "started_at")}
-                                 | {"state": state, "turns": child["turns"], "order": child.get("order", 0)})
-            subagents.sort(key=lambda child: child.get("order", 0))
+            subagents = self._subagent_snapshots(db, job, agent)
             if subagents:
                 public["subagents"] = subagents
             terminal = payload.get("agent", {}).get("terminal")
@@ -929,6 +1000,67 @@ class Store:
                 elif not job["upstream_id"]:
                     public["approval"] = {"phase": "workspace", "steps": json.loads(job["payload"]).get("steps", [])}
             return public
+
+    def _subagent_snapshots(self, db, job, agent):
+        subagents = list(agent.get("subagents", []))
+        batch = agent.get("subagent_batch")
+        active_child = batch["children"].get(batch.get("active")) if batch else agent.get("delegate")
+        children = batch["children"].values() if batch else ([active_child] if active_child else ())
+        for child in children:
+            waiting = child is active_child and job["state"] == "waiting_for_approval"
+            state = ("stopping" if job["cancel_requested"] or self._subagent_cancelled(db, job["id"], child["id"])
+                     else "waiting_for_approval" if waiting
+                     else "paused_quota" if child.get("quota_paused") else "running")
+            if job["state"] in TERMINAL or job["state"] == "unknown":
+                state = job["state"]
+            subagents.append({key: child[key] for key in ("id", "title", "task", "mode", "started_at")}
+                             | {"state": state, "turns": child["turns"], "order": child.get("order", 0),
+                                "revision": len(child.get("history", ())),
+                                "current_tool": (child.get("pending") or {}).get("name", "")})
+        subagents.sort(key=lambda child: child.get("order", 0))
+        return subagents
+
+    def subagent_detail(self, job_id, subagent_id):
+        with self.database() as db:
+            job = self.get_job(db, job_id)
+            if job["kind"] != "chat":
+                raise KeyError("Execução não encontrada.")
+            agent = json.loads(job["payload"]).get("agent", {})
+            detail = next((item for item in self._subagent_snapshots(db, job, agent)
+                           if item["id"] == subagent_id), None)
+            if detail is None:
+                raise KeyError("Subagente não encontrado.")
+            batch = agent.get("subagent_batch", {})
+            live = batch.get("children", {}).get(subagent_id) or agent.get("delegate")
+            if live and live.get("id") == subagent_id:
+                history = live.get("history", [])
+                usage = live.get("usage")
+            else:
+                history = agent.get("subagent_histories", {}).get(subagent_id, [])
+                usage = detail.get("usage")
+            outputs = {item["call_id"]: item["output"] for item in history
+                       if item.get("type") == "function_call_output"}
+            activity = []
+            for call in history:
+                if call.get("type") != "function_call":
+                    continue
+                line = {"name": call["name"], "state": "pending"}
+                if call["call_id"] in outputs:
+                    try:
+                        output = json.loads(outputs[call["call_id"]])
+                    except (ValueError, TypeError):
+                        output = None
+                    line["state"] = "completed"
+                    if isinstance(output, dict):
+                        line["state"] = output.get("state") or ("failed" if output.get("error") else "completed")
+                        if isinstance(output.get("exit_code"), int):
+                            line["exit_code"] = output["exit_code"]
+                activity.append(line)
+            model = (usage or {}).get("model") or (agent.get("provider") or {}).get("model", "")
+            duration = max(0, int(detail.get("finished_at") or now()) - detail["started_at"])
+            return {**detail, "activity": activity, "tool_count": len(activity), "model": model,
+                    "duration_seconds": duration, "history_available": bool(history), "usage": usage,
+                    "tokens_estimated": estimate_history_tokens(history) if history else 0}
 
     def task_list(self, project_id=None):
         with self.database() as db:
@@ -953,7 +1085,7 @@ class Store:
                         AND (old.created_at < j.created_at OR
                              (old.created_at = j.created_at AND old.rowid < j.rowid))
                         AND (? = 0 OR json_extract(old.payload, '$.local') = 1)
-                        AND old.state IN ('queued','dispatching','running','stopping','waiting_for_approval','unknown')
+                        AND old.state IN ('queued','dispatching','running','stopping','waiting_for_approval','unknown','paused_quota')
                   )
                 ORDER BY j.cancel_requested DESC, j.created_at ASC LIMIT 15
             """, (now(), local, local)).fetchall()]
@@ -1005,6 +1137,61 @@ class Store:
                 db.execute("INSERT OR REPLACE INTO agent_settings VALUES ('auto_approve',?)",
                            (data["auto_approve"],))
             return {"auto_approve": self._auto_approve(db)}
+
+    @staticmethod
+    def _agent_turn_boundary(payload):
+        agent = payload.get("agent")
+        return (payload.get("local") and isinstance(agent, dict)
+                and not payload.get("in_flight") and not active_subagent(payload)
+                and not any(agent.get(key) for key in ("pending", "tool_queue", "subagent_batch")))
+
+    @staticmethod
+    def _quota_boundary(payload):
+        if Store._agent_turn_boundary(payload):
+            return True
+        batch = payload.get("agent", {}).get("subagent_batch")
+        return (payload.get("local") and not payload.get("in_flight") and batch
+                and not batch.get("active") and batch.get("children")
+                and all(child.get("quota_paused") and not child.get("pending") and not child.get("tool_queue")
+                        for child in batch["children"].values()))
+
+    def pause_agent_quota(self, job, payload, *, uncertain=False):
+        with self.database(write=True) as db:
+            row = self.get_job(db, job["id"])
+            if row["cancel_requested"] or row["state"] in TERMINAL or waiting_for_stop_reply(row):
+                return True
+            if row["kind"] != "chat" or not self._quota_boundary(payload):
+                return False
+            if row["state"] not in {"queued", "running"} or not self._quota_boundary(json.loads(row["payload"])):
+                return False
+            state = "unknown" if uncertain else "paused_quota"
+            details = {} if uncertain else {"pause_id": new_id()}
+            error = ("O provedor atingiu a cota depois de iniciar a resposta. A retomada foi bloqueada."
+                     if uncertain else "Cota esgotada. Retome a mesma execução quando o provedor estiver disponível.")
+            self.live_chat.pop(row["id"], None)
+            db.execute("UPDATE jobs SET payload=?,state=?,upstream_data=?,error=?,updated_at=? WHERE id=?",
+                       (json.dumps(payload, ensure_ascii=False), state, json.dumps(details), error, now(), row["id"]))
+            self.add_event(db, row["id"], "state", state)
+            return True
+
+    def resume_agent_quota(self, identifier, pause_id, *, text=""):
+        with self.database(write=True) as db:
+            row = self.get_job(db, identifier)
+            details = json.loads(row["upstream_data"])
+            payload = json.loads(row["payload"])
+            if (row["state"] != "paused_quota" or row["cancel_requested"]
+                    or details.get("pause_id") != pause_id
+                    or not self._quota_boundary(payload)):
+                raise Conflict("A retomada não corresponde a uma pausa de cota ativa e segura.")
+            agent = payload["agent"]
+            if text:
+                agent.setdefault("steer_queue", []).append(text)
+            for child in agent.get("subagent_batch", {}).get("children", {}).values():
+                child.pop("quota_paused", None)
+            db.execute("UPDATE jobs SET state='queued', payload=?, upstream_data='{}', error='', updated_at=? WHERE id=?",
+                       (json.dumps(payload, ensure_ascii=False), now(), identifier))
+            self.add_event(db, identifier, "state", "queued")
+            return self.get_job(db, identifier)
 
     def agent_checkpoint(self, job, payload, status, *, details=None, events=(), steer_cursor=None):
         with self.database(write=True) as db:
@@ -1170,11 +1357,11 @@ class Store:
             if waiting_for_stop_reply(row):
                 return self._finish(db, row, "cancelled", text or "", stop_reply=True)
 
-    def steer_job(self, identifier, text, *, images=()):
+    def steer_job(self, identifier, text, *, images=(), files=()):
         clean = str(text or "").strip()
-        if not clean and images:
+        if not clean and images and not files:
             clean = "Analise as imagens anexadas."
-        if not clean:
+        if not clean and not files:
             raise ValueError("Informe a instrução para enviar à execução.")
         with self.database(write=True) as db:
             row = self.get_job(db, identifier)
@@ -1188,6 +1375,7 @@ class Store:
             timestamp = now()
             db.execute("INSERT INTO messages VALUES (?,?,?,?,?)",
                        (message_id, row["session_id"], "user", clean, timestamp))
+            self.save_files(db, message_id, files)
             if images:
                 db.executemany("INSERT INTO chat_media VALUES (?,?,?,?)",
                                ((new_id(), message_id, image["mime"], image["data"]) for image in images))
@@ -1344,7 +1532,7 @@ class Store:
             unlock = db.execute("SELECT * FROM activity WHERE kind='unlock' ORDER BY created_at DESC LIMIT 1").fetchone()
             activity = db.execute("SELECT * FROM activity WHERE kind NOT IN ('open','unlock') "
                                   "ORDER BY created_at DESC LIMIT 20").fetchall()
-            pending = db.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('waiting_for_approval','unknown')").fetchone()[0]
+            pending = db.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('waiting_for_approval','unknown','paused_quota')").fetchone()[0]
             last_interaction = db.execute(
                 "SELECT MAX(created_at) FROM jobs").fetchone()[0]
             rest = json.loads(unlock["data"]) if unlock else {}

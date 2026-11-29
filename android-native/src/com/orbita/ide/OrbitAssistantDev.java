@@ -40,7 +40,7 @@ import static com.orbita.ide.OrbitAssistantViewVisual.*;
 
 final class OrbitAssistantDev {
     interface FileQuestion {
-        void ask(String path, String question, String excerpt);
+        void ask(String name, String question, String content, long size);
     }
 
     private static final java.util.regex.Pattern HUNK = java.util.regex.Pattern.compile("@@ -(\\d+)(?:,\\d+)? \\+(\\d+)");
@@ -435,8 +435,16 @@ final class OrbitAssistantDev {
         question.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         question.setImeOptions(EditorInfo.IME_ACTION_SEND);
         watch(question, value -> fileDraft = value);
-        String excerpt = raw.substring(0, Math.min(raw.length(), 12000));
-        Runnable attach = () -> askFile.ask(projectRelative(path), "", excerpt);
+        JSONObject entry = result.optJSONObject("entry");
+        long size = entry == null ? -1 : entry.optLong("size", -1);
+        Consumer<String> addFile = value -> {
+            if (result.isNull("text") || size < 0 || size > 256 * 1024) {
+                owner.toast("Anexe um arquivo de texto de até 256 KiB.");
+                return;
+            }
+            askFile.ask(name(path), value, raw, size);
+        };
+        Runnable attach = () -> addFile.accept("");
         Runnable ask = () -> {
             String value = text(question).trim();
             if (value.isEmpty()) {
@@ -444,7 +452,7 @@ final class OrbitAssistantDev {
                 return;
             }
             ui.confirm("Perguntar sobre " + name(path), "Usar o arquivo como contexto e enviar a pergunta à Órbita?",
-                    "Enviar", () -> askFile.ask(projectRelative(path), value, excerpt));
+                    "Enviar", () -> addFile.accept(value));
         };
         ui.add(composer, ui.iconButton("plus", "Adicionar arquivo ao rascunho", 15, attach), 32, 34);
         ui.flex(composer, question);

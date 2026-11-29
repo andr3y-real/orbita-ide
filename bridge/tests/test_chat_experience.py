@@ -50,6 +50,198 @@ class ChatExperienceTest(unittest.TestCase):
     def focus(self):
         return self.dispatch("chat.focus", path="projects/example")["session"]
 
+    def wait_for_state(self, job, state):
+        for _ in range(15):
+            result = self.dispatch("chat.poll", id=job["id"])
+            if result["state"] == state:
+                return result
+            self.bridge.engine._advance(self.bridge.store.job(job["id"]))
+        self.fail(f"Expected {state}, got {result['state']}: {result['error']}")
+
+    def test_quota_resume_preserves_tool_result_and_attachment(self):
+        from provider_errors import ProviderQuotaError
+
+        (self.project / "quota.txt").write_text("conteúdo de teste", encoding="utf-8")
+        turns = []
+
+        def turn(history, tools, instructions, emit, cancelled):
+            turns.append((history, instructions))
+            if len(turns) == 1:
+                return [{"type": "function_call", "call_id": "read-once", "name": "read_file",
+                         "arguments": json.dumps({"path": "quota.txt"})}]
+            if len(turns) <= 3:
+                raise ProviderQuotaError("429")
+            return [{"type": "message", "content": [{"type": "output_text", "text": "Concluído."}]}]
+
+        self.provider.turn = turn
+        session = self.focus()["id"]
+        job = self.dispatch("chat", session_id=session, type="dev", text="Leia quota.txt",
+                            files=[{"name": "notes.txt", "size": 5, "content": "notas"}])
+        first = self.wait_for_state(job, "paused_quota")
+        self.assertEqual(len(turns), 2)
+        self.assertNotIn(job["id"], {item["id"] for item in self.bridge.store.runnable(local=True)})
+        self.assertEqual(self.dispatch("chat.history", session_id=session)["active_job_id"], job["id"])
+        self.assertEqual(self.dispatch("chat.resume", id=job["id"], pause_id=first["pause_id"])["id"], job["id"])
+        second = self.wait_for_state(job, "paused_quota")
+        self.assertNotEqual(second["pause_id"], first["pause_id"])
+        with self.assertRaises(Conflict):
+            self.dispatch("chat.resume", id=job["id"], pause_id=first["pause_id"])
+        self.dispatch("chat.resume", id=job["id"], pause_id=second["pause_id"])
+        done = self.wait_for_state(job, "completed")
+        self.assertEqual(done["files"], first["files"])
+        self.assertEqual(len(turns), 4)
+        self.assertEqual(turns[1:], [turns[1]] * 3)
+        self.assertEqual(sum(item.get("type") == "function_call_output" for item in turns[1][0]), 1)
+        self.assertEqual(sum(event["type"] == "tool.started" for event in done["events"]), 1)
+        self.assertEqual(len(self.dispatch("chat.history", session_id=session)["items"]), 2)
+
+    def test_quota_in_subagent_resumes_its_id_and_activity_without_replaying_tool(self):
+        from provider_errors import ProviderQuotaError
+
+        (self.project / "agent.txt").write_text("saved read", encoding="utf-8")
+        child_turns = []
+        sibling_turns = []
+
+        def turn(history, tools, instructions, emit, cancelled):
+            prompt = history[0].get("content")
+            if prompt == "Delegate for me":
+                if len(history) == 1:
+                    return [{"type": "function_call", "call_id": "delegate", "name": "invoke_subagent",
+                             "arguments": json.dumps({"title": "Read", "mode": "research", "task": "Read agent.txt"})},
+                            {"type": "function_call", "call_id": "sibling", "name": "invoke_subagent",
+                             "arguments": json.dumps({"title": "Review", "mode": "research", "task": "Review independently"})}]
+                answer = "Parent finished."
+            elif prompt == "Review independently":
+                sibling_turns.append(prompt)
+                answer = "Sibling finished."
+            else:
+                child_turns.append(list(history))
+                if len(child_turns) == 1:
+                    return [{"type": "function_call", "call_id": "child-read", "name": "read_file",
+                             "arguments": json.dumps({"path": "agent.txt"})}]
+                if len(child_turns) == 2:
+                    raise ProviderQuotaError("429")
+                answer = "Child finished."
+            return [{"type": "message", "content": [{"type": "output_text", "text": answer}]}]
+
+        def wait(job, state):
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                observed = self.dispatch("chat.poll", id=job["id"])
+                if observed["state"] == state:
+                    return observed
+                self.bridge.engine._advance(self.bridge.store.job(job["id"]))
+                time.sleep(0.01)
+            self.fail(f"Expected {state}, got {observed['state']}: {observed['error']}")
+
+        self.provider.turn = turn
+        session = self.focus()["id"]
+        job = self.dispatch("chat", session_id=session, type="dev", text="Delegate for me")
+        paused = wait(job, "paused_quota")
+        self.assertEqual(paused["subagents"][0]["state"], "paused_quota")
+        self.assertEqual(paused["subagents"][1]["state"], "completed")
+        child_id = paused["subagents"][0]["id"]
+        detail = self.dispatch("chat.subagent.detail", id=job["id"], subagent_id=child_id)
+        self.assertEqual(detail["activity"], [{"name": "read_file", "state": "completed"}])
+        self.assertEqual(detail["tool_count"], 1)
+        with self.assertRaises(KeyError):
+            self.dispatch("chat.subagent.detail", id=job["id"], subagent_id="missing")
+        self.dispatch("chat.resume", id=job["id"], pause_id=paused["pause_id"])
+        done = wait(job, "completed")
+        self.assertEqual(done["subagents"][0]["id"], child_id)
+        self.assertEqual(child_turns[1:], [child_turns[1]] * 2)
+        self.assertEqual(sibling_turns, ["Review independently"])
+        detail = self.dispatch("chat.subagent.detail", id=job["id"], subagent_id=child_id)
+        self.assertEqual(detail["result"], "Child finished.")
+        self.assertGreater(detail["usage"]["tokens"], 0)
+        self.assertTrue(detail["usage"]["estimated"])
+        self.assertEqual(detail["tool_count"], 1)
+        self.assertEqual(len(self.dispatch("chat.history", session_id=session)["items"]), 2)
+
+    def test_chat_quota_resumes_the_same_message(self):
+        from provider_errors import ProviderQuotaError
+
+        turns = []
+
+        def turn(history, tools, instructions, emit, cancelled):
+            turns.append(list(history))
+            if len(turns) == 1:
+                raise ProviderQuotaError("429")
+            return [{"type": "message", "content": [{"type": "output_text", "text": "Ok."}]}]
+
+        self.provider.turn = turn
+        job = self.dispatch("chat", type="chat", text="Oi")
+        paused = self.wait_for_state(job, "paused_quota")
+        self.dispatch("chat.resume", id=job["id"], pause_id=paused["pause_id"])
+        self.wait_for_state(job, "completed")
+        self.assertEqual(turns[0], turns[1])
+        self.assertEqual([m["text"] for m in self.dispatch("chat.history", session_id=job["session_id"])["items"]],
+                         ["Oi", "Ok."])
+
+    def test_retry_resumes_same_job_after_completed_tool(self):
+        from provider_errors import ProviderError
+
+        (self.project / "retry.txt").write_text("read only once", encoding="utf-8")
+        turns = []
+
+        def turn(history, tools, instructions, emit, cancelled):
+            turns.append(list(history))
+            if len(turns) == 1:
+                return [{"type": "function_call", "call_id": "read-once", "name": "read_file",
+                         "arguments": json.dumps({"path": "retry.txt"})}]
+            if len(turns) == 2:
+                raise ProviderError("temporary provider failure")
+            return [{"type": "message", "content": [{"type": "output_text", "text": "Concluído."}]}]
+
+        self.provider.turn = turn
+        session = self.focus()["id"]
+        job = self.dispatch("chat", session_id=session, type="dev", text="Leia retry.txt")
+        self.wait_for_state(job, "failed")
+        retry = self.dispatch("chat", session_id=session, type="dev", text="Leia retry.txt",
+                              retry_id=job["id"] + "-u", request_id="retry-safe")
+        self.assertEqual(retry["id"], job["id"])
+        completed = self.wait_for_state(job, "completed")
+        self.assertEqual(turns[1], turns[2])
+        self.assertEqual(sum(e["type"] == "tool.completed" for e in completed["events"]), 1)
+        self.assertEqual([m["role"] for m in self.dispatch("chat.history", session_id=session)["items"]],
+                         ["user", "assistant"])
+
+    def test_unsafe_legacy_retry_keeps_original_job_and_message(self):
+        job = self.dispatch("chat", text="Uma ação anterior")
+        store = self.bridge.store
+        with store.database(write=True) as db:
+            store.add_event(db, job["id"], "tool.started", "ação antiga")
+        store.finish(job, "interrupted")
+        with self.assertRaises(Conflict):
+            self.dispatch("chat", session_id=job["session_id"], text="Uma ação anterior",
+                          retry_id=job["id"] + "-u")
+        items = self.dispatch("chat.history", session_id=job["session_id"])["items"]
+        self.assertEqual([m["id"] for m in items], [job["id"] + "-u"])
+
+    def test_file_attachment_is_model_context_not_message_text_and_survives_retry(self):
+        file = {"name": "notes.txt", "size": 14, "content": "attachment-data"}
+        meta = [{"name": file["name"], "size": file["size"]}]
+        first = self.dispatch("chat", text="", files=[file])
+        self.assertEqual(first["prompt"], "")
+        self.assertEqual(first["files"], meta)
+        store = self.bridge.store
+        store.finish(first, "failed", error="Falha de teste")
+        retry = self.dispatch("chat", session_id=first["session_id"], text="", retry_id=first["id"] + "-u")
+        self.assertEqual(retry["files"], meta)
+        self.assertEqual(retry["replaces_message_id"], first["id"] + "-u")
+        stored = json.loads(store.job(retry["id"])["payload"])["agent"]["history"][-1]
+        self.assertEqual(stored["content"], "")
+        with store.database() as db:
+            self.assertIn(file["content"], store.with_model_files(db, stored)["content"])
+            self.assertEqual(store.files(db, first["id"] + "-u"), [])
+        store.finish(retry, "completed", "Ok.")
+        history = self.dispatch("chat.history", session_id=first["session_id"])["items"]
+        self.assertEqual(history[0]["text"], "")
+        self.assertEqual(history[0]["files"], meta)
+        followup = self.dispatch("chat", session_id=first["session_id"], text="E agora?")
+        followup_history = json.loads(store.job(followup["id"])["payload"])["agent"]["history"]
+        self.assertEqual(followup_history[0]["file_message_id"], retry["id"] + "-u")
+
     def test_folder_is_scoped_to_a_single_conversation(self):
         (self.home / ".private").mkdir()
         (self.home / "link").symlink_to(self.project, target_is_directory=True)

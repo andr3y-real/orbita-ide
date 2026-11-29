@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import OpenerDirector, HTTPSHandler, HTTPHandler, Request
 
-from provider_errors import ProviderError
+from provider_errors import ProviderError, ProviderQuotaError
 from token_usage import extract_context_length, normalize_openai_usage
 
 
@@ -350,7 +350,7 @@ class OpenAICompatProvider:
                 if exc.code in (401, 403):
                     raise ProviderError(f"API Key recusada por {cfg['name']} (HTTP {exc.code}). {detail}".strip()) from exc
                 if exc.code == 429:
-                    raise ProviderError(f"Limite de requisições atingido em {cfg['name']} (HTTP 429). {detail}".strip()) from exc
+                    raise ProviderQuotaError("O provedor atingiu o limite de requisições (HTTP 429).") from exc
                 raise ProviderError(f"{cfg['name']} respondeu HTTP {exc.code}: {detail or 'erro desconhecido'}") from exc
             except (URLError, TimeoutError, ConnectionError, IncompleteRead, EOFError, OSError) as exc:
                 raise ProviderError(f"Falha de conexão com {cfg['name']}: {exc}") from exc

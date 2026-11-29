@@ -17,7 +17,7 @@ from agent_checkpoints import AgentCheckpoints, version
 from agent_workspace import AgentWorkspace
 
 from hermes_state import active_agent, active_subagent, new_id
-from provider_errors import ProviderError
+from provider_errors import ProviderError, ProviderQuotaError, ProviderUncertainQuotaError
 from google_ide_provider import GoogleIDEProvider, visible_answer
 from openai_compat_provider import OpenAICompatProvider
 from orbita_memory import MODEL_MEMORY_TOOLS, OrbitMemory, memory_tool_definitions
@@ -480,6 +480,7 @@ class AgentRunner:
             if child:
                 self.finish_subagent(job, payload, "failed", error=str(exc))
             else:
+                self.store.update_workspace(job, payload)
                 summary = self.store.summarize_agent_progress(job["id"])
                 self.store.finish(job, "failed", error=str(exc) + ("\n" + summary if summary else ""))
         except PermissionError as exc:
@@ -560,7 +561,18 @@ class AgentRunner:
         if (not child and agent.get("explicit_web") and not agent.get("personal")
                 and isinstance(self.provider, GoogleIDEProvider) and "web_prefetch" not in agent):
             agent["web_prefetch"] = self.web_evidence(job, payload, job["input"][:400])
-        output = self.model_turn(job, payload, agent, allowed, child=child)
+        try:
+            output = self.model_turn(job, payload, agent, allowed, child=child)
+        except (ProviderQuotaError, ProviderUncertainQuotaError) as exc:
+            if not child and self.store.pause_agent_quota(
+                job, payload, uncertain=isinstance(exc, ProviderUncertainQuotaError)
+            ):
+                return
+            raise
+        except ProviderError:
+            if not child and not self.store.live_chat.get(job["id"], {}).get("stream_text"):
+                agent["retry_turn"] = True
+            raise
         self.accept_turn(job, payload, agent, output, child=child)
 
     @staticmethod
@@ -658,6 +670,7 @@ class AgentRunner:
                     queued_steers.append({
                         "text": item["text"],
                         "message_id": item["message_id"] if item["has_images"] else "",
+                        "file_message_id": item["message_id"],
                     })
         for steered in queued_steers:
             if isinstance(steered, dict):
@@ -665,6 +678,8 @@ class AgentRunner:
                     "role": "user",
                     "content": f"[Instrução em tempo real do usuário durante a execução]:\n{steered.get('text', '')}",
                 }
+                if steered.get("file_message_id"):
+                    entry["file_message_id"] = steered["file_message_id"]
                 if steered.get("message_id"):
                     entry["media_message_id"] = steered["message_id"]
             else:
@@ -673,10 +688,12 @@ class AgentRunner:
                     "content": f"[Instrução em tempo real do usuário durante a execução]:\n{steered}",
                 }
             agent["history"].append(entry)
-        if agent.get("history_compacted"):
-            progress = (agent.get("progress_summary", "") if child else self.store.summarize_agent_progress(job["id"]))
-            if progress:
-                instructions += "\nResumo das etapas anteriores desta execução que ainda valem para esta tarefa.\n" + progress
+        if agent.get("history_compacted") or any(
+                item.get("type") == "function_call_output"
+                and item["output"].startswith('{"truncated": true, "preview": ')
+                for item in agent["history"]):
+            raise ProviderError("O histórico desta execução já foi reduzido por uma versão anterior. "
+                                "Não é possível retomar com o transcript integral sem repetir ferramentas.")
         if not child and root.get("session_actions"):
             instructions += "\nRegistro das suas ações e leituras recentes nesta conversa (use como memória, sem repetir ferramentas à toa):\n" + root["session_actions"]
         if not child and root.get("memory_context"):
@@ -724,6 +741,9 @@ class AgentRunner:
 
         selected = root.get("provider")
         history = agent["history"]
+        if not child and any(item.get("file_message_id") for item in history):
+            with self.store.database() as db:
+                history = [self.store.with_model_files(db, item) for item in history]
         if not child and (root.get("has_images") or any(item.get("media_message_id") for item in history)):
             history = list(history)
             with self.store.database() as db:
@@ -813,6 +833,12 @@ class AgentRunner:
             usage_summary = self.store.record_usage(
                 job["session_id"], model_id, provider_id, usage_data, ctx_limit, is_subagent=bool(child)
             )
+            if child:
+                previous = child.get("usage", {})
+                tokens = usage_data.get("total") or sum(usage_data.get(key) or 0 for key in ("input", "output", "thinking"))
+                child["usage"] = {"tokens": previous.get("tokens", 0) + max(0, int(tokens)),
+                                  "estimated": previous.get("estimated", False) or usage_data.get("estimated", False),
+                                  "model": model_id}
             usage_summary["context_limit_source"] = ctx_source
             if not child:
                 live["usage"] = usage_summary
@@ -908,6 +934,10 @@ class AgentRunner:
         self.store.agent_checkpoint(job, payload, "running",
                                     events=tuple(("subagent.start", child["title"]) for child in children.values()))
 
+    def model_subagent_turn(self, job, payload, child, allowed):
+        output = self.model_turn(job, payload, child, allowed, child=child)
+        return output, child.get("usage")
+
     def step_subagents(self, job, payload, project, batch):
         active = active_subagent(payload)
         ready = None
@@ -916,14 +946,14 @@ class AgentRunner:
                 self.finish_subagent(job, payload, "cancelled", child=child,
                                      error="Subagente interrompido pelo usuário.")
                 return
-            if child.get("pending"):
+            if child.get("pending") or child.get("quota_paused"):
                 continue
             key = (job["id"], child["id"], child["turns"])
             with self.subagent_lock:
                 future = self.subagent_turns.get(key)
                 if future is None:
                     allowed = self.allowed_tools(payload, project, child=child)
-                    future = self.subagent_workers.submit(self.model_turn, job, payload, child, allowed, child=child)
+                    future = self.subagent_workers.submit(self.model_subagent_turn, job, payload, child, allowed)
                     self.subagent_turns[key] = future
             if future.done() and ready is None:
                 ready = (child, key, future)
@@ -931,13 +961,23 @@ class AgentRunner:
             self.dispatch(job, payload, self.allowed_tools(payload, project, child=active))
             return
         if not ready:
+            if batch["children"] and all(child.get("quota_paused") for child in batch["children"].values()):
+                batch.pop("active", None)
+                self.store.pause_agent_quota(job, payload)
             return
         child, key, future = ready
         batch["active"] = child["id"]
         with self.subagent_lock:
             self.subagent_turns.pop(key, None)
         try:
-            self.accept_turn(job, payload, child, future.result(), child=child)
+            output, usage = future.result()
+            if usage is not None:
+                child["usage"] = usage
+            self.accept_turn(job, payload, child, output, child=child)
+        except ProviderQuotaError:
+            batch.pop("active", None)
+            child["quota_paused"] = True
+            self.store.agent_checkpoint(job, payload, "running", events=(("subagent.paused", child["title"]),))
         except ProviderError as exc:
             self.finish_subagent(job, payload, "failed", child=child, error=str(exc))
 
@@ -945,9 +985,12 @@ class AgentRunner:
         root = payload["agent"]
         child = child or active_subagent(payload)
         summary = {key: child[key] for key in ("id", "title", "task", "mode", "turns", "started_at")}
-        summary.update(state=state, result=text[:120_000], error=error, finished_at=int(time.time()),
+        summary.update(state=state, result=text, error=error, finished_at=int(time.time()),
                        order=child.get("order", 0))
+        if child.get("usage"):
+            summary["usage"] = child["usage"]
         root.setdefault("subagents", []).append(summary)
+        root.setdefault("subagent_histories", {})[child["id"]] = child["history"]
         event = {"completed": "subagent.complete", "failed": "subagent.failed",
                  "cancelled": "subagent.cancelled"}[state]
         events = ((event, child["title"]),)
@@ -1398,9 +1441,6 @@ class AgentRunner:
         if result.get("output"):
             running["cursor"] = result.get("cursor", running["cursor"])
             chunk = result["output"]
-            running["size"] = running.get("size", len(running["output"])) + len(chunk)
-            running["head"] = (running.get("head", "") + chunk)[:4000]
-            running["output"] = (running["output"] + chunk)[-8000:]
             # The activity card renders plain text; leave the terminal log intact.
             preview = re.sub(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]", "", chunk).strip()
             self.store.update_workspace(job, payload, note=preview[-1800:].lstrip())
@@ -1414,23 +1454,29 @@ class AgentRunner:
             return
         if result.get("remaining"):
             return
-        if job["cancel_requested"]:
-            self.store.finish(job, "cancelled")
+        log = self.workspace.logs / f"{identifier}.log"
+        # Read the retained, already-redacted log as a whole to avoid losing
+        # either the middle of the output or UTF-8 characters at poll boundaries.
+        data = {"state": status, "exit_code": process.get("exit_code"),
+                "process_id": identifier, "log": str(log)}
+        try:
+            data["output"] = log.read_bytes().decode("utf-8", errors="replace")
+        except OSError as exc:
+            data["error"] = f"Não foi possível ler o log do processo: {exc}"
+        if job["cancel_requested"] or child_cancelled:
+            # Preserve the finished process without starting the rest of its batch.
+            agent = active_agent(payload)
+            pending = agent.pop("pending")
+            payload.pop("in_flight", None)
+            agent["history"].append({"type": "function_call_output", "call_id": pending["id"],
+                                     "output": json.dumps(data, ensure_ascii=False)})
+            self.store.agent_checkpoint(job, payload, "running", events=(("tool.completed", tool_event(pending, data)),))
+            if job["cancel_requested"]:
+                self.store.finish(job, "cancelled")
+            else:
+                self.finish_subagent(job, payload, "cancelled", error="Subagente interrompido pelo usuário.")
             return
-        if child_cancelled:
-            self.finish_subagent(job, payload, "cancelled", error="Subagente interrompido pelo usuário.")
-            return
-        tail = running["output"]
-        head = running.get("head", "")
-        size = running.get("size", len(tail))
-        if size <= len(tail):
-            output = tail
-        elif size <= len(head) + len(tail):
-            output = head[:size - len(tail)] + tail
-        else:
-            output = head + "\n[trecho intermediário disponível no log]\n" + tail
-        self.result(job, payload, {"state": status, "exit_code": process.get("exit_code"), "output": output,
-                                   "process_id": identifier, "log": str(self.workspace.logs / f"{identifier}.log")})
+        self.result(job, payload, data)
 
     def result(self, job, payload, data, *, events=()):
         pending = active_agent(payload)["pending"]
@@ -1441,27 +1487,13 @@ class AgentRunner:
         agent.pop("pending")
         payload.pop("in_flight", None)
         for pending, data in pairs:
-            model_data = data
-            if isinstance(data.get("text"), str) and len(data["text"]) > 150_000:
-                model_data = {**data, "text": data["text"][:150_000], "truncated": True,
-                              "note": "Use read_file_lines para consultar outros trechos com a mesma versão."}
-            output = json.dumps(model_data, ensure_ascii=False)
-            if len(output) > 120_000:
-                output = json.dumps({"truncated": True, "preview": output[:110_000]}, ensure_ascii=False)
+            output = json.dumps(data, ensure_ascii=False)
             agent["history"].append({"type": "function_call_output", "call_id": pending["id"], "output": output})
-            detail = tool_event(pending, data)
-            events += (("tool.completed", detail),)
-            if agent is not payload["agent"]:
-                agent["progress_summary"] = (agent.get("progress_summary", "") + detail + "\n")[-3500:]
+            events += (("tool.completed", tool_event(pending, data)),)
         queue = agent.get("tool_queue")
         if queue:
             agent["pending"] = queue.pop(0)
             events += (("tool.started", tool_event(agent["pending"])),)
-        else:
-            updated = compact_history(agent["history"])
-            if updated is not agent["history"]:
-                agent["history"] = updated
-                agent["history_compacted"] = True
         self.store.agent_checkpoint(job, payload, "running", events=events)
 
     def decide(self, job, data, approved):
