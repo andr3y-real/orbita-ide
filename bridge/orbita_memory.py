@@ -444,28 +444,51 @@ class OrbitMemory:
             return self.call(server, name, args)
 
     def external_call(self, scope, name, tool, args=None):
+        if tool:
+            return self.external_request(scope, name, "tools/call", {"name": tool, "arguments": args or {}})
+        return self.external_request(scope, name, "tools/list", collect="tools")
+
+    def external_discover(self, scope, name, *, resources=False):
+        servers = self.external_names(scope)
+        if name is not None and name not in servers:
+            raise PermissionError("MCP server outside of configuration.")
+        method, key = ("resources/list", "resources") if resources else ("tools/list", "tools")
+        items, errors = [], {}
+        for server in (servers if name is None else (name,)):
+            try:
+                result = self.external_request(scope, server, method, collect=key)
+                items.extend({**item, "server": server} for item in result[key] if isinstance(item, dict))
+            except (OSError, PermissionError, ValueError) as error:
+                if name is not None:
+                    raise
+                errors[server] = str(error)
+        return {key: items, "servers": list(servers) if name is None else [name], "errors": errors}
+
+    def external_request(self, scope, name, method, params=None, *, collect=None):
         config = self.external_names(scope).get(name, {})
         command, parameters = config.get("command"), config.get("args", [])
         allow = config.get("tools", [])
         if (not isinstance(command, str) or not shutil.which(command) or not isinstance(parameters, list)
-                or not all(isinstance(item, str) for item in parameters) or not isinstance(allow, list)
-                or (tool and tool not in allow)):
-            raise PermissionError("Server or tool outside of configuration MCP.")
+                or not all(isinstance(item, str) for item in parameters) or not isinstance(allow, list)):
+            raise PermissionError("MCP server outside of configuration.")
+        if method == "tools/call" and (not params or params.get("name") not in allow):
+            raise PermissionError("MCP tool outside of configuration.")
+        if method == "resources/read" and (not params or not isinstance(params.get("uri"), str) or not params["uri"]):
+            raise ValueError("Provide the MCP resource URI.")
         requests = [
             {"id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {},
                                                         "clientInfo": {"name": "Órbita", "version": "1"}}},
             {"method": "notifications/initialized"},
-            {"id": 2, "method": "tools/call" if tool else "tools/list",
-             "params": {"name": tool, "arguments": args or {}} if tool else {}},
+            {"id": 2, "method": method, "params": params or {}},
         ]
-        # Read each reply before proceeding, as MCP servers may validate handshake order.
         from stdio_mcp import call_stdio
         configured_env = config.get("env", {})
         if not isinstance(configured_env, dict) or not all(isinstance(k, str) and isinstance(v, str)
                                                            for k, v in configured_env.items()):
             raise ValueError("MCP variables must be strings.")
-        environment = {key: value for key, value in os.environ.items() if not key.startswith(("ORBITA_", "ORBITA_MEMORY_"))}
-        result = call_stdio([command, *parameters], requests, environment={**environment, **configured_env})
-        if not tool:
-            return {"tools": [item for item in result.get("tools", []) if item.get("name") in allow]}
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("ORBITA_")}
+        result = call_stdio([command, *parameters], requests, environment={**environment, **configured_env},
+                            collect=collect)
+        if method == "tools/list":
+            result["tools"] = [item for item in result["tools"] if isinstance(item, dict) and item.get("name") in allow]
         return result

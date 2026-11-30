@@ -198,7 +198,7 @@ class Bridge:
         if action == "chat.subagent.detail":
             return self.store.subagent_detail(string(payload, "id", 128, required=True),
                                               string(payload, "subagent_id", 128, required=True))
-        if action in {"chat.poll", "chat.cancel", "chat.resume", "chat.steer", "chat.approve", "chat.reject", "chat.subagent.cancel",
+        if action in {"chat.poll", "chat.cancel", "chat.resume", "chat.steer", "chat.approve", "chat.reject", "chat.subagent.cancel", "chat.monitor.stop",
                       "tasks.get", "tasks.cancel", "tasks.approve", "tasks.reject"}:
             return self._control(action, payload)
         if action == "voice":
@@ -231,6 +231,10 @@ class Bridge:
             text = string(payload, "text", 100_000) or ""
             job = self.store.resume_agent_quota(identifier, pause_id, text=text.strip())
             self.engine.wake()
+        elif action == "chat.monitor.stop":
+            monitor = string(payload, "monitor_id", 128, required=True)
+            stopped = bool(self.engine.agent and self.engine.agent.monitors.stop(identifier, monitor))
+            return {"stopped": stopped}
         elif action == "chat.subagent.cancel":
             subagent = string(payload, "subagent_id", 128, required=True)
             job = self.store.cancel_subagent(identifier, subagent)

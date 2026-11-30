@@ -8,7 +8,7 @@
 ![Version 1.0.11](https://img.shields.io/badge/Version-1.0.11-111019?style=flat-square)
 ![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-111019?style=flat-square)
 
-**The v1.0.11 APK defaults to English.** The Android interface switches to Portuguese automatically when your device language is Portuguese. The Termux installer and the built-in agent prompts are in English.
+**The v1.0.11 APK defaults to English.** The Android interface switches to Portuguese automatically when your device language is Portuguese. The Termux installer uses English.
 
 ## Quick start
 
@@ -39,6 +39,17 @@ You can also run `bridge/orbita_server.py` directly.
 | `--export-pairing` | | Export the pairing JSON and exit. |
 
 ## Features
+
+### Latest improvements on main
+
+Build from source to try these changes ahead of the next APK release.
+
+- **Plan mode** adds a read-only planning phase with multi-step questions, Markdown review, revision requests, and explicit approval before implementation. The execution checklist uses the available chat width and updates without replaying its entrance animation.
+- **Monitor** streams shell output or WebSocket events in the background. Events wake the agent as they arrive. Open the live log from chat, set a timeout, or stop the watch when you have what you need.
+- **MCP resources** can be listed and read by URI. The agent can refresh the tools of one configured server or all configured servers while the bridge is running.
+- **Project skills and hooks** let you review and save reusable workflows under `.orbita/skills/` and run local commands at `PreToolUse`, `PostToolUse`, and `Stop`.
+- **Diff review** groups changes by file, shows old and new line numbers, highlights additions green and removals red, and scrolls in both directions while the approval buttons stay visible.
+- **Response language** follows the current request or an explicit language preference. Labels introduced by the latest update are in English.
 
 ### Coding agent
 
@@ -110,9 +121,33 @@ The build aligns and signs the APK, then checks it with `apksigner verify` and `
 python3 -m unittest discover -s bridge/tests -v
 javac -d /tmp/orbita-md-test \
   android-native/src/com/orbita/ide/OrbitChatMarkdown.java \
-  android-native/tests/ChatMarkdownTest.java
+  android-native/src/com/orbita/ide/OrbitUnifiedDiff.java \
+  android-native/tests/ChatMarkdownTest.java \
+  android-native/tests/UnifiedDiffTest.java
 java -cp /tmp/orbita-md-test com.orbita.ide.ChatMarkdownTest
+java -cp /tmp/orbita-md-test com.orbita.ide.UnifiedDiffTest
 ```
+
+## Local agent tools
+
+Use **Monitor** in chat to follow a shell command or WebSocket. The card shows the live output and has a **Stop monitor** action. Project skills live in `.orbita/skills/<name>/SKILL.md`. Review and approve a proposed skill to save it.
+
+Put command hooks in `~/.config/orbita-ide/hooks.json`. The bridge reads the file at each lifecycle event. This configuration runs a project script after `edit_file` or `edit_files`.
+
+```json
+{
+  "projects": {
+    "/absolute/project/path": {
+      "PostToolUse": [{
+        "matcher": "edit_file|edit_files",
+        "hooks": [{"type": "command", "command": "sh scripts/check.sh", "timeout": 30}]
+      }]
+    }
+  }
+}
+```
+
+The hook receives the event as JSON on stdin. `PreToolUse` can block an action with exit status 2 or return `hookSpecificOutput.updatedInput`. `Stop` receives `stop_hook_active` so its script can tell whether it already asked the agent to continue.
 
 ## Repository layout
 

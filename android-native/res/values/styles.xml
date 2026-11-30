@@ -2,4 +2,10 @@
         <item name="android:windowEnterAnimation">@anim/orbit_assistant_sheet_in</item>
         <item name="android:windowExitAnimation">@anim/orbit_assistant_sheet_out</item>
     </style>
+    <style name="OrbitPlanDialog" parent="AppTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

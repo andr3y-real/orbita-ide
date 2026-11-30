@@ -376,13 +376,14 @@ class ChatExperienceTest(unittest.TestCase):
         dev_res = self.dispatch("chat", session_id=session["id"], type="dev", text="Crie um helper")
         dev_job = self.bridge.store.job(dev_res["id"])
         self.bridge.engine.agent.step(dev_job, json.loads(dev_job["payload"]))
-        self.assertIn("Órbita IDE coding agent. Respond in English.", self.provider.instructions)
+        self.assertIn("Órbita IDE coding agent.", self.provider.instructions)
         self.assertNotIn("Luna", self.provider.instructions)
 
         chat_res = self.dispatch("chat", type="chat", text="Oi Órbita")
         chat_job = self.bridge.store.job(chat_res["id"])
         self.bridge.engine.agent.step(chat_job, json.loads(chat_job["payload"]))
-        self.assertIn("Órbita IDE software engineering assistant. Respond in English", self.provider.instructions)
+        self.assertIn("Órbita IDE software engineering assistant.", self.provider.instructions)
+        self.assertIn("respond in the language the user is using", self.provider.instructions)
         self.assertNotIn("Luna", self.provider.instructions)
 
     def test_stop_replaces_stream_with_one_persisted_reply(self):

@@ -23,6 +23,13 @@ final class OrbitChatMarkdown {
         }
     }
 
+    static final String FENCE_MARKER = "`{2,}|~{3,}";
+
+    static Matcher fenceEnd(String source, String fence) {
+        return Pattern.compile("(?m)^ {0,3}" + Pattern.quote(fence)
+                + Pattern.quote(fence.substring(0, 1)) + "*[ \\t]*\\r?$").matcher(source);
+    }
+
     private static final Pattern HEADING = Pattern.compile("^ {0,3}(#{1,6})[ \\t]+(.+)$");
     private static final Pattern HEADING_END = Pattern.compile("[ \\t]+#+[ \\t]*$");
     private static final Pattern LIST = Pattern.compile("^([ \\t]*)([-+*]|[0-9]{1,9}[.)])[ \\t]+(.+)$");

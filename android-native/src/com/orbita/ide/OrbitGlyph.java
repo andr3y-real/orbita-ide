@@ -48,6 +48,8 @@ public final class OrbitGlyph extends Drawable {
    case "phone":line(canvas,7,3,10,8,7,11,13,17,16,14,21,17,19,21,14,20,7,16,3,9,3,5,7,3);break;
    case "message":rect(canvas,3,3,21,19,5);line(canvas,5,19,2,22,3,16);line(canvas,7,9,17,9);line(canvas,7,13,14,13);break;
    case "spark":line(canvas,12,2,15,9,22,12,15,15,12,22,9,15,2,12,9,9,12,2);break;
+   case "dot":p.setStyle(Paint.Style.FILL);canvas.drawCircle(12,12,8,p);break;
+   case "plan":rect(canvas,4,3,20,21,3);line(canvas,8,8,16,8);line(canvas,8,12,14,12);line(canvas,8,16,11,16);line(canvas,14,16,16,18,19,14);break;
    default:line(canvas,3,7,3,4,10,4,13,7,21,7,21,20,3,20,3,7);line(canvas,3,9,21,9);
   }canvas.restoreToCount(saved);
  }

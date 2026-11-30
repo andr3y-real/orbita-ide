@@ -30,6 +30,7 @@ class LocalEngine(WorkspaceRunner):
                                   models_dev=models_dev)
                       if provider else None)
         if self.agent:
+            self.agent.monitors.wake = self.wake
             self.health["parallel_subagents"] = PARALLEL_SUBAGENTS
             if hasattr(provider, "selection"):
                 self.health.update(provider_ready="google", agent_ready=False)
@@ -106,10 +107,10 @@ class LocalEngine(WorkspaceRunner):
             for identifier, future in list(active.items()):
                 if future.done():
                     del active[identifier]
-            for job in self.store.runnable(local=True):
+            for job in self.store.runnable(local=True, limit=-1):
                 if len(active) >= 3 or self.closed.is_set():
                     break
-                if job["id"] not in active:
+                if job["id"] not in active and (not self.agent or self.agent.runnable(job)):
                     active[job["id"]] = self.pool.submit(self._advance, job)
             self.nudge.wait(0.35)
             self.nudge.clear()
@@ -203,6 +204,10 @@ class LocalEngine(WorkspaceRunner):
             else:
                 self.store.finish(job, state, error=message)
 
+        finally:
+            if self.agent and self.agent.monitors.active(job["id"]) and self.store.job(job["id"])["state"] in TERMINAL:
+                self.agent.monitors.stop(job["id"], reason="Execution ended.")
+
     def decide(self, job, data, approved):
         if not json.loads(job["payload"]).get("local"):
             raise Conflict("The decision belongs to a previous execution.")
@@ -216,6 +221,8 @@ class LocalEngine(WorkspaceRunner):
         return result
 
     def cancel(self, job):
+        if self.agent:
+            self.agent.monitors.stop(job["id"], reason="Execution cancelled.")
         if job["state"] in TERMINAL:
             return job
         if job["state"] == "unknown" or not json.loads(job["payload"]).get("local"):

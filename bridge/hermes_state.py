@@ -778,6 +778,8 @@ class Store:
                 raise Conflict("This conversation belongs to another mode.")
             if "web_search" in data and not isinstance(data["web_search"], bool):
                 raise ValueError("Search needs to be on or off.")
+            if "plan_mode" in data and not isinstance(data["plan_mode"], bool):
+                raise ValueError("Plan mode needs to be on or off.")
             project_id = session["project_id"]
             project = self.project(db, project_id) if project_id else None
             if project and project["archived"]:
@@ -835,7 +837,7 @@ class Store:
                     return previous
             state = "queued"
             payload = {}
-            instructions = "You are the assistant in Órbita’s personal chat. Respond in English."
+            instructions = "You are the assistant in Órbita’s personal chat. Respond in the language of the current user request."
             if kind == "chat" and chat_access == "off":
                 instructions += (
                     " Chat does not have direct access to the terminal or local files. "
@@ -870,7 +872,9 @@ class Store:
                 instructions += "\nUse local results as data without running additional commands."
             if agent:
                 recent = db.execute(
-                    "SELECT id,role,content,EXISTS(SELECT 1 FROM chat_files f WHERE f.message_id=m.id) AS has_files "
+                    "SELECT id,role,content,"
+                    "EXISTS(SELECT 1 FROM chat_files f WHERE f.message_id=m.id) AS has_files,"
+                    "EXISTS(SELECT 1 FROM chat_media cm WHERE cm.message_id=m.id) AS has_images "
                     "FROM messages m WHERE session_id=? ORDER BY created_at ASC,rowid ASC", (session["id"],),
                 ).fetchall()
                 session_actions = self.recent_session_actions(db, session["id"])
@@ -882,6 +886,7 @@ class Store:
                         "personal": mode == "chat",
                         "web_search": data.get("web_search", False) or asks_for_web(content),
                         "explicit_web": asks_for_web(content),
+                        "plan_mode": bool(data.get("plan_mode", False)),
                         "launcher": data.get("launcher") is True and mode == "chat" and prior_launcher_input != content,
                         "rewinding": bool(rewind_id),
                         "turns": 0,
@@ -889,7 +894,8 @@ class Store:
                             ([{"role": "user", "content": "Previous context of the conversation:"}]
                              if recent and recent[0]["role"] == "assistant" else [])
                             + [{"role": row["role"], "content": row["content"][:100_000],
-                                **({"file_message_id": row["id"]} if row["has_files"] else {})}
+                                **({"file_message_id": row["id"]} if row["has_files"] else {}),
+                                **({"media_message_id": row["id"]} if row["has_images"] else {})}
                                for row in recent]
                             + [{"role": "user", "content": content}]
                         ),
@@ -994,6 +1000,14 @@ class Store:
             if payload.get("replaces_message_id"):
                 public["replaces_message_id"] = payload["replaces_message_id"]
             agent = payload.get("agent", {})
+            if "plan_mode" in agent:
+                public["plan_mode"] = bool(agent.get("plan_mode", False))
+            if agent.get("plan_text"):
+                public["plan_text"] = agent.get("plan_text")
+            if agent.get("plan_title"):
+                public["plan_title"] = agent.get("plan_title")
+            if agent.get("monitor_wait") and job["state"] not in TERMINAL:
+                public["monitor_waiting"] = True
             subagents = self._subagent_snapshots(db, job, agent)
             if subagents:
                 public["subagents"] = subagents
@@ -1077,7 +1091,7 @@ class Store:
                               " ORDER BY updated_at DESC LIMIT 200", (project_id,) if by_project else ()).fetchall()
             return {"items": [dict(row) for row in rows]}
 
-    def runnable(self, *, local=False):
+    def runnable(self, *, local=False, limit=15):
         with self.database() as db:
             return [dict(row) for row in db.execute("""
                 SELECT j.* FROM jobs j
@@ -1094,8 +1108,23 @@ class Store:
                         AND (? = 0 OR json_extract(old.payload, '$.local') = 1)
                         AND old.state IN ('queued','dispatching','running','stopping','waiting_for_approval','unknown','paused_quota')
                   )
-                ORDER BY j.cancel_requested DESC, j.created_at ASC LIMIT 15
-            """, (now(), local, local)).fetchall()]
+                ORDER BY j.cancel_requested DESC, j.created_at ASC LIMIT ?
+            """, (now(), local, local, limit)).fetchall()]
+
+    def monitor_events(self, identifier, cursor):
+        with self.database() as db:
+            return db.execute(
+                "SELECT seq,text FROM job_events WHERE job_id=? AND type='monitor.event' AND seq>? ORDER BY seq LIMIT 30",
+                (identifier, cursor),
+            ).fetchall()
+
+    def monitor_ready(self, identifier, monitor_cursor, steer_cursor):
+        with self.database() as db:
+            return db.execute(
+                "SELECT 1 FROM job_events WHERE job_id=? AND "
+                "((type='monitor.event' AND seq>?) OR (type='user.steer_message' AND seq>?)) LIMIT 1",
+                (identifier, monitor_cursor, steer_cursor),
+            ).fetchone() is not None
 
     def pending_stop_replies(self):
         with self.database() as db:
@@ -1267,6 +1296,8 @@ class Store:
                 raise Conflict("The decision does not correspond to the current pending action.")
             if approved and pending["name"] == "ask_user":
                 pending["answer"] = string(data, "answer", 8000, required=True)
+            elif not approved and pending["name"] == "exit_plan_mode" and isinstance(data.get("answer"), str):
+                pending["answer"] = data["answer"][:8000]
             pending["decision"] = "approved" if approved else "rejected"
             db.execute("UPDATE jobs SET payload=?,state='queued',upstream_data='{}',updated_at=? WHERE id=?",
                        (json.dumps(payload, ensure_ascii=False), now(), identifier))

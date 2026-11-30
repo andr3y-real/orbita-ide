@@ -1,0 +1,16 @@
+<resources>
+    <string name="diff_open">Review changes</string>
+    <string name="diff_view_title">Changes</string>
+    <string name="skills_review_title">Save project skills</string>
+    <string name="skills_activity">Project skills</string>
+    <string name="mcp_resources_activity">MCP resources</string>
+    <string name="mcp_refresh_activity">Refresh MCP tools</string>
+    <string name="monitor_title">Monitor</string>
+    <string name="monitor_waiting">Waiting for monitor events</string>
+    <string name="monitor_shell">Shell</string>
+    <string name="monitor_websocket">WebSocket</string>
+    <string name="monitor_live">Live</string>
+    <string name="monitor_ended">Ended</string>
+    <string name="monitor_no_output">Waiting for output…</string>
+    <string name="monitor_stop">Stop monitor</string>
+</resources>

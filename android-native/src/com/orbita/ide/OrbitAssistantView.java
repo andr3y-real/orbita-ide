@@ -135,6 +135,7 @@ public final class OrbitAssistantView {
     private Message pendingResponse;
     private Message executionAnchor;
     private final ArrayList<JSONObject> executionEvents = new ArrayList<>();
+    private final java.util.LinkedHashMap<String, OrbitMonitorLog> monitorLogs = new java.util.LinkedHashMap<>();
     private JSONArray currentTodos = new JSONArray();
     private long executionSequence;
     private boolean executionExpanded;
@@ -518,6 +519,7 @@ public final class OrbitAssistantView {
         currentDraftKey = session.isEmpty() ? (devMode ? "dev:" + project : "chat") : session;
         executionEvents.clear();
         currentTodos = new JSONArray();
+        monitorLogs.clear();
         chatCancelled = false;
         resetSubagents();
         executionAnchor = null;
@@ -725,7 +727,8 @@ public final class OrbitAssistantView {
         user.localFiles.addAll(files);
         Message response = new Message("", false, now, "");
         JSONObject payload = json("text", submitted, "access", devMode ? "manual" : "off", "type", devMode ? "dev" : "chat",
-                "web_search", prefs.getBoolean("webSearch", false));
+                "web_search", prefs.getBoolean("webSearch", false),
+                "plan_mode", prefs.getBoolean("planMode", false));
         if (!attachments.isEmpty()) {
             JSONArray encoded = new JSONArray();
             for (OrbitAssistantImages.Item item : attachments) encoded.put(item.payload());
@@ -743,6 +746,7 @@ public final class OrbitAssistantView {
         JSONObject payload = json("text", user.text, "access", devMode ? "manual" : "off",
                 "type", devMode ? "dev" : "chat", "session_id", activeSession, "retry_id", user.id,
                 "web_search", prefs.getBoolean("webSearch", false),
+                "plan_mode", prefs.getBoolean("planMode", false),
                 "request_id", java.util.UUID.randomUUID().toString());
         if (!chatProject.isEmpty()) put(payload, "project_id", chatProject);
         startChat("chat", payload, user, new Message("", false, user.at, ""), null);
@@ -764,6 +768,7 @@ public final class OrbitAssistantView {
         lastTerminal = null;
         executionEvents.clear();
         currentTodos = new JSONArray();
+        monitorLogs.clear();
         chatCancelled = false;
         resetSubagents();
         executionAnchor = null;
@@ -1021,6 +1026,20 @@ public final class OrbitAssistantView {
                 } catch (JSONException ignored) {}
                 continue;
             }
+            if (type.equals("monitor.event")) {
+                try {
+                    JSONObject update = new JSONObject(event.optString("text"));
+                    String id = update.optString("id");
+                    OrbitMonitorLog log = monitorLogs.get(id);
+                    if (log == null) {
+                        log = new OrbitMonitorLog(ui, update);
+                        monitorLogs.put(id, log);
+                    }
+                    log.update(update);
+                    changed = true;
+                } catch (JSONException ignored) {}
+                continue;
+            }
             if (type.equals("todo.updated")) {
                 try {
                     JSONObject parsed = new JSONObject(event.optString("text"));
@@ -1049,11 +1068,15 @@ public final class OrbitAssistantView {
     }
 
     private boolean hasChatToolActivity() {
+        if (!monitorLogs.isEmpty()) return true;
         for (JSONObject event : executionEvents) {
             JSONObject tool = toolDetail(event);
             if (tool == null) continue;
             String name = tool.optString("name");
-            if (name.startsWith("mcp_") || name.startsWith("memory_") || name.startsWith("termux_")
+            if (name.startsWith("mcp_") || name.endsWith("_skills") || name.equals("read_skill")
+                    || name.endsWith("_mcp_resource") || name.endsWith("_mcp_resources")
+                    || name.equals("refresh_mcp_tools") || name.equals("monitor") || name.equals("task_stop")
+                    || name.startsWith("memory_") || name.startsWith("termux_")
                     || name.equals("generate_image") || name.equals("run_terminal")
                     || name.equals("web_fetch") || name.equals("todo_write") || name.startsWith("cron_")
                     || name.equals("push_notification") || name.endsWith("_worktree")
@@ -1088,6 +1111,14 @@ public final class OrbitAssistantView {
             case "delete_file": verb = done ? localized(R.string.ui_deleted) : localized(R.string.ui_deleting); break;
             case "memory_recall": verb = done ? localized(R.string.checked_your_memory) : localized(R.string.querying_memory); break;
             case "memory_store": verb = done ? localized(R.string.saved_a_memory) : localized(R.string.saving_memory); break;
+            case "list_mcp_resources":
+            case "read_mcp_resource": verb = localized(R.string.mcp_resources_activity); break;
+            case "refresh_mcp_tools": verb = localized(R.string.mcp_refresh_activity); break;
+            case "list_skills":
+            case "propose_skills":
+            case "read_skill": verb = localized(R.string.skills_activity); break;
+            case "monitor": verb = localized(R.string.monitor_title); break;
+            case "task_stop": verb = localized(R.string.monitor_stop); break;
             case "mcp_tools": verb = done ? localized(R.string.listed_tools_mcp) : localized(R.string.listing_mcp_tools); break;
             case "mcp_call": verb = done ? localized(R.string.ui_used_mcp_tool) : localized(R.string.ui_calling_mcp_tool); break;
             case "termux_ls": verb = done ? localized(R.string.listed_folder) : localized(R.string.listing_folder); break;
@@ -1125,6 +1156,8 @@ public final class OrbitAssistantView {
             case "list_checkpoints": verb = done ? localized(R.string.ui_listed_checkpoints) : localized(R.string.ui_listing_checkpoints); break;
             case "invoke_subagent": verb = done ? localized(R.string.delegate_task) : localized(R.string.delegating_task); break;
             case "ask_user": verb = done ? localized(R.string.received_the_decision) : localized(R.string.requesting_decision); break;
+            case "enter_plan_mode": verb = localized(done ? R.string.plan_enabled : R.string.plan_entering); break;
+            case "exit_plan_mode": verb = localized(done ? R.string.plan_presented : R.string.plan_finalizing); break;
             default: verb = detail.optString("name").replace('_', ' ');
         }
         if (!done && !detail.optString("state").equals("running")) verb = localized(R.string.not_completed) + verb;
@@ -1230,7 +1263,7 @@ public final class OrbitAssistantView {
     }
 
     private static final Pattern CODE_FENCE = Pattern.compile(
-            "(?m)^ {0,3}(`{2,}|~{3,})[ \\t]*([A-Za-z0-9_+.-]*)[ \\t]*\\r?\\n");
+            "(?m)^ {0,3}(" + OrbitChatMarkdown.FENCE_MARKER + ")[ \\t]*([A-Za-z0-9_+.-]*)[ \\t]*\\r?\\n");
 
     private class ChatScreen {
         final OrbitAssistantViewVisual.Backdrop shell = backdrop();
@@ -1247,7 +1280,9 @@ public final class OrbitAssistantView {
         final TextView subagentButton = ui.button(localized(R.string.ui_subagents), this::showSubagents);
         final android.widget.ProgressBar executionSpinner = new android.widget.ProgressBar(activity);
         final LinearLayout todoBox = ui.column();
+        private JSONArray renderedTodos;
         final LinearLayout executionLog = ui.column();
+        final LinearLayout monitorCards = ui.column();
         final ScrollView executionViewport = ui.scroll();
         final ImageView executionChevron = ui.icon("down", 14, TEXT);
         final LinearLayout footer = ui.row();
@@ -1273,6 +1308,14 @@ public final class OrbitAssistantView {
         final TextView thinkingQuery = ui.text("", 11, MUTED);
         final ImageView thinkingIcon = ui.icon("search", 14, TEXT);
         final TextView webButton = ui.pill("Web", "search", false, this::toggleWeb);
+        final TextView planButton = ui.pill(localized(R.string.plan_toggle), "plan", false, this::togglePlan);
+        final LinearLayout planBanner = ui.row();
+        final TextView planBannerText = ui.title("", 11);
+        final android.widget.ProgressBar planSpinner = new android.widget.ProgressBar(activity, null,
+                android.R.attr.progressBarStyleSmall);
+        android.app.Dialog activePlanDialog;
+        String activePlanRequestId = "";
+        String pendingPlanDecision = "";
         boolean jumpVisible;
         Message animatedMessage;
         final ImageView mic = ui.iconButton("mic", localized(R.string.dictate_message), 18, this::dictation);
@@ -1387,9 +1430,30 @@ public final class OrbitAssistantView {
             ui.add(modelRow, contextPill, WRAP, 25);
             ui.gap(modelRow, 5);
             ui.add(modelRow, webButton, 58, 27);
+            ui.gap(modelRow, 5);
+            ui.add(modelRow, planButton, WRAP, 27);
             ui.gap(modelRow, 10);
+
+            planBanner.setBackground(ui.background(SURFACE, 10, BORDER));
+            ui.padding(planBanner, 10, 7);
+            ui.add(planBanner, ui.icon("plan", 14, TEXT), 16, 16);
+            ui.gap(planBanner, 8);
+            ui.flex(planBanner, planBannerText);
+            ui.gap(planBanner, 8);
+            TextView planModeLabel = ui.text(localized(R.string.plan_read_only), 10, MUTED);
+            ui.add(planBanner, planModeLabel, WRAP, WRAP);
+            planSpinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(TEXT));
+            planSpinner.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams spinnerLp = new LinearLayout.LayoutParams(ui.dp(13), ui.dp(13));
+            spinnerLp.leftMargin = ui.dp(8);
+            planBanner.addView(planSpinner, spinnerLp);
+            planBanner.setVisibility(View.GONE);
+            LinearLayout.LayoutParams planBannerLp = new LinearLayout.LayoutParams(MATCH, WRAP);
+            planBannerLp.setMargins(ui.dp(12), 0, ui.dp(12), ui.dp(5));
+            conversation.addView(planBanner, planBannerLp);
             ui.add(conversation, modelRow, MATCH, 30);
             updateWeb();
+            updatePlan();
             request("providers.list", json(), result -> {
                 updateChatModel(OrbitModelPicker.formatSelectionLabel(result, "chat"));
                 updateDevModel(OrbitModelPicker.formatSelectionLabel(result, "dev"));
@@ -1645,6 +1709,39 @@ public final class OrbitAssistantView {
             webButton.setBackground(ui.ripple(enabled ? 0xff343434 : ITEM, 8, BORDER));
             webButton.setSelected(enabled);
             webButton.setContentDescription(enabled ? localized(R.string.web_search_enabled) : localized(R.string.web_search_disabled));
+        }
+
+        private void togglePlan() {
+            boolean next = !prefs.getBoolean("planMode", false);
+            prefs.edit().putBoolean("planMode", next).apply();
+            updatePlan();
+        }
+
+        private void updatePlan() {
+            boolean enabled = prefs.getBoolean("planMode", false);
+            OrbitPlanSheet.styleToggle(ui, planButton, enabled);
+            planButton.setContentDescription(localized(enabled ? R.string.plan_enabled : R.string.plan_disabled));
+            updatePlanBanner();
+        }
+
+        private void updatePlanBanner() {
+            String phase = chatProgress == null ? "" : chatProgress.optString("state");
+            boolean working = sending && !cancelRequested && chatProgress != null
+                    && chatProgress.optBoolean("plan_mode", false)
+                    && !phase.equals("waiting_for_approval") && !phase.equals("unknown")
+                    && !phase.equals("paused_quota");
+            boolean visible = working || (!sending && prefs.getBoolean("planMode", false));
+            boolean wasVisible = planBanner.getVisibility() == View.VISIBLE;
+            planBannerText.setText(localized(working ? R.string.plan_preparing : R.string.plan_mode));
+            planSpinner.setVisibility(working && android.animation.ValueAnimator.areAnimatorsEnabled()
+                    ? View.VISIBLE : View.GONE);
+            planBanner.setVisibility(visible ? View.VISIBLE : View.GONE);
+            if (visible && !wasVisible) ui.reveal(planBanner, 6, 0);
+            if (!visible && wasVisible) {
+                planBanner.animate().cancel();
+                planBanner.setAlpha(1f);
+                planBanner.setTranslationY(0f);
+            }
         }
 
         private void updateThinking() {
@@ -2188,22 +2285,22 @@ public final class OrbitAssistantView {
             todoBox.setBackground(ui.background(ITEM, 10, BORDER));
             todoBox.setVisibility(View.GONE);
             ui.add(execution, todoBox, MATCH, WRAP);
+            ui.add(execution, monitorCards, MATCH, WRAP);
             ui.add(execution, subagentButton, MATCH, WRAP);
             executionViewport.addView(executionLog);
             ui.add(execution, executionViewport, MATCH, 220);
         }
 
         private void drawTodoBox() {
+            if (renderedTodos == currentTodos) return;
+            renderedTodos = currentTodos;
+            todoBox.removeAllViews();
             int total = currentTodos == null ? 0 : currentTodos.length();
             if (total == 0) {
                 todoBox.setVisibility(View.GONE);
                 return;
             }
-            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                android.transition.TransitionManager.beginDelayedTransition(todoBox);
-            }
             todoBox.setVisibility(View.VISIBLE);
-            todoBox.removeAllViews();
             int done = 0;
             for (int i = 0; i < total; i++) {
                 JSONObject item = currentTodos.optJSONObject(i);
@@ -2221,20 +2318,14 @@ public final class OrbitAssistantView {
                         ? item.optString("activeForm").trim()
                         : item.optString("content").trim();
                 LinearLayout row = ui.row();
-                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setGravity(Gravity.TOP);
                 TextView mark = ui.text(
                         "completed".equals(status) ? "✓" : ("in_progress".equals(status) ? "●" : "○"),
                         11,
                         "completed".equals(status) ? MUTED : ("in_progress".equals(status) ? TEXT : FAINT)
                 );
-                if ("in_progress".equals(status) && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                    android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator.ofFloat(mark, View.ALPHA, 1f, .28f);
-                    pulse.setDuration(680);
-                    pulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-                    pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
-                    pulse.start();
-                }
                 TextView text = "in_progress".equals(status) ? ui.title(label, 12) : ui.text(label, 12, "completed".equals(status) ? MUTED : BODY);
+                text.setLineSpacing(ui.dp(2), 1f);
                 ui.add(row, mark, 16, WRAP);
                 ui.flex(row, text);
                 ui.add(todoBox, row, MATCH, WRAP);
@@ -2247,8 +2338,9 @@ public final class OrbitAssistantView {
             boolean wasVisible = execution.getVisibility() == View.VISIBLE;
             execution.setVisibility(show ? View.VISIBLE : View.GONE);
             if (!show) return;
-            if (!wasVisible) ui.popIn(execution, 0);
+            if (!wasVisible) ui.reveal(execution, 6, 0);
             drawTodoBox();
+            drawMonitorCards();
             String state = chatProgress == null ? "" : chatProgress.optString("state");
             boolean paused = state.equals("paused_quota");
             boolean waiting = paused || state.equals("waiting_for_approval") || state.equals("unknown");
@@ -2257,7 +2349,9 @@ public final class OrbitAssistantView {
             String result;
             if (sending && cancelRequested) result = localized(R.string.ui_stopping);
             else if (sending && paused) result = localized(R.string.paused_by_quota);
-            else if (sending) result = waiting ? localized(R.string.awaiting_decision) : latest == null ? localized(R.string.in_progress) : executionLabel(latest);
+            else if (sending && chatProgress != null && chatProgress.optBoolean("monitor_waiting")) {
+                result = localized(R.string.monitor_waiting);
+            } else if (sending) result = waiting ? localized(R.string.awaiting_decision) : latest == null ? localized(R.string.in_progress) : executionLabel(latest);
             else if (chatCancelled) result = localized(R.string.interrupted);
             else result = chatError.isEmpty() ? localized(R.string.completed_2) : localized(R.string.ui_ended);
             int count = 0;
@@ -2293,6 +2387,27 @@ public final class OrbitAssistantView {
             }
         }
 
+        private void drawMonitorCards() {
+            if (monitorCards.getChildCount() > monitorLogs.size()) monitorCards.removeAllViews();
+            int index = 0;
+            for (OrbitMonitorLog log : monitorLogs.values()) {
+                View card = log.card();
+                if (card.getParent() != monitorCards) {
+                    // A new execution can replace old rows while retaining the same number of monitors.
+                    while (monitorCards.getChildCount() > index) monitorCards.removeViewAt(index);
+                    if (card.getParent() instanceof ViewGroup) ((ViewGroup) card.getParent()).removeView(card);
+                    LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(MATCH, WRAP);
+                    layout.topMargin = ui.dp(5);
+                    monitorCards.addView(card, layout);
+                    ui.reveal(card, 5, 0);
+                }
+                String job = chatProgress == null ? "" : chatProgress.optString("id");
+                log.control(sending && !cancelRequested, () -> request("chat.monitor.stop",
+                        json("id", job, "monitor_id", log.id), result -> {}, error -> toast(error)));
+                index++;
+            }
+        }
+
         private void showSubagents() {
             if (subagentJobId.isEmpty() || subagents.length() == 0) return;
             String job = subagentJobId;
@@ -2310,19 +2425,27 @@ public final class OrbitAssistantView {
         void updateControl() {
             approvals.removeAllViews();
             updateStatus();
+            updatePlanBanner();
             String phase = chatProgress == null ? "" : chatProgress.optString("state");
+            JSONObject control = currentApproval();
+            String controlType = control == null ? "" : control.optString("type");
+            boolean planReview = "plan_approval".equals(controlType);
+            boolean planQuestion = "clarification".equals(controlType)
+                    && ((control.optJSONArray("questions") != null && control.optJSONArray("questions").length() > 0)
+                    || (chatProgress.optBoolean("plan_mode") && !control.optString("question").trim().isEmpty()));
+            if (!planReview && !planQuestion && activePlanDialog != null) {
+                activePlanDialog.dismiss();
+                activePlanDialog = null;
+            }
             if (sending && !cancelRequested && phase.equals("paused_quota")) {
                 ui.add(approvals, ui.text(localized(R.string.quota_exhausted_execution_is_paused), 12, OrbitAssistantViewVisual.MUTED), MATCH, WRAP);
                 TextView resume = ui.pill(localized(R.string.resume_execution), "play", true, () -> resumePaused(false));
                 resume.setEnabled(!chatProgress.optString("pause_id").equals(requestedPause));
                 ui.add(approvals, resume, WRAP, 36);
             } else if (sending && !cancelRequested && (phase.equals("waiting_for_approval") || phase.equals("unknown"))) {
-                Object value = chatProgress.opt("approval");
-                JSONObject control = value instanceof JSONObject ? (JSONObject) value : null;
-                if (value instanceof JSONArray && ((JSONArray) value).length() == 1) {
-                    control = ((JSONArray) value).optJSONObject(0);
-                }
-                if (devMode && control != null && !control.optString("diff").isEmpty()) {
+                if (planReview || planQuestion) {
+                    showPlanDecision(control, planReview);
+                } else if (control != null && !control.optString("diff").isEmpty()) {
                     showInlineReview(control);
                 } else {
                     TextView reviewBtn = ui.pill(phase.equals("unknown") ? localized(R.string.review_uncertain_execution) : localized(R.string.review_pending_decision),
@@ -2378,7 +2501,9 @@ public final class OrbitAssistantView {
                 }
             }
             ui.gap(card, 6);
-            ui.add(card, dev.diffView(control.optString("diff"), 160), MATCH, WRAP);
+            OrbitDiffView diff = new OrbitDiffView(ui, control.optString("diff"));
+            ui.add(card, diff.summary(() -> presentControl("chat", chatProgress.optString("id"),
+                    control, this::acceptControl)), MATCH, WRAP);
             ui.gap(card, 8);
             LinearLayout buttons = ui.row();
             TextView reject = ui.pill(localized(R.string.ui_decline), null, false, () -> decideInline(control, false, buttons));
@@ -2389,6 +2514,80 @@ public final class OrbitAssistantView {
             ui.add(card, buttons, MATCH, WRAP);
             ui.add(approvals, card, MATCH, WRAP);
             ui.popIn(card, 0);
+        }
+
+        private JSONObject currentApproval() {
+            if (!sending || cancelRequested || chatProgress == null) return null;
+            String phase = chatProgress.optString("state");
+            if (!phase.equals("waiting_for_approval") && !phase.equals("unknown")) return null;
+            Object approval = chatProgress.opt("approval");
+            if (approval instanceof JSONObject) return (JSONObject) approval;
+            if (approval instanceof JSONArray && ((JSONArray) approval).length() == 1) {
+                return ((JSONArray) approval).optJSONObject(0);
+            }
+            return null;
+        }
+
+        private void showPlanDecision(JSONObject control, boolean review) {
+            String jobId = chatProgress.optString("id");
+            String requestId = control.optString("request_id");
+            String key = jobId + "/" + requestId;
+            boolean submitting = key.equals(pendingPlanDecision);
+            JSONArray questions = control.optJSONArray("questions");
+            int count = questions == null ? 0 : questions.length();
+            String title = review ? control.optString("title", localized(R.string.plan_default_title))
+                    : count > 0 ? activity.getResources().getQuantityString(R.plurals.plan_question_count, count, count)
+                    : localized(R.string.plan_questions);
+            boolean fresh = !key.equals(activePlanRequestId);
+            if (fresh && activePlanDialog != null) activePlanDialog.dismiss();
+            View card = OrbitPlanSheet.decisionCard(ui, review ? "plan" : "message",
+                    localized(submitting ? R.string.plan_sending
+                            : review ? R.string.plan_needs_review : R.string.plan_mode),
+                    title, submitting ? null : localized(review ? R.string.plan_open : R.string.plan_respond),
+                    () -> openPlanDecision(jobId, control, review));
+            card.setEnabled(!submitting);
+            ui.add(approvals, card, MATCH, WRAP);
+            if (fresh) {
+                activePlanRequestId = key;
+                ui.reveal(card, 6, 0);
+                openPlanDecision(jobId, control, review);
+            }
+        }
+
+        private void openPlanDecision(String jobId, JSONObject control, boolean review) {
+            if (activePlanDialog != null && activePlanDialog.isShowing()) return;
+            if (review) {
+                activePlanDialog = OrbitPlanSheet.showPlan(activity, ui, control,
+                        () -> submitPlanDecision(jobId, control, "chat.approve", null),
+                        feedback -> submitPlanDecision(jobId, control, "chat.reject", feedback));
+            } else {
+                activePlanDialog = OrbitPlanSheet.showQuestions(activity, ui, control,
+                        answer -> submitPlanDecision(jobId, control, "chat.approve", answer));
+            }
+        }
+
+        private void submitPlanDecision(String jobId, JSONObject control, String action, String answer) {
+            JSONObject current = currentApproval();
+            String requestId = control.optString("request_id");
+            String key = jobId + "/" + requestId;
+            if (current == null || !jobId.equals(chatProgress.optString("id"))
+                    || !requestId.equals(current.optString("request_id")) || key.equals(pendingPlanDecision)) return;
+            pendingPlanDecision = key;
+            updateControl();
+            JSONObject input = answer == null ? json("id", jobId, "request_id", requestId)
+                    : json("id", jobId, "request_id", requestId, "answer", answer);
+            long generation = chatGeneration;
+            request(action, input, result -> {
+                if (key.equals(pendingPlanDecision)) pendingPlanDecision = "";
+                if (generation != chatGeneration || currentChat != this) return;
+                JSONObject waiting = currentApproval();
+                if (waiting != null && requestId.equals(waiting.optString("request_id"))) acceptControl(result);
+            }, error -> {
+                if (key.equals(pendingPlanDecision)) pendingPlanDecision = "";
+                if (generation != chatGeneration || currentChat != this) return;
+                updateControl();
+                toast(error);
+            });
         }
 
         private void decideInline(JSONObject control, boolean approve, LinearLayout buttons) {
@@ -2668,7 +2867,7 @@ public final class OrbitAssistantView {
         }
 
         private void addExecution(LinearLayout container) {
-            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(WRAP, WRAP);
+            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(MATCH, WRAP);
             layout.topMargin = ui.dp(4);
             layout.bottomMargin = ui.dp(7);
             container.addView(execution, layout);
@@ -3015,8 +3214,7 @@ public final class OrbitAssistantView {
             while (starts.find(cursor)) {
                 String fence = starts.group(1);
                 String language = starts.group(2).toLowerCase(Locale.ROOT);
-                Matcher closing = Pattern.compile("(?m)^ {0,3}" + Pattern.quote(fence)
-                        + Pattern.quote(fence.substring(0, 1)) + "*[ \\t]*(?:\\r?$)").matcher(text);
+                Matcher closing = OrbitChatMarkdown.fenceEnd(text, fence);
                 if (!closing.find(starts.end())) break;
                 String prose = text.substring(cursor, starts.start()).trim();
                 if (!prose.isEmpty()) ui.add(bubble, messageText(prose, width, true, sources), WRAP, WRAP);
@@ -3139,7 +3337,8 @@ public final class OrbitAssistantView {
 
     private String controlState(JSONObject job) {
         if (job == null) return "";
-        return job.optString("state") + "\n" + job.optString("pause_id") + "\n" + job.optString("approval") + "\n" + job.optString("terminal");
+        return job.optString("state") + "\n" + job.optString("pause_id") + "\n" + job.optString("approval") + "\n" + job.optString("terminal")
+                + "\n" + job.optBoolean("monitor_waiting");
     }
 
     void presentApproval(String kind, JSONObject job, Consumer<JSONObject> next) {
@@ -3218,15 +3417,7 @@ public final class OrbitAssistantView {
 
     private void addDiff(OrbitAssistantSheet.Builder sheet, String diff) {
         if (diff.isEmpty()) return;
-        ScrollView preview = ui.scroll();
-        TextView patch = ui.text(diff, 12, TEXT);
-        patch.setTypeface(android.graphics.Typeface.MONOSPACE);
-        patch.setTextIsSelectable(true);
-        ui.padding(patch, 12, 8);
-        preview.addView(patch);
-        LinearLayout changes = ui.column();
-        ui.add(changes, preview, MATCH, 230);
-        sheet.setView(changes);
+        sheet.setView(new OrbitDiffView(ui, diff).content(0));
     }
 
     private void presentControl(String kind, String id, JSONObject control, Consumer<JSONObject> next) {
@@ -3244,6 +3435,7 @@ public final class OrbitAssistantView {
         JSONArray steps = control.optJSONArray("steps");
         StringBuilder description = new StringBuilder(control.optString("description",
                 control.optString("command", control.optString("prompt", localized(R.string.allow_this_action_once)))));
+        if (control.has("monitor_source")) description.append("\n\n").append(control.optString("command"));
         if (steps != null) for (int i = 0; i < steps.length(); i++) {
             JSONObject step = steps.optJSONObject(i);
             if (step != null) {
@@ -3257,7 +3449,9 @@ public final class OrbitAssistantView {
             }
         }
         OrbitAssistantSheet.Builder sheet = new OrbitAssistantSheet.Builder(ui)
-                .setTitle(subagent.isEmpty() ? localized(R.string.authorize_orbita_action) : localized(R.string.ui_approve_2) + subagent)
+                .setTitle(type.equals("skill_proposal") ? localized(R.string.skills_review_title)
+                        : control.has("monitor_source") ? localized(R.string.monitor_title)
+                        : subagent.isEmpty() ? localized(R.string.authorize_orbita_action) : localized(R.string.ui_approve_2) + subagent)
                 .setMessage(description).setNeutralButton(localized(R.string.not_now), null);
         addDiff(sheet, control.optString("diff"));
         sheet

@@ -45,7 +45,6 @@ final class OrbitAssistantDev {
         void ask(String name, String question, String content, long size);
     }
 
-    private static final java.util.regex.Pattern HUNK = java.util.regex.Pattern.compile("@@ -(\\d+)(?:,\\d+)? \\+(\\d+)");
     private static final java.util.regex.Pattern TERMINAL_STYLE = java.util.regex.Pattern.compile("\u001b\\[[0-?]*[ -/]*[@-~]");
 
     final LinearLayout surface;
@@ -403,11 +402,11 @@ final class OrbitAssistantDev {
             ui.gap(header, 5);
         }
         ui.add(header, smallIcon("expand", localized(R.string.expand_file), () -> new OrbitAssistantSheet.Builder(ui)
-                .setTitle(path).setView(code(raw, 450, false)).setPositiveButton(localized(R.string.close), null).show()), 29, 27);
+                .setTitle(path).setView(code(raw, 450)).setPositiveButton(localized(R.string.close), null).show()), 29, 27);
         ui.add(card, header, MATCH, 32);
         card.addView(ui.line(), new LinearLayout.LayoutParams(MATCH, 1));
         int max = Math.max(75, Math.min(220, owner.activity.getResources().getConfiguration().screenHeightDp / 4));
-        ui.add(card, code(result.isNull("text") ? localized(R.string.preview_text_unavailable) : raw, max, false), MATCH, WRAP);
+        ui.add(card, code(result.isNull("text") ? localized(R.string.preview_text_unavailable) : raw, max), MATCH, WRAP);
         ui.add(filePreview, card, MATCH, WRAP);
         ui.gap(filePreview, 7);
         filePreview.addView(ui.line(), new LinearLayout.LayoutParams(MATCH, 1));
@@ -492,9 +491,9 @@ final class OrbitAssistantDev {
         dialog.show();
     }
 
-    View diffView(String diff, int height) { return code(diff, height, true); }
+    View diffView(String diff, int height) { return new OrbitDiffView(ui, diff).content(height); }
 
-    private View code(String raw, int maxHeight, boolean diff) {
+    private View code(String raw, int maxHeight) {
         ScrollView view = new ScrollView(owner.activity) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 int size = View.MeasureSpec.getSize(heightSpec);
@@ -510,34 +509,14 @@ final class OrbitAssistantDev {
         ui.padding(value, 8, 7);
         SpannableStringBuilder lines = new SpannableStringBuilder();
         String[] source = raw.split("\n", -1);
-        int old = 0;
-        int next = 0;
         for (int i = 0; i < source.length && i < 4000; i++) {
             String line = source[i];
             int start = lines.length();
             String number = Integer.toString(i + 1);
-            if (diff) {
-                number = " ";
-                if (line.startsWith("@@ ")) {
-                    java.util.regex.Matcher hunk = HUNK.matcher(line);
-                    if (hunk.find()) {
-                        old = Integer.parseInt(hunk.group(1));
-                        next = Integer.parseInt(hunk.group(2));
-                    }
-                } else if (line.startsWith("+") && !line.startsWith("+++")) number = Integer.toString(next++);
-                else if (line.startsWith("-") && !line.startsWith("---")) number = Integer.toString(old++);
-                else if (line.startsWith(" ")) {
-                    number = Integer.toString(next++);
-                    old++;
-                }
-            }
             for (int space = number.length(); space < 4; space++) lines.append(' ');
             lines.append(number).append("  ");
             lines.setSpan(new ForegroundColorSpan(FAINT), start, lines.length(), 0);
-            int content = lines.length();
             lines.append(line).append("\n");
-            if (diff && line.startsWith("-")) lines.setSpan(new ForegroundColorSpan(MUTED), content, lines.length(), 0);
-            if (diff && line.startsWith("+")) lines.setSpan(new android.text.style.BackgroundColorSpan(ITEM), content, lines.length(), 0);
         }
         value.setText(lines);
         horizontal.addView(value);

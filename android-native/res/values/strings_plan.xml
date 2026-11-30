@@ -1,0 +1,39 @@
+<resources>
+    <string name="plan_toggle">Plan</string>
+    <string name="plan_mode">Plan mode</string>
+    <string name="plan_enabled">Plan mode on</string>
+    <string name="plan_disabled">Plan mode off</string>
+    <string name="plan_preparing">Agent is planning</string>
+    <string name="plan_read_only">Read-only</string>
+    <string name="plan_sending">Sending decision…</string>
+    <string name="plan_review">Review plan</string>
+    <string name="plan_default_title">Implementation plan</string>
+    <string name="plan_open">Review</string>
+    <string name="plan_respond">Answer</string>
+    <string name="plan_close">Close</string>
+    <string name="plan_back">Back</string>
+    <string name="plan_adjust">Request changes</string>
+    <string name="plan_approve_execute">Approve and run</string>
+    <string name="plan_feedback_label">What should change?</string>
+    <string name="plan_feedback_hint">Describe the changes you want (optional)</string>
+    <string name="plan_send_feedback">Request revision</string>
+    <string name="plan_submit_revision">Submit revision request</string>
+    <string name="plan_empty_document">The agent sent an empty plan.</string>
+    <string name="plan_questions">Planning decisions</string>
+    <string name="plan_question_progress">%1$d / %2$d</string>
+    <string name="plan_next">Continue</string>
+    <string name="plan_send_answer">Submit</string>
+    <string name="plan_add_detail">Add a custom answer</string>
+    <string name="plan_answer_hint">Type your answer</string>
+    <string name="plan_detail_hint">Type your answer or add a detail</string>
+    <string name="plan_pick_one">Select one option</string>
+    <string name="plan_pick_many">Select one or more options</string>
+    <string name="plan_needs_review">Awaiting approval</string>
+    <string name="plan_entering">Entering plan mode</string>
+    <string name="plan_presented">Plan presented</string>
+    <string name="plan_finalizing">Finalizing plan</string>
+    <plurals name="plan_question_count">
+        <item quantity="one">%d question</item>
+        <item quantity="other">%d questions</item>
+    </plurals>
+</resources>

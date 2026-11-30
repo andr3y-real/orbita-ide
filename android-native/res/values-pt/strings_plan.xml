@@ -1,0 +1,39 @@
+<resources>
+    <string name="plan_toggle">Plano</string>
+    <string name="plan_mode">Modo Plano</string>
+    <string name="plan_enabled">Modo Plano ativado</string>
+    <string name="plan_disabled">Modo Plano desativado</string>
+    <string name="plan_preparing">Agente montando o plano</string>
+    <string name="plan_read_only">Somente leitura</string>
+    <string name="plan_sending">Enviando decisão…</string>
+    <string name="plan_review">Revisão do plano</string>
+    <string name="plan_default_title">Plano de implementação</string>
+    <string name="plan_open">Revisar</string>
+    <string name="plan_respond">Responder</string>
+    <string name="plan_close">Fechar</string>
+    <string name="plan_back">Voltar</string>
+    <string name="plan_adjust">Pedir ajustes</string>
+    <string name="plan_approve_execute">Aprovar e executar</string>
+    <string name="plan_feedback_label">O que precisa mudar?</string>
+    <string name="plan_feedback_hint">Descreva os ajustes que você quer (opcional)</string>
+    <string name="plan_send_feedback">Pedir revisão</string>
+    <string name="plan_submit_revision">Enviar pedido de revisão</string>
+    <string name="plan_empty_document">O agente enviou um plano vazio.</string>
+    <string name="plan_questions">Decisões do plano</string>
+    <string name="plan_question_progress">%1$d / %2$d</string>
+    <string name="plan_next">Continuar</string>
+    <string name="plan_send_answer">Enviar</string>
+    <string name="plan_add_detail">Adicionar resposta própria</string>
+    <string name="plan_answer_hint">Digite sua resposta</string>
+    <string name="plan_detail_hint">Digite sua resposta ou acrescente um detalhe</string>
+    <string name="plan_pick_one">Escolha uma opção</string>
+    <string name="plan_pick_many">Escolha uma ou mais opções</string>
+    <string name="plan_needs_review">Aguardando aprovação</string>
+    <string name="plan_entering">Entrando no modo Plano</string>
+    <string name="plan_presented">Plano apresentado</string>
+    <string name="plan_finalizing">Finalizando plano</string>
+    <plurals name="plan_question_count">
+        <item quantity="one">%d pergunta</item>
+        <item quantity="other">%d perguntas</item>
+    </plurals>
+</resources>
