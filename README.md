@@ -8,13 +8,28 @@ IDE agêntica local para Android + Termux. Interface 100% nativa em Java (sem Gr
 ![Versão 1.0.4](https://img.shields.io/badge/versão-1.0.4-111019?style=flat-square)
 ![Licença GPL-3.0](https://img.shields.io/badge/licença-GPL--3.0-111019?style=flat-square)
 
-<!--
-  Substitua o bloco abaixo por um GIF/vídeo curto (30–40s) ou 3 prints lado a lado:
-  1. Modo Dev (agente + diff/aprovação inline)
-  2. Seletor de provedores e modelos (models.dev)
-  3. Painel de Contexto e Tokens
--->
-<!-- <p align="center"><img src="docs/demo.gif" width="320" alt="Órbita IDE rodando no Android" /></p> -->
+<p align="center">
+  <img src="docs/demo.gif" width="320" alt="Órbita IDE rodando no Android" />
+</p>
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center">
+        <img src="docs/print-dev.png" width="240" alt="Modo Dev" /><br />
+        <sub><b>Modo Dev</b></sub>
+      </td>
+      <td align="center">
+        <img src="docs/print-preview.png" width="240" alt="Prévia Local" /><br />
+        <sub><b>Prévia Local</b></sub>
+      </td>
+      <td align="center">
+        <img src="docs/print-modelos.png" width="240" alt="Provedores &amp; Cotas" /><br />
+        <sub><b>Provedores &amp; Cotas</b></sub>
+      </td>
+    </tr>
+  </table>
+</div>
 
 ---
 
