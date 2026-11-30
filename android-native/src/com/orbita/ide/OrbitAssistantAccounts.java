@@ -1,12 +1,6 @@
 package com.orbita.ide;
 
-import android.content.ActivityNotFoundException;
-import android.content.Intent;
 import android.content.res.ColorStateList;
-import android.net.Uri;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -35,12 +29,10 @@ final class OrbitAssistantAccounts {
     private final OrbitAssistantView screens;
     private final OrbitAssistantController controller;
     private final OrbitAssistantViewVisual ui;
-    private final OrbitAssistantBridge bridge;
-    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final OrbitGoogleLogin googleLogin;
     private LinearLayout body;
     private TextView notice;
     private int generation;
-    private String loginAttempt = "";
 
     OrbitAssistantAccounts(MainActivity activity, OrbitAssistantView screens, OrbitAssistantController controller,
                            OrbitAssistantBridge bridge) {
@@ -48,7 +40,7 @@ final class OrbitAssistantAccounts {
         this.screens = screens;
         this.controller = controller;
         this.ui = screens.ui;
-        this.bridge = bridge;
+        googleLogin = new OrbitGoogleLogin(activity, screens::request, bridge::port);
     }
 
     FrameLayout open() {
@@ -68,8 +60,7 @@ final class OrbitAssistantAccounts {
 
     void destroy() {
         generation++;
-        loginAttempt = "";
-        handler.removeCallbacksAndMessages(null);
+        googleLogin.cancel();
     }
 
     private JSONObject data(Object... entries) { return OrbitAssistantView.json(entries); }
@@ -101,7 +92,7 @@ final class OrbitAssistantAccounts {
         ui.add(login, notice, MATCH, WRAP);
         JSONArray accounts = result.optJSONArray("accounts");
         if (result.optBoolean("configured")) {
-            if (!loginAttempt.isEmpty()) {
+            if (googleLogin.running()) {
                 notice.setText("Autorize no navegador e volte ao Órbita.");
             }
             action(login, accounts == null || accounts.length() == 0
@@ -193,59 +184,17 @@ final class OrbitAssistantAccounts {
     }
 
     private void startLogin() {
-        request("google.login.start", data(), result -> {
-            Uri url = Uri.parse(result.optString("url"));
-            String attempt = result.optString("attempt");
-            if (!"http".equals(url.getScheme()) || !"127.0.0.1".equals(url.getHost())
-                    || url.getPort() != bridge.port() || !"/v1/orbita/google/browser".equals(url.getPath())
-                    || !attempt.equals(url.getQueryParameter("state")) || attempt.isEmpty()) {
-                activity.toast("O endereço de login recebido é inválido.");
-                return;
-            }
-            try {
-                activity.startActivity(new Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE));
-            } catch (ActivityNotFoundException ex) {
-                activity.toast("Abra o login em um navegador disponível.");
-                return;
-            }
-            loginAttempt = attempt;
-            long deadline = SystemClock.elapsedRealtime() + 1000L * result.optInt("expires_in", 600);
-            if (notice != null) notice.setText("Autorize no navegador e volte ao Órbita.");
-            poll(attempt, deadline);
+        googleLogin.start(this::loginNotice, accountId -> {
+            activity.toast("Conta Google conectada. Escolha um modelo.");
+            if (body != null && body.isAttachedToWindow()) refresh();
+        }, message -> {
+            loginNotice(message);
+            activity.toast(message);
         });
     }
 
-    private void poll(String attempt, long deadline) {
-        if (!attempt.equals(loginAttempt)) return;
-        if (SystemClock.elapsedRealtime() >= deadline) {
-            loginAttempt = "";
-            if (notice != null) notice.setText("O login expirou. Inicie outra tentativa.");
-            return;
-        }
-        handler.postDelayed(() -> {
-            if (!attempt.equals(loginAttempt)) return;
-            controller.request("google.login.poll", data("attempt", attempt), new OrbitAssistantView.Result() {
-                @Override public void success(JSONObject result) {
-                    if (!attempt.equals(loginAttempt)) return;
-                    String state = result.optString("status");
-                    if (state.equals("connected")) {
-                        loginAttempt = "";
-                        activity.toast("Conta Google conectada. Escolha um modelo.");
-                        if (body != null && body.isAttachedToWindow()) refresh();
-                    } else if (state.equals("failed")) {
-                        loginAttempt = "";
-                        if (notice != null) notice.setText(result.optString("error", "O login falhou."));
-                    } else {
-                        poll(attempt, deadline);
-                    }
-                }
-                @Override public void failure(String message) {
-                    if (!attempt.equals(loginAttempt)) return;
-                    if (notice != null) notice.setText(message);
-                    poll(attempt, deadline);
-                }
-            });
-        }, 1700);
+    private void loginNotice(String message) {
+        if (notice != null) notice.setText(message);
     }
 
     private void models(String id, String email) {

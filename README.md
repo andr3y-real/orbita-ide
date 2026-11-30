@@ -5,7 +5,7 @@ IDE agêntica local para Android + Termux. Interface 100% nativa em Java (sem Gr
 ![Android API 26–34](https://img.shields.io/badge/Android-API%2026--34-111019?style=flat-square)
 ![UI Java Nativa](https://img.shields.io/badge/UI-Java%20Nativo-111019?style=flat-square)
 ![Bridge Python 3](https://img.shields.io/badge/Bridge-Python%203%20%2F%20Termux-111019?style=flat-square)
-![Versão 1.0.7](https://img.shields.io/badge/versão-1.0.7-111019?style=flat-square)
+![Versão 1.0.9](https://img.shields.io/badge/versão-1.0.9-111019?style=flat-square)
 ![Licença GPL-3.0](https://img.shields.io/badge/licença-GPL--3.0-111019?style=flat-square)
 
 <p align="center">
@@ -111,39 +111,37 @@ A execução é durável: jobs, eventos incrementais, recibos de idempotência e
 
 ### Pré-requisitos
 - Android 8.0+ (API 26 ou superior)
-- [Termux](https://termux.dev/) com Python 3 e Git instalados (`pkg install python git`)
+- [Termux](https://termux.dev/)
 
 ### 1. Instale o APK
-Baixe o APK mais recente na aba **Releases** (ou compile localmente na seção abaixo) e instale no aparelho.
+Baixe o APK na aba [Releases](https://github.com/andr3y-real/orbita-ide/releases) e instale no aparelho.
 
-### 2. Suba a ponte no Termux
-Clone o repositório, exporte o arquivo de pareamento e inicie o servidor local:
+### 2. Conecte o Termux
+Abra a Órbita, avance até a etapa **Termux**, toque em **Copiar comando** e cole no terminal. Você também pode executar o comando diretamente.
 
 ```bash
-git clone https://github.com/andr3y-real/orbita-ide.git
-cd orbita-ide
-
-# Gera o arquivo JSON com porta e token para importar no app
-python3 bridge/orbita_server.py --export-pairing ~/orbita-ide-pairing.json
-
-# Inicia a ponte na porta padrão (8766)
-python3 bridge/orbita_server.py
+curl -fsSL https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.9/install.sh | bash
 ```
 
-Opções úteis da CLI:
+O instalador baixa a ponte da versão do APK, instala Python e Git se estiverem faltando e abre a Órbita quando a conexão local estiver pronta. Se o Android não abrir o app, use o link ou o JSON exibido no Termux em **Pareamento manual**.
+
+### 3. Configure a IA
+Em **Provedores**, importe um provedor do models.dev, informe uma Base URL compatível com OpenAI ou conecte sua conta Antigravity pelo navegador. Você também pode ir direto para a IDE. Os modelos de Chat e Dev podem ser escolhidos separadamente.
+
+Se a ponte cair, a Órbita oferece a opção de religá-la. Na primeira vez, o Android pode pedir permissão para executar o comando no Termux. Se a integração também precisar ser habilitada no Termux, a opção **Ativar automático** copia o comando e abre o terminal para você colar.
+
+### Instalação a partir de um checkout
+
+Na raiz de um checkout da Órbita, rode `bash install.sh` para usar o código dessa pasta. O instalador registra o caminho para que a recuperação funcione de qualquer sessão do Termux.
+
+Opções úteis para quem inicia a ponte pelo `bridge/orbita_server.py`.
 
 | Flag | Padrão | Descrição |
 | --- | --- | --- |
 | `--port` | `8766` | Porta local da ponte (também aceita `ORBITA_PORT`) |
 | `--state` | `~/.local/share/orbita-ide/state` | Diretório de bancos SQLite, caches e token |
-| `--root` | `$HOME` | Raiz permitida para workspaces (pode ser repetida) |
+| `--root` | Checkout da Órbita | Adiciona uma raiz permitida para workspaces (pode ser repetida) |
 | `--export-pairing` | — | Exporta JSON de pareamento e encerra |
-
-### 3. Pareie e configure um provedor
-1. Abra a **Órbita IDE**, vá em **Configurações** e importe `orbita-ide-pairing.json` (ou informe porta `8766` e o conteúdo de `state/bridge.token`).
-2. Toque no seletor de modelo → **+ Adicionar provedor**.
-3. Use **Importar do models.dev** (ex.: OpenRouter, Groq, DeepSeek) ou informe sua Base URL manualmente, cole a API Key e teste a listagem de modelos.
-4. Escolha seu modelo de **Chat** e seu modelo de **Dev** de forma independente.
 
 ---
 

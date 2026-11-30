@@ -4,6 +4,7 @@ import android.graphics.Color;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.text.method.PasswordTransformationMethod;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
@@ -32,6 +33,7 @@ final class OrbitProviderEditor {
     private final Consumer<JSONObject> onSaved;
     private final Consumer<String> onDeleted;
     private final Consumer<String> onToast;
+    private final boolean onboarding;
 
     private OrbitAssistantSheet sheet;
     private EditText nameInput;
@@ -43,20 +45,28 @@ final class OrbitProviderEditor {
     private LinearLayout statusBox;
     private JSONArray testedModels;
     private boolean keyVisible = false;
+    private boolean saving;
 
     private OrbitProviderEditor(OrbitAssistantViewVisual ui, Requester requester, JSONObject existing,
-                                Consumer<JSONObject> onSaved, Consumer<String> onDeleted, Consumer<String> onToast) {
+                                Consumer<JSONObject> onSaved, Consumer<String> onDeleted, Consumer<String> onToast,
+                                boolean onboarding) {
         this.ui = ui;
         this.requester = requester;
         this.existing = existing;
         this.onSaved = onSaved;
         this.onDeleted = onDeleted;
         this.onToast = onToast;
+        this.onboarding = onboarding;
     }
 
     static void show(OrbitAssistantViewVisual ui, Requester requester, JSONObject existing,
                      Consumer<JSONObject> onSaved, Consumer<String> onDeleted, Consumer<String> onToast) {
-        new OrbitProviderEditor(ui, requester, existing, onSaved, onDeleted, onToast).open();
+        new OrbitProviderEditor(ui, requester, existing, onSaved, onDeleted, onToast, false).open();
+    }
+
+    static void showInOnboarding(OrbitAssistantViewVisual ui, Requester requester, JSONObject existing,
+                                 Consumer<JSONObject> onSaved, Consumer<String> onDeleted, Consumer<String> onToast) {
+        new OrbitProviderEditor(ui, requester, existing, onSaved, onDeleted, onToast, true).open();
     }
 
     private void open() {
@@ -87,14 +97,15 @@ final class OrbitProviderEditor {
         keyRow.setBackground(ui.background(ITEM, 12, BORDER));
         keyRow.setPadding(ui.dp(10), ui.dp(2), ui.dp(6), ui.dp(2));
         keyInput = ui.field(editing ? existing.optString("api_key_masked", "sk-••••") : "sk-...", "", true);
+        keyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        keyInput.setTransformationMethod(PasswordTransformationMethod.getInstance());
+        keyInput.setSaveEnabled(false);
         keyInput.setBackgroundColor(0);
         keyInput.setPadding(0, ui.dp(8), 0, ui.dp(8));
         ui.flex(keyRow, keyInput);
         ImageView eyeBtn = ui.iconButton("eye", "Mostrar ou ocultar chave", 16, () -> {
             keyVisible = !keyVisible;
-            keyInput.setInputType(keyVisible
-                    ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
-                    : (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD));
+            keyInput.setTransformationMethod(keyVisible ? null : PasswordTransformationMethod.getInstance());
             keyInput.setSelection(keyInput.getText().length());
         });
         ui.add(keyRow, eyeBtn, 36, 36);
@@ -146,6 +157,7 @@ final class OrbitProviderEditor {
         ui.add(root, ui.pill("Salvar provedor", "check", true, this::save), MATCH, 42);
 
         sheet = new OrbitAssistantSheet.Builder(ui)
+                .setOnboardingStyle(onboarding)
                 .setTitle(editing ? "Editar provedor" : "Adicionar provedor")
                 .setView(scroll)
                 .setNegativeButton("Cancelar", null)
@@ -240,8 +252,10 @@ final class OrbitProviderEditor {
     }
 
     private void save() {
+        if (saving) return;
         JSONObject payload = buildPayload(true);
         if (payload == null) return;
+        saving = true;
         showLoading("Salvando provedor…");
         requester.request("providers.save", payload, result -> {
             if (sheet == null || !sheet.isShowing()) return;
@@ -262,6 +276,7 @@ final class OrbitProviderEditor {
                 onSaved.accept(saved);
             }
         }, error -> {
+            saving = false;
             if (sheet == null || !sheet.isShowing()) return;
             showStatus(error, true);
         });
@@ -272,6 +287,7 @@ final class OrbitProviderEditor {
         String id = existing.optString("id");
         String name = existing.optString("name", "este provedor");
         new OrbitAssistantSheet.Builder(ui)
+                .setOnboardingStyle(onboarding)
                 .setTitle("Excluir provedor")
                 .setMessage("Remover \"" + name + "\" e seus modelos salvos?")
                 .setNegativeButton("Cancelar", null)
@@ -422,6 +438,7 @@ final class OrbitProviderEditor {
         });
 
         pickerRef[0] = new OrbitAssistantSheet.Builder(ui)
+                .setOnboardingStyle(onboarding)
                 .setTitle("Provedores (models.dev)")
                 .setView(root)
                 .setNegativeButton("Fechar", null)

@@ -721,6 +721,33 @@ final class OrbitAssistantViewVisual {
                     trace(canvas, false, 4, 5, 10, 12, 4, 18);
                     trace(canvas, false, 12, 18, 21, 18);
                     break;
+                case "link":
+                    canvas.save();
+                    canvas.rotate(-42, 12, 12);
+                    canvas.drawRoundRect(2, 8, 11, 16, 3.8f, 3.8f, p);
+                    canvas.drawRoundRect(13, 8, 22, 16, 3.8f, 3.8f, p);
+                    trace(canvas, false, 8, 12, 16, 12);
+                    canvas.restore();
+                    break;
+                case "device":
+                    canvas.drawRoundRect(6, 2, 18, 22, 2, 2, p);
+                    trace(canvas, false, 10, 5, 14, 5);
+                    trace(canvas, false, 11, 19, 13, 19);
+                    break;
+                case "wifi":
+                    canvas.drawArc(0, 4, 24, 28, 224, 92, false, p);
+                    canvas.drawArc(4, 8, 20, 24, 224, 92, false, p);
+                    canvas.drawArc(8, 12, 16, 20, 224, 92, false, p);
+                    canvas.drawCircle(12, 19, .7f, p);
+                    break;
+                case "arrow_right":
+                    trace(canvas, false, 4, 12, 20, 12, 14, 6);
+                    trace(canvas, false, 20, 12, 14, 18);
+                    break;
+                case "arrow_left":
+                    trace(canvas, false, 20, 12, 4, 12, 10, 6);
+                    trace(canvas, false, 4, 12, 10, 18);
+                    break;
                 case "edit":
                     trace(canvas, true, 3, 21, 4, 15, 17, 2, 22, 7, 9, 20);
                     trace(canvas, false, 15, 4, 20, 9);

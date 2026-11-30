@@ -25,6 +25,7 @@ import java.security.KeyStore;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -49,6 +50,8 @@ final class OrbitAssistantBridge {
         void failure(String message);
     }
 
+    enum Availability { ONLINE, OFFLINE, INVALID }
+
     static final int DEFAULT_PORT = 8766;
     private static final String KEY_ALIAS = "orbita-ide-bridge-token";
     private static final int MAX_JSON = 24 * 1024 * 1024;
@@ -58,7 +61,8 @@ final class OrbitAssistantBridge {
     private final ScheduledExecutorService workers = Executors.newScheduledThreadPool(3);
     private final SharedPreferences preferences;
     private final Context app;
-    private volatile String credential;
+    private String credential;
+    private int pairingRevision;
 
     static synchronized OrbitAssistantBridge get(Context context) {
         if (instance == null) instance = new OrbitAssistantBridge(context.getApplicationContext());
@@ -74,24 +78,106 @@ final class OrbitAssistantBridge {
     int port() { return preferences.getInt("port", DEFAULT_PORT); }
     boolean configured() { return preferences.contains("bridge_token"); }
 
-    void pair(int port, String token, Reply reply) {
-        if (port < 1 || port > 65535 || token.length() < 32 || token.length() > 1024
-                || token.chars().anyMatch(character -> character <= 32 || character >= 127)) {
+    static boolean validToken(String token) {
+        return token != null && token.length() >= 32 && token.length() <= 1024
+                && token.chars().allMatch(character -> character > 32 && character < 127);
+    }
+
+    synchronized void pair(int port, String token, Reply reply) {
+        if (port < 1 || port > 65535 || !validToken(token)) {
             ui.post(() -> reply.failure("Informe a porta local e o token da ponte."));
             return;
         }
+        int revision = ++pairingRevision;
         workers.execute(() -> {
             try {
-                JSONObject status = post(port, token, "status", new JSONObject());
-                String saved = encrypt(token);
-                if (!preferences.edit().putInt("port", port).putString("bridge_token", saved).commit())
-                    throw new IOException("O Android não conseguiu salvar a conexão.");
-                credential = token;
+                JSONObject status = handshake(port, token);
+                savePairing(revision, port, token);
                 ui.post(() -> reply.success(status));
-            } catch (IOException | GeneralSecurityException error) {
+            } catch (GeneralSecurityException error) {
+                ui.post(() -> reply.failure("O Android não conseguiu cifrar o token da ponte."));
+            } catch (IOException error) {
                 ui.post(() -> reply.failure(message(error)));
             }
         });
+    }
+
+    void checkPairing(Reply reply) {
+        workers.execute(() -> {
+            try {
+                ConnectionCredentials saved = credentials();
+                JSONObject status = handshake(saved.port, saved.token);
+                ui.post(() -> reply.success(status));
+            } catch (IOException error) {
+                ui.post(() -> reply.failure(message(error)));
+            }
+        });
+    }
+
+    void probe(Consumer<Availability> reply) {
+        workers.execute(() -> {
+            Availability result;
+            try {
+                ConnectionCredentials saved = credentials();
+                result = saved.port < 1 || saved.port > 65535 || !validToken(saved.token)
+                        ? Availability.INVALID : probeHealth(saved);
+            } catch (IOException error) {
+                result = Availability.INVALID;
+            }
+            Availability availability = result;
+            ui.post(() -> reply.accept(availability));
+        });
+    }
+
+    private static Availability probeHealth(ConnectionCredentials saved) {
+        try {
+            HttpURLConnection connection = connect(saved.port, "/v1/orbita/health", saved.token, 2000);
+            try {
+                int status = connection.getResponseCode();
+                if (status == 200) {
+                    try (InputStream source = connection.getInputStream()) {
+                        JSONObject health = new JSONObject(read(source));
+                        return health.optBoolean("ready") && !health.optString("api_version").isEmpty()
+                                ? Availability.ONLINE : Availability.INVALID;
+                    }
+                }
+                if (status != 404) return Availability.INVALID;
+            } finally {
+                connection.disconnect();
+            }
+            handshake(saved.port, saved.token);
+            return Availability.ONLINE;
+        } catch (JSONException error) {
+            return Availability.INVALID;
+        } catch (IOException error) {
+            return Availability.OFFLINE;
+        }
+    }
+
+    synchronized void cancelPairing() { pairingRevision++; }
+
+    synchronized boolean resetPairing() {
+        cancelPairing();
+        credential = null;
+        return preferences.edit().remove("port").remove("bridge_token").commit();
+    }
+
+    private synchronized void savePairing(int revision, int port, String token)
+            throws IOException, GeneralSecurityException {
+        if (revision != pairingRevision) throw new IOException("A tentativa de pareamento foi substituída.");
+        String saved = encrypt(token);
+        if (!preferences.edit().putInt("port", port).putString("bridge_token", saved).commit())
+            throw new IOException("O Android não conseguiu salvar a conexão.");
+        credential = token;
+    }
+
+    private static JSONObject handshake(int port, String token) throws IOException {
+        if (port < 1 || port > 65535 || !validToken(token))
+            throw new IOException("Porta ou token salvo inválido.");
+        JSONObject status = post(port, token, "status", new JSONObject(), true);
+        if (!status.optBoolean("ready") || status.optString("api_version").isEmpty())
+            throw new IOException("A resposta não confirmou que a ponte da Órbita está pronta.");
+        return status;
     }
 
     void request(String action, JSONObject payload, Reply reply) {
@@ -176,7 +262,8 @@ final class OrbitAssistantBridge {
                 String route = result.optString("audio_url");
                 if (!route.matches("/v1/orbita/audio/[A-Za-z0-9_-]+"))
                     throw new IOException("A ponte não entregou o áudio.");
-                HttpURLConnection connection = connect(port(), route, token(), 30_000);
+                ConnectionCredentials saved = credentials();
+                HttpURLConnection connection = connect(saved.port, route, saved.token, 30_000);
                 try {
                     int status = connection.getResponseCode();
                     if (status != 200) throw new IOException("Falha ao carregar áudio (HTTP " + status + ").");
@@ -198,10 +285,12 @@ final class OrbitAssistantBridge {
     }
 
     private JSONObject call(String action, JSONObject payload) throws IOException {
-        return post(port(), token(), action, payload);
+        ConnectionCredentials saved = credentials();
+        return post(saved.port, saved.token, action, payload, false);
     }
 
-    private static JSONObject post(int port, String token, String action, JSONObject payload) throws IOException {
+    private static JSONObject post(int port, String token, String action, JSONObject payload, boolean handshake)
+            throws IOException {
         if (!action.matches("[a-z][a-z0-9_.]{0,70}")) throw new IOException("Ação inválida.");
         int timeout;
         switch (action) {
@@ -228,7 +317,8 @@ final class OrbitAssistantBridge {
             int status = connection.getResponseCode();
             try (InputStream source = status < 400 ? connection.getInputStream() : connection.getErrorStream()) {
                 JSONObject result = new JSONObject(read(source));
-                if (status < 200 || status >= 300 || (result.has("ok") && !result.optBoolean("ok", true))) {
+                if ((handshake ? status != 200 : status < 200 || status >= 300)
+                        || (result.has("ok") && !result.optBoolean("ok", true))) {
                     JSONObject error = result.optJSONObject("error");
                     String fallback = status == 401 ? "Token da ponte rejeitado." : "Falha na ponte (HTTP " + status + ").";
                     throw new IOException(error == null ? result.optString("error", fallback) : error.optString("message", fallback));
@@ -252,7 +342,25 @@ final class OrbitAssistantBridge {
         return connection;
     }
 
-    private synchronized String token() throws IOException {
+    private static final class ConnectionCredentials {
+        final int port;
+        final String token;
+
+        ConnectionCredentials(int port, String token) {
+            this.port = port;
+            this.token = token;
+        }
+    }
+
+    private synchronized ConnectionCredentials credentials() throws IOException {
+        try {
+            return new ConnectionCredentials(port(), token());
+        } catch (ClassCastException error) {
+            throw new IOException("As credenciais salvas da ponte são inválidas.");
+        }
+    }
+
+    private String token() throws IOException {
         if (credential != null) return credential;
         String stored = preferences.getString("bridge_token", null);
         if (stored == null) throw new IOException("Conecte a ponte da Órbita em Configurações.");
@@ -268,7 +376,7 @@ final class OrbitAssistantBridge {
         }
     }
 
-    private synchronized String encrypt(String text) throws GeneralSecurityException, IOException {
+    private String encrypt(String text) throws GeneralSecurityException, IOException {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key());
         byte[] iv = cipher.getIV();

@@ -715,6 +715,9 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
         if not self._authorized():
             return
         path = target.path
+        if path == POST_PREFIX + "health":
+            self._write_json(200, {"ready": True, "api_version": VERSION})
+            return
         if path == POST_PREFIX + "status":
             self._write_json(200, self.bridge.dispatch("status", {}))
             return

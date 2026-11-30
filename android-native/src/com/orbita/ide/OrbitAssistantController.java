@@ -366,6 +366,7 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
             try { activity.startActivityForResult(picker, PAIR_DOCUMENT); }
             catch (ActivityNotFoundException error) { activity.toast("O seletor de arquivos está indisponível."); }
         });
+        settingsAction(connection, "Reabrir configuração inicial", activity::openOnboarding);
         settingsAction(connection, "Contas e modelos", () -> navigate("accounts"));
         settingsAction(connection, "Memória (Órbita Memory)", screens::openMemorySettings);
         settingsAction(connection, "Verificar conexão", () -> {

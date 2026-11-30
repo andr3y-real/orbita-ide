@@ -96,6 +96,7 @@ final class OrbitAssistantSheet extends Dialog {
         private boolean[] selected;
         private DialogInterface.OnClickListener selection;
         private DialogInterface.OnMultiChoiceClickListener toggle;
+        private boolean onboardingStyle;
 
         Builder(OrbitAssistantViewVisual ui) { this.ui = ui; }
 
@@ -103,6 +104,7 @@ final class OrbitAssistantSheet extends Dialog {
         Builder setMessage(CharSequence value) { message = value; return this; }
         Builder setView(View value) { content = value; return this; }
         Builder setIcons(String[] value) { icons = value; return this; }
+        Builder setOnboardingStyle(boolean enabled) { onboardingStyle = enabled; return this; }
 
         Builder setItems(String[] values, DialogInterface.OnClickListener action) {
             choices = values;
@@ -137,7 +139,8 @@ final class OrbitAssistantSheet extends Dialog {
             OrbitAssistantSheet sheet = new OrbitAssistantSheet(ui);
             LinearLayout panel = ui.column();
             panel.setPadding(ui.dp(14), ui.dp(6), ui.dp(14), ui.dp(14));
-            panel.setBackground(ui.background(SURFACE, 16, BORDER));
+            panel.setBackground(ui.background(onboardingStyle ? 0xff101010 : SURFACE,
+                    onboardingStyle ? 19 : 16, BORDER));
             View handle = new View(ui.activity);
             handle.setBackground(ui.background(0x65ffffff, 3, 0));
             FrameLayout dragRegion = new FrameLayout(ui.activity);
@@ -235,7 +238,7 @@ final class OrbitAssistantSheet extends Dialog {
             window.setLayout(Math.min(ui.dp(540), ui.activity.getResources().getDisplayMetrics().widthPixels), WRAP);
             window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            window.setDimAmount(.60f);
+            window.setDimAmount(onboardingStyle ? .72f : .60f);
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                     | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
             window.setWindowAnimations(R.style.OrbitAssistantSheetMotion);

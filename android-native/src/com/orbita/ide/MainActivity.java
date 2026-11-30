@@ -1,6 +1,8 @@
 package com.orbita.ide;
 
 import android.app.Activity;
+import android.animation.ValueAnimator;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
@@ -12,9 +14,14 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 
 public class MainActivity extends Activity {
+    private static final int ONBOARDING_PAIR_DOCUMENT = 832;
     private static final class PanelEntry {
         final String scene;
         final View view;
@@ -28,6 +35,12 @@ public class MainActivity extends Activity {
     final Handler ui = new Handler(Looper.getMainLooper());
     private FrameLayout root;
     private OrbitAssistantController assistant;
+    private OrbitOnboarding onboarding;
+    private OrbitOnboardingView onboardingView;
+    private OrbitBridgeRecovery bridgeRecovery;
+    private boolean resumeIdeAfterRecovery;
+    private boolean showingOnboarding;
+    private boolean resumed;
     private final ArrayDeque<PanelEntry> stack = new ArrayDeque<>();
     private Toast activeToast;
 
@@ -38,36 +51,170 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(OrbitAssistantViewVisual.BG);
         setContentView(root);
-        assistant = new OrbitAssistantController(this);
+        onboarding = new OrbitOnboarding(this, (state, installed, message, enterIde) -> {
+            if (isDestroyed() || !showingOnboarding) return;
+            if (enterIde) openIde(false);
+            else onboardingView.render(state, installed, message);
+        });
+        onboardingView = new OrbitOnboardingView(this, onboarding);
+        bridgeRecovery = new OrbitBridgeRecovery(this,
+                () -> !showingOnboarding || (resumeIdeAfterRecovery && onboarding.completedBefore()),
+                () -> {
+                    if (showingOnboarding && resumeIdeAfterRecovery) onboarding.checkSaved(true, false);
+                    else if (!showingOnboarding && assistant != null) assistant.resumed();
+                });
+        resumeIdeAfterRecovery = onboarding.completedBefore();
+        showOnboarding();
+        if (!handlePairIntent(getIntent())) onboarding.checkSaved(true, false);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (!handlePairIntent(intent) && showingOnboarding) onboarding.refresh();
+    }
+
+    private boolean handlePairIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())
+                || !OrbitOnboarding.isPairLink(intent.getData())) return false;
+        resumeIdeAfterRecovery = false;
+        showOnboarding();
+        onboardingView.receivingLink();
+        onboarding.receive(intent.getData());
+        setIntent(new Intent(Intent.ACTION_MAIN));
+        return true;
+    }
+
+    void openOnboarding() {
+        resumeIdeAfterRecovery = false;
+        showOnboarding();
+        onboarding.checkSaved(false, false);
+    }
+
+    private void showOnboarding() {
+        if (showingOnboarding) return;
+        hideKeyboard();
+        showingOnboarding = true;
+        if (resumed && assistant != null) assistant.paused();
+        getWindow().setStatusBarColor(OrbitOnboardingMotion.BLACK);
+        getWindow().setNavigationBarColor(OrbitOnboardingMotion.BLACK);
+        onboardingView.begin();
+        root.removeAllViews();
+        root.addView(onboardingView, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    void finishOnboarding() {
+        if (onboarding.complete()) openIde(true);
+    }
+
+    private void openIde(boolean animate) {
+        hideKeyboard();
+        onboardingView.stop();
+        showingOnboarding = false;
+        resumeIdeAfterRecovery = false;
+        getWindow().setStatusBarColor(0xff0a0b0e);
+        getWindow().setNavigationBarColor(0xff0a0b0e);
+        if (assistant == null) assistant = new OrbitAssistantController(this);
         assistant.navigate("assistant");
+        if (resumed) assistant.resumed();
+        bridgeRecovery.checkSoon();
+        View panel = root.getChildAt(0);
+        if (animate && panel != null && ValueAnimator.areAnimatorsEnabled()) {
+            float offset = 26 * getResources().getDisplayMetrics().density;
+            panel.setAlpha(0f);
+            panel.setScaleX(.978f);
+            panel.setScaleY(.978f);
+            panel.setTranslationY(offset);
+            panel.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0).setDuration(460)
+                    .setInterpolator(OrbitOnboardingMotion.EASE).start();
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (assistant != null) assistant.resumed();
+        resumed = true;
+        if (showingOnboarding) onboarding.refresh();
+        else if (assistant != null) assistant.resumed();
+        bridgeRecovery.resume();
     }
 
     @Override
     protected void onPause() {
-        if (assistant != null) assistant.paused();
+        bridgeRecovery.pause();
+        if (!showingOnboarding && assistant != null) assistant.paused();
+        resumed = false;
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
+        bridgeRecovery.destroy();
         if (assistant != null) assistant.destroyed();
+        if (onboardingView != null) onboardingView.stop();
         super.onDestroy();
     }
 
     @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == OrbitBridgeRecovery.TERMUX_PERMISSION_REQUEST) {
+            bridgeRecovery.permissionResult(results.length > 0
+                    && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+        }
+    }
+
+    void pickOnboardingPairing() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json")
+                .addCategory(Intent.CATEGORY_OPENABLE);
+        try {
+            startActivityForResult(picker, ONBOARDING_PAIR_DOCUMENT);
+        } catch (ActivityNotFoundException error) {
+            toast("Seletor de arquivos indisponível. Cole o link ou o JSON.");
+        }
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == ONBOARDING_PAIR_DOCUMENT) {
+            if (showingOnboarding && resultCode == RESULT_OK && data != null && data.getData() != null) {
+                new Thread(() -> readPairingDocument(data), "orbita-pairing-import").start();
+            }
+            return;
+        }
         if (assistant != null && assistant.onActivityResult(requestCode, resultCode, data)) return;
         super.onActivityResult(requestCode, resultCode, data);
     }
 
+    private void readPairingDocument(Intent data) {
+        try (InputStream input = getContentResolver().openInputStream(data.getData())) {
+            if (input == null) throw new IOException();
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            for (int size; (size = input.read(buffer)) != -1;) {
+                if (output.size() + size > 16 * 1024) throw new IOException();
+                output.write(buffer, 0, size);
+            }
+            String json = new String(output.toByteArray(), StandardCharsets.UTF_8).trim();
+            if (!json.startsWith("{")) throw new IOException();
+            ui.post(() -> {
+                if (showingOnboarding && !isDestroyed()) onboardingView.submitPairing(json);
+            });
+        } catch (IOException | SecurityException error) {
+            ui.post(() -> {
+                if (!showingOnboarding || isDestroyed()) return;
+                onboardingView.receivingLink();
+                onboarding.fileError();
+            });
+        }
+    }
+
     @Override
     public void onBackPressed() {
+        if (showingOnboarding) {
+            if (!onboardingView.back()) super.onBackPressed();
+            return;
+        }
         PanelEntry top = stack.peek();
         if (top != null && assistant != null && assistant.back(top.scene)) return;
         if (stack.size() > 1) {
@@ -109,6 +256,7 @@ public class MainActivity extends Activity {
     }
 
     private void renderTop() {
+        if (showingOnboarding) return;
         PanelEntry top = stack.peek();
         root.removeAllViews();
         if (top != null) {
