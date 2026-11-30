@@ -1,13 +1,20 @@
 package com.orbita.ide;
 
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 final class OrbitBridgeRecovery {
@@ -25,9 +32,34 @@ final class OrbitBridgeRecovery {
     private final OrbitAssistantViewVisual ui;
     private final BooleanSupplier shouldMonitor;
     private final Runnable onRecovered;
+    private final String resultAction = "com.orbita.ide.BRIDGE_RESTART_RESULT." + UUID.randomUUID();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable probeTask = this::probe;
+    private final BroadcastReceiver commandResult = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (restartDeadline == 0 || intent.getIntExtra("attempt", 0) != restartAttempt) return;
+            Bundle result = intent.getBundleExtra("result");
+            if (result == null) return;
+            String error = result.getString("errmsg", "");
+            String reason = "O comando de recuperação terminou antes de a ponte responder.";
+            boolean needsActivation = error.contains("allow-external-apps");
+            if (needsActivation) {
+                reason = "O Termux ainda precisa autorizar comandos de outros apps. "
+                        + "Toque em Ativar automático e cole o comando no Termux uma vez.";
+            } else if (result.getInt("err", -1) != -1 || result.getInt("exitCode", 0) != 0) {
+                reason = "O Termux não conseguiu executar o comando de recuperação.";
+            }
+            // A bridge started in parallel may already be online.
+            restartFailure = reason;
+            activationRequired = needsActivation;
+            checkSoon();
+        }
+    };
     private OrbitAssistantSheet dialog;
+    private PendingIntent restartResult;
+    private int restartAttempt;
+    private String restartFailure;
+    private boolean activationRequired;
     private boolean resumed;
     private boolean probing;
     private boolean prompted;
@@ -42,6 +74,9 @@ final class OrbitBridgeRecovery {
         ui = new OrbitAssistantViewVisual(activity);
         this.shouldMonitor = shouldMonitor;
         this.onRecovered = onRecovered;
+        IntentFilter filter = new IntentFilter(resultAction);
+        if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(commandResult, filter, Context.RECEIVER_NOT_EXPORTED);
+        else activity.registerReceiver(commandResult, filter);
     }
 
     void resume() {
@@ -61,6 +96,8 @@ final class OrbitBridgeRecovery {
 
     void destroy() {
         pause();
+        clearRestart();
+        activity.unregisterReceiver(commandResult);
         dismiss();
     }
 
@@ -84,7 +121,7 @@ final class OrbitBridgeRecovery {
                 case ONLINE:
                     boolean recovered = restartDeadline != 0 || manualRecovery;
                     boolean wasOffline = failedProbes > 0;
-                    restartDeadline = 0;
+                    clearRestart();
                     manualRecovery = false;
                     failedProbes = 0;
                     prompted = false;
@@ -96,11 +133,18 @@ final class OrbitBridgeRecovery {
                     break;
                 case OFFLINE:
                     if (restartDeadline != 0) {
+                        if (restartFailure != null) {
+                            String reason = restartFailure;
+                            boolean needsActivation = activationRequired;
+                            clearRestart();
+                            fallback(reason, needsActivation);
+                            break;
+                        }
                         if (SystemClock.elapsedRealtime() < restartDeadline) {
                             schedule(RETRY_INTERVAL);
                             return;
                         }
-                        restartDeadline = 0;
+                        clearRestart();
                         fallback("A ponte ainda não respondeu. Você pode religá-la no Termux.");
                     } else if (!prompted && ++failedProbes >= 2) {
                         prompted = true;
@@ -113,7 +157,7 @@ final class OrbitBridgeRecovery {
                 case INVALID:
                     failedProbes = 0;
                     if (restartDeadline != 0) {
-                        restartDeadline = 0;
+                        clearRestart();
                         dismiss();
                         activity.toast("A ponte respondeu, mas a conexão salva precisa ser conferida.");
                     }
@@ -156,25 +200,34 @@ final class OrbitBridgeRecovery {
     }
 
     private void restart() {
+        clearRestart();
+        int flags = PendingIntent.FLAG_ONE_SHOT;
+        if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+        int attempt = ++restartAttempt;
+        restartResult = PendingIntent.getBroadcast(activity, attempt,
+                new Intent(resultAction).setPackage(activity.getPackageName()).putExtra("attempt", attempt), flags);
         Intent command = new Intent("com.termux.RUN_COMMAND")
                 .setClassName(TERMUX, "com.termux.app.RunCommandService")
                 .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
                 .putExtra("com.termux.RUN_COMMAND_PATH", "$PREFIX/bin/bash")
                 .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{
                         "-c", "exec " + COMMAND})
-                .putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
+                .putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+                .putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", restartResult);
+        restartDeadline = SystemClock.elapsedRealtime() + RESTART_WINDOW;
         try {
             if (activity.startService(command) == null) {
+                clearRestart();
                 fallback("O Android não encontrou o serviço de comandos do Termux.");
                 return;
             }
         } catch (SecurityException | IllegalStateException error) {
+            clearRestart();
             fallback("O Android não liberou o comando automático no Termux.");
             return;
         }
 
         dismiss();
-        restartDeadline = SystemClock.elapsedRealtime() + RESTART_WINDOW;
         dialog = new OrbitAssistantSheet.Builder(ui)
                 .setOnboardingStyle(true)
                 .setTitle("Religando a ponte…")
@@ -187,16 +240,25 @@ final class OrbitBridgeRecovery {
     }
 
     private void fallback(String reason) {
+        fallback(reason, false);
+    }
+
+    private void fallback(String reason, boolean needsActivation) {
         dismiss();
-        dialog = new OrbitAssistantSheet.Builder(ui)
+        OrbitAssistantSheet.Builder sheet = new OrbitAssistantSheet.Builder(ui)
                 .setOnboardingStyle(true)
-                .setTitle("Religar no Termux")
-                .setMessage(reason + "\n\nAbra o Termux e cole o comando que a Órbita vai copiar. "
-                        + "A opção Ativar automático também habilita a integração de comandos no Termux.")
-                .setNegativeButton("Fechar", null)
-                .setNeutralButton("Ativar automático", (d, which) -> openTermux(true))
-                .setPositiveButton("Abrir Termux", (d, which) -> openTermux(false))
-                .show();
+                .setTitle(needsActivation ? "Ativar recuperação no Termux" : "Religar no Termux")
+                .setNegativeButton("Fechar", null);
+        if (needsActivation) {
+            sheet.setMessage(reason)
+                    .setPositiveButton("Ativar automático", (d, which) -> openTermux(true));
+        } else {
+            sheet.setMessage(reason + "\n\nAbra o Termux e cole o comando que a Órbita vai copiar. "
+                            + "A opção Ativar automático também habilita a integração de comandos no Termux.")
+                    .setNeutralButton("Ativar automático", (d, which) -> openTermux(true))
+                    .setPositiveButton("Abrir Termux", (d, which) -> openTermux(false));
+        }
+        dialog = sheet.show();
     }
 
     private void openTermux(boolean enable) {
@@ -209,11 +271,21 @@ final class OrbitBridgeRecovery {
         clipboard.setPrimaryClip(ClipData.newPlainText("Religar ponte Órbita", COMMAND + (enable ? " --allow-app" : "")));
         try {
             activity.startActivity(launch);
-            restartDeadline = 0;
+            clearRestart();
             manualRecovery = true;
             activity.toast("Comando copiado. Cole no Termux e volte à Órbita.");
         } catch (SecurityException | android.content.ActivityNotFoundException error) {
             activity.toast("O Android não conseguiu abrir o Termux.");
+        }
+    }
+
+    private void clearRestart() {
+        restartDeadline = 0;
+        restartFailure = null;
+        activationRequired = false;
+        if (restartResult != null) {
+            restartResult.cancel();
+            restartResult = null;
         }
     }
 

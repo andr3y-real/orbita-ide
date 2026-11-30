@@ -38,7 +38,6 @@ public class MainActivity extends Activity {
     private OrbitOnboarding onboarding;
     private OrbitOnboardingView onboardingView;
     private OrbitBridgeRecovery bridgeRecovery;
-    private boolean resumeIdeAfterRecovery;
     private boolean showingOnboarding;
     private boolean resumed;
     private final ArrayDeque<PanelEntry> stack = new ArrayDeque<>();
@@ -51,21 +50,28 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(OrbitAssistantViewVisual.BG);
         setContentView(root);
-        onboarding = new OrbitOnboarding(this, (state, installed, message, enterIde) -> {
-            if (isDestroyed() || !showingOnboarding) return;
-            if (enterIde) openIde(false);
-            else onboardingView.render(state, installed, message);
+        onboarding = new OrbitOnboarding(this, (state, installed, message) -> {
+            if (isDestroyed()) return;
+            if (showingOnboarding) onboardingView.render(state, installed, message);
+            else if (state == OrbitOnboarding.State.PAIRED) {
+                assistant.bridgeRecovered();
+                bridgeRecovery.checkSoon();
+                toast(message);
+            } else if (state == OrbitOnboarding.State.ERROR) toast(message);
         });
         onboardingView = new OrbitOnboardingView(this, onboarding);
         bridgeRecovery = new OrbitBridgeRecovery(this,
-                () -> !showingOnboarding || (resumeIdeAfterRecovery && onboarding.completedBefore()),
+                () -> !showingOnboarding,
                 () -> {
-                    if (showingOnboarding && resumeIdeAfterRecovery) onboarding.checkSaved(true, false);
-                    else if (!showingOnboarding && assistant != null) assistant.resumed();
+                    if (!showingOnboarding && assistant != null) assistant.bridgeRecovered();
                 });
-        resumeIdeAfterRecovery = onboarding.completedBefore();
-        showOnboarding();
-        if (!handlePairIntent(getIntent())) onboarding.checkSaved(true, false);
+        if (onboarding.completedBefore()) {
+            openIde(false);
+            handlePairIntent(getIntent());
+        } else if (!handlePairIntent(getIntent())) {
+            showOnboarding();
+            onboarding.checkSaved(false);
+        }
     }
 
     @Override
@@ -77,18 +83,18 @@ public class MainActivity extends Activity {
     private boolean handlePairIntent(Intent intent) {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())
                 || !OrbitOnboarding.isPairLink(intent.getData())) return false;
-        resumeIdeAfterRecovery = false;
-        showOnboarding();
-        onboardingView.receivingLink();
+        if (showingOnboarding || !onboarding.completedBefore()) {
+            showOnboarding();
+            onboardingView.receivingLink();
+        }
         onboarding.receive(intent.getData());
         setIntent(new Intent(Intent.ACTION_MAIN));
         return true;
     }
 
     void openOnboarding() {
-        resumeIdeAfterRecovery = false;
         showOnboarding();
-        onboarding.checkSaved(false, false);
+        onboarding.checkSaved(false);
     }
 
     private void showOnboarding() {
@@ -111,7 +117,6 @@ public class MainActivity extends Activity {
         hideKeyboard();
         onboardingView.stop();
         showingOnboarding = false;
-        resumeIdeAfterRecovery = false;
         getWindow().setStatusBarColor(0xff0a0b0e);
         getWindow().setNavigationBarColor(0xff0a0b0e);
         if (assistant == null) assistant = new OrbitAssistantController(this);

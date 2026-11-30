@@ -53,6 +53,11 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         screens.resumed();
     }
 
+    void bridgeRecovered() {
+        pollNotifications(true);
+        screens.bridgeRecovered();
+    }
+
     void paused() { }
     void destroyed() {
         accounts.destroy();

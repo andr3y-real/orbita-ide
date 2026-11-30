@@ -176,6 +176,11 @@ public final class OrbitAssistantView {
 
     void resumed() { }
 
+    void bridgeRecovered() {
+        overview(true);
+        if (currentChat != null && currentChat.shell.isAttachedToWindow()) readHistory(false);
+    }
+
     public boolean back() { return work.back(); }
 
     public View projects() { return work.projects(); }

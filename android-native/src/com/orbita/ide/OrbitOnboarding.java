@@ -15,7 +15,7 @@ final class OrbitOnboarding {
     enum State { CHECKING, NEEDS_SETUP, WAITING_PAIR, VALIDATING_HANDSHAKE, PAIRED, ERROR }
 
     interface Listener {
-        void changed(State state, boolean termuxInstalled, String message, boolean enterIde);
+        void changed(State state, boolean termuxInstalled, String message);
     }
 
     private static final class Pairing {
@@ -58,10 +58,10 @@ final class OrbitOnboarding {
     }
 
     void refresh() {
-        listener.changed(state, termuxInstalled(), message, false);
+        listener.changed(state, termuxInstalled(), message);
     }
 
-    void checkSaved(boolean startup, boolean manual) {
+    void checkSaved(boolean manual) {
         int current = ++attempt;
         update(manual ? State.VALIDATING_HANDSHAKE : State.CHECKING, "Verificando conexão salva…");
         if (!bridge.configured()) {
@@ -72,10 +72,7 @@ final class OrbitOnboarding {
         bridge.checkPairing(new OrbitAssistantBridge.Reply() {
             @Override public void success(JSONObject value) {
                 if (current != attempt) return;
-                state = State.PAIRED;
-                message = "Ponte autenticada e pronta na porta " + bridge.port() + ".";
-                listener.changed(state, termuxInstalled(), message,
-                        startup && completedBefore());
+                update(State.PAIRED, "Ponte autenticada e pronta na porta " + bridge.port() + ".");
             }
             @Override public void failure(String reason) {
                 if (current == attempt) update(manual ? State.ERROR : State.NEEDS_SETUP, reason);
@@ -123,7 +120,7 @@ final class OrbitOnboarding {
         } else if (pending != null) {
             validate(pending);
         } else {
-            checkSaved(false, true);
+            checkSaved(true);
         }
     }
 
@@ -142,7 +139,9 @@ final class OrbitOnboarding {
         return true;
     }
 
-    boolean completedBefore() { return bridge.preferences().getBoolean(COMPLETE, false); }
+    boolean completedBefore() {
+        return bridge.configured() && bridge.preferences().getBoolean(COMPLETE, false);
+    }
 
     void fileError() { failInput("Não foi possível ler o arquivo JSON de pareamento."); }
 

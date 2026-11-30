@@ -36,8 +36,8 @@ import static com.orbita.ide.OrbitOnboardingMotion.MINT;
 
 final class OrbitOnboardingView extends FrameLayout {
     private static final String INSTALL_SCRIPT_URL =
-            "https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.9/install.sh";
-    private static final String INSTALL_COMMAND = "curl -fsSL " + INSTALL_SCRIPT_URL + " | bash";
+            "https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.10/install.sh";
+    private static final String INSTALL_COMMAND = "curl -fsSL " + INSTALL_SCRIPT_URL + " | bash -s -- --allow-app";
     private static final int WHITE = 0xfffafafa;
     private static final int MUTED = 0xffadadad;
     private static final int BORDER = 0xff303030;
@@ -354,6 +354,9 @@ final class OrbitOnboardingView extends FrameLayout {
         ui.add(command, code, MATCH, WRAP);
         ui.gap(command, 9);
         copyAction = action(command, "Copiar comando", "copy", null, true, this::copyCommand);
+        ui.gap(command, 9);
+        ui.add(command, paragraph("O comando habilita a recuperação da ponte no Termux. "
+                + "O Android pede a permissão da Órbita ao religar pela primeira vez."), MATCH, WRAP);
         ui.gap(content, 16);
 
         LinearLayout waiting = card(content, null, false);

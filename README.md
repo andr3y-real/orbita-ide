@@ -5,7 +5,7 @@ IDE agêntica local para Android + Termux. Interface 100% nativa em Java (sem Gr
 ![Android API 26–34](https://img.shields.io/badge/Android-API%2026--34-111019?style=flat-square)
 ![UI Java Nativa](https://img.shields.io/badge/UI-Java%20Nativo-111019?style=flat-square)
 ![Bridge Python 3](https://img.shields.io/badge/Bridge-Python%203%20%2F%20Termux-111019?style=flat-square)
-![Versão 1.0.9](https://img.shields.io/badge/versão-1.0.9-111019?style=flat-square)
+![Versão 1.0.10](https://img.shields.io/badge/versão-1.0.10-111019?style=flat-square)
 ![Licença GPL-3.0](https://img.shields.io/badge/licença-GPL--3.0-111019?style=flat-square)
 
 <p align="center">
@@ -120,7 +120,7 @@ Baixe o APK na aba [Releases](https://github.com/andr3y-real/orbita-ide/releases
 Abra a Órbita, avance até a etapa **Termux**, toque em **Copiar comando** e cole no terminal. Você também pode executar o comando diretamente.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.9/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.10/install.sh | bash -s -- --allow-app
 ```
 
 O instalador baixa a ponte da versão do APK, instala Python e Git se estiverem faltando e abre a Órbita quando a conexão local estiver pronta. Se o Android não abrir o app, use o link ou o JSON exibido no Termux em **Pareamento manual**.
@@ -128,11 +128,11 @@ O instalador baixa a ponte da versão do APK, instala Python e Git se estiverem 
 ### 3. Configure a IA
 Em **Provedores**, importe um provedor do models.dev, informe uma Base URL compatível com OpenAI ou conecte sua conta Antigravity pelo navegador. Você também pode ir direto para a IDE. Os modelos de Chat e Dev podem ser escolhidos separadamente.
 
-Se a ponte cair, a Órbita oferece a opção de religá-la. Na primeira vez, o Android pode pedir permissão para executar o comando no Termux. Se a integração também precisar ser habilitada no Termux, a opção **Ativar automático** copia o comando e abre o terminal para você colar.
+Se a ponte cair, a Órbita continua na IDE e oferece a opção de religá-la. O instalador acima usa `--allow-app` para habilitar a integração no Termux. Na primeira vez que você tocar em **Sim, religar**, o Android pode pedir a permissão da Órbita para executar o comando. Em instalações antigas com a integração desativada, toque em **Ativar automático** e cole o comando no Termux uma vez.
 
 ### Instalação a partir de um checkout
 
-Na raiz de um checkout da Órbita, rode `bash install.sh` para usar o código dessa pasta. O instalador registra o caminho para que a recuperação funcione de qualquer sessão do Termux.
+Na raiz de um checkout da Órbita, rode `bash install.sh` para usar o código dessa pasta. Passe `--allow-app` para habilitar a integração no Termux. O instalador registra o caminho para que a recuperação funcione de qualquer sessão do Termux.
 
 Opções úteis para quem inicia a ponte pelo `bridge/orbita_server.py`.
 

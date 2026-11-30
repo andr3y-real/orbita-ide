@@ -22,7 +22,7 @@ main() {
     if ! command -v "$python_bin" >/dev/null; then
         python_bin=python
     fi
-    "$python_bin" - "${BASH_SOURCE[0]}" <<'PY'
+    "$python_bin" - "${BASH_SOURCE[0]}" "$@" <<'PY'
 from contextlib import contextmanager
 import fcntl
 import json
@@ -41,7 +41,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 
 REPOSITORY_URL = "https://github.com/andr3y-real/orbita-ide.git"
-RELEASE_TAG = "v1.0.9"
+RELEASE_TAG = "v1.0.10"
 
 
 class Terminal:
@@ -129,7 +129,7 @@ print("Recuperação automática habilitada no Termux.")
 """
 
 
-def save_recovery(home, repo, state, port, write):
+def save_recovery(home, repo, state, port, write, allow_app):
     bridge_dir = repo / "bridge"
     command = [sys.executable, str(bridge_dir / "orbita_server.py"), "--state", str(state), "--port", str(port)]
     variables = {"ORBITA_TOKEN", "ORBITA_WORKSPACE_ROOTS", "ORBITA_MCP_SERVERS", "ORBITA_VOICE_SCRIPT",
@@ -139,15 +139,19 @@ def save_recovery(home, repo, state, port, write):
     script = "\n".join([
         "set -eu",
         f"cd -- {shlex.quote(str(repo))}",
-        'if [ "${1:-}" = "--allow-app" ]; then',
+        'if [ "${1:-}" = "--allow-app" ] || [ "${1:-}" = "--configure-only" ]; then',
         f"    {enable}",
         "    if command -v termux-reload-settings >/dev/null; then termux-reload-settings || true; fi",
         "fi",
+        '[ "${1:-}" != "--configure-only" ] || exit 0',
         *overrides,
         "exec " + shlex.join(command),
         "",
     ])
-    write(home / ".local/share/orbita-ide/recover.sh", script)
+    helper = home / ".local/share/orbita-ide/recover.sh"
+    write(helper, script)
+    if allow_app and subprocess.run(["bash", str(helper), "--configure-only"]).returncode != 0:
+        raise RuntimeError("Não foi possível ativar a recuperação automática no Termux.")
 
 
 def status_error(opener, url, token):
@@ -203,7 +207,7 @@ def private_open(path, flags):
     return fd
 
 
-def prepare(state, script, terminal):
+def prepare(state, script, terminal, allow_app):
     terminal.step(1, "Preparar o ambiente")
     repo = find_repo(state, script, terminal)
     terminal.note(f"Código em {repo}")
@@ -254,7 +258,7 @@ def prepare(state, script, terminal):
     else:
         terminal.note("Ponte ativa reaproveitada.")
 
-    save_recovery(Path.home(), repo, state, port, atomic_private_write)
+    save_recovery(Path.home(), repo, state, port, atomic_private_write, allow_app)
     payload = json.dumps({"url": url, "token": token, "api_version": VERSION}, ensure_ascii=False)
     pairing_path = state / "orbita-ide-pairing.json"
     atomic_private_write(pairing_path, payload + "\n")
@@ -273,7 +277,7 @@ def run_termux(command, **options):
         return False
 
 
-def install(script, terminal):
+def install(script, terminal, allow_app):
     os.umask(0o077)
     terminal.banner()
     state = Path(os.environ.get("ORBITA_STATE", "~/.local/share/orbita-ide/state")).expanduser().resolve()
@@ -284,7 +288,7 @@ def install(script, terminal):
         except BlockingIOError:
             with terminal.wait("Aguardando outra instalação"):
                 fcntl.flock(lock, fcntl.LOCK_EX)
-        link, token, payload, pairing_path = prepare(state, script, terminal)
+        link, token, payload, pairing_path = prepare(state, script, terminal, allow_app)
 
     terminal.step(3, "Parear com o app")
     with terminal.wait("Entregando o link ao Android"):
@@ -306,7 +310,9 @@ def install(script, terminal):
 
 
 try:
-    install(sys.argv[1], Terminal())
+    if sys.argv[2:] not in ([], ["--allow-app"]):
+        raise ValueError("Uso: bash install.sh [--allow-app]")
+    install(sys.argv[1], Terminal(), sys.argv[2:] == ["--allow-app"])
 except KeyboardInterrupt:
     print("\nInstalação interrompida.", file=sys.stderr)
     sys.exit(130)
