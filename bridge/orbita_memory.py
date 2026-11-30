@@ -72,21 +72,21 @@ def memory_tool_definitions():
         "type": "function",
         "name": "memory_organize",
         "description": (
-            "Reorganiza a memória da Órbita sob demanda usando o Gemini Flash para analisar os turnos recentes "
-            "da conversa, extrair fatos/preferências/episódios/entidades, substituir memórias antigas "
-            "desatualizadas, consolidar duplicatas e tecer conexões sinápticas. Use quando o usuário pedir "
-            "para organizar ou reorganizar sua mente/memórias."
+            "Reorganizes Órbita memory on demand using Gemini Flash to analyze recent turns "
+            "from the conversation, extract facts/preferences/episodes/entities, replace old memories "
+            "outdated, consolidate duplicates and weave synaptic connections. Use when the user asks "
+            "to organize or reorganize your mind/memories."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "focus_hint": {
                     "type": "string",
-                    "description": "Instrução ou foco opcional do que priorizar na organização.",
+                    "description": "Optional instruction or focus than to prioritize in the organization.",
                 },
                 "consolidate": {
                     "type": "boolean",
-                    "description": "Se true (padrão), também executa consolidação e reflexão sináptica.",
+                    "description": "If true (default), also performs synaptic consolidation and reflection.",
                 },
             },
         },
@@ -115,7 +115,7 @@ class OrbitMemory:
                 target.replace(self.path("chat"))
             except (OSError, sqlite3.Error):
                 target.unlink(missing_ok=True)
-                self.error = "Não foi possível importar o banco pessoal do Termux."
+                self.error = "Unable to import personal database from Termux."
 
     def close(self):
         self.pool.shutdown(wait=True, cancel_futures=False)
@@ -144,14 +144,14 @@ class OrbitMemory:
     def request(server, method, params=None):
         answer = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})
         if "error" in answer:
-            raise ValueError("A Órbita Memory recusou a operação.")
+            raise ValueError("Órbita Memory refused the operation.")
         return answer["result"]
 
     @classmethod
     def call(cls, server, name, args):
         result = cls.request(server, "tools/call", {"name": name, "arguments": args})
         if result.get("isError"):
-            raise ValueError("A ferramenta Órbita Memory recusou a operação.")
+            raise ValueError("Órbita Memory tool refused the operation.")
         raw_text = result["content"][0]["text"]
         try:
             return json.loads(raw_text)
@@ -236,9 +236,9 @@ class OrbitMemory:
             extra_sections = []
             if focus and focus.get("topic"):
                 rationale = f" ({focus['rationale']})" if focus.get("rationale") else ""
-                extra_sections.append(f"### [FOCO COGNITIVO ATIVO]\n- 🎯 {focus['topic']}{rationale}")
+                extra_sections.append(f"### [ACTIVE COGNITIVE FOCUS]\n- 🎯 {focus['topic']}{rationale}")
             if working:
-                wm_lines = ["### [MEMÓRIA DE TRABALHO (CURTO PRAZO)]"]
+                wm_lines = ["### [WORKING MEMORY (SHORT TERM)]"]
                 for item in working:
                     wm_lines.append(f"- [P{item.get('priority', 5)}] {str(item.get('content', ''))[:400]}")
                 extra_sections.append("\n".join(wm_lines))
@@ -252,7 +252,7 @@ class OrbitMemory:
         """Buffer recent turns in memory without making background LLM calls."""
         if store.is_retired(job["id"]):
             return
-        user_text = job["input"].split("\n\nConteúdo do arquivo:", 1)[0].strip()
+        user_text = job["input"].split("\n\nFile contents:", 1)[0].strip()
         if not user_text and not assistant_text:
             return
         with self.lock:
@@ -273,15 +273,15 @@ class OrbitMemory:
 
         transcript_parts = []
         for idx, turn in enumerate(turns, 1):
-            transcript_parts.append(f"[Turno {idx}] Usuário: {turn['user_text']}")
+            transcript_parts.append(f"[Turn {idx}] User: {turn['user_text']}")
             if turn.get("assistant_text"):
-                transcript_parts.append(f"[Turno {idx}] Órbita: {turn['assistant_text']}")
+                transcript_parts.append(f"[Turn {idx}] Órbita: {turn['assistant_text']}")
         if focus_hint:
-            transcript_parts.append(f"[Foco solicitado]: {str(focus_hint)[:1000]}")
+            transcript_parts.append(f"[Requested focus]: {str(focus_hint)[:1000]}")
         if not transcript_parts:
-            user_text = job["input"].split("\n\nConteúdo do arquivo:", 1)[0].strip()
+            user_text = job["input"].split("\n\nFile contents:", 1)[0].strip()
             if user_text:
-                transcript_parts.append(f"[Pedido atual]: {user_text[:3000]}")
+                transcript_parts.append(f"[Current request]: {user_text[:3000]}")
 
         conversation_blob = "\n".join(transcript_parts)
         flash_sel = pick_flash_model(provider, selected) if provider and selected else None
@@ -416,20 +416,20 @@ class OrbitMemory:
             if action == "edit":
                 content = payload.get("content")
                 if not isinstance(content, str) or not content.strip() or len(content) > 2000:
-                    raise ValueError("Informe uma memória de até 2.000 caracteres.")
+                    raise ValueError("Enter a memory of up to 2,000 characters.")
                 return {"updated": server.engine.update_memory(identifier, content=content)}
             if action == "delete":
                 return {"deleted": server.engine.forget_memory(identifier, hard_delete=True)}
-        raise KeyError("Ação de memória desconhecida.")
+        raise KeyError("Unknown memory action.")
 
     def model_call(self, scope, job, name, args, retired):
         if name not in MODEL_MEMORY_TOOLS:
-            raise PermissionError("Ferramenta de memória indisponível.")
+            raise PermissionError("Memory tool unavailable.")
         args = dict(args or {})
         if name == "memory_store":
             text = args.get("content")
             if not isinstance(text, str) or not text.strip() or len(text) > 2000:
-                raise ValueError("Informe um fato de até 2.000 caracteres.")
+                raise ValueError("Enter a fact of up to 2,000 characters.")
             meta = dict(args.get("metadata") or {}) if isinstance(args.get("metadata"), dict) else {}
             meta["orbita_job"] = job["id"]
             args["content"] = text
@@ -450,7 +450,7 @@ class OrbitMemory:
         if (not isinstance(command, str) or not shutil.which(command) or not isinstance(parameters, list)
                 or not all(isinstance(item, str) for item in parameters) or not isinstance(allow, list)
                 or (tool and tool not in allow)):
-            raise PermissionError("Servidor ou ferramenta fora da configuração MCP.")
+            raise PermissionError("Server or tool outside of configuration MCP.")
         requests = [
             {"id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {},
                                                         "clientInfo": {"name": "Órbita", "version": "1"}}},
@@ -463,7 +463,7 @@ class OrbitMemory:
         configured_env = config.get("env", {})
         if not isinstance(configured_env, dict) or not all(isinstance(k, str) and isinstance(v, str)
                                                            for k, v in configured_env.items()):
-            raise ValueError("As variáveis MCP precisam ser strings.")
+            raise ValueError("MCP variables must be strings.")
         environment = {key: value for key, value in os.environ.items() if not key.startswith(("ORBITA_", "ORBITA_MEMORY_"))}
         result = call_stdio([command, *parameters], requests, environment={**environment, **configured_env})
         if not tool:

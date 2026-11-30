@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """
 Lifecycle Hook Adapter for Órbita IDE Long-Term Memory.
-Inclui sistema de âncora temporal, carimbos de data/hora relativos e absolutos,
-e eliminação total de confusões cronológicas.
+Adds absolute and relative timestamps to recalled memories.
 """
 
 import json
@@ -25,19 +24,13 @@ except ImportError:
     from engine import OrbitaMemoryEngine
 
 
-DIAS_SEMANA = {
-    0: "Segunda-feira", 1: "Terça-feira", 2: "Quarta-feira", 3: "Quinta-feira",
-    4: "Sexta-feira", 5: "Sábado", 6: "Domingo"
-}
-
-MESES = {
-    1: "Janeiro", 2: "Fevereiro", 3: "Março", 4: "Abril", 5: "Maio", 6: "Junho",
-    7: "Julho", 8: "Agosto", 9: "Setembro", 10: "Outubro", 11: "Novembro", 12: "Dezembro"
-}
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+MONTHS = ("January", "February", "March", "April", "May", "June",
+          "July", "August", "September", "October", "November", "December")
 
 
 def clean_user_text(raw_text: str) -> str:
-    """Limpa tags internas como <USER_REQUEST>, <ADDITIONAL_METADATA>, etc."""
+    """Remove internal tags such as <USER_REQUEST> and <ADDITIONAL_METADATA>."""
     if not raw_text:
         return ""
     match = re.search(r'<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>', raw_text, re.DOTALL | re.IGNORECASE)
@@ -56,7 +49,7 @@ def clean_user_text(raw_text: str) -> str:
 
 
 def extract_query_text(payload: Dict[str, Any]) -> str:
-    """Extrai com 100% de precisão a mensagem que o usuário acabou de digitar."""
+    """Extracts the message the user just typed with 100% accuracy."""
     for field in ("lastUserInput", "userPrompt", "prompt", "query", "user_prompt", "last_message"):
         val = payload.get(field)
         if val and isinstance(val, str) and val.strip():
@@ -97,9 +90,9 @@ def extract_query_text(payload: Dict[str, Any]) -> str:
 
 
 def format_relative_time(created_at_str: str, now_utc: datetime) -> str:
-    """Calcula a estampa temporal humana relativa e absoluta."""
+    """Format an absolute timestamp with its relative age."""
     if not created_at_str:
-        return "data n/d"
+        return "date unavailable"
     
     dt = None
     clean_ts = created_at_str.split(".")[0].replace("T", " ").replace("Z", "")
@@ -114,23 +107,23 @@ def format_relative_time(created_at_str: str, now_utc: datetime) -> str:
         return str(created_at_str)
 
     delta = (now_utc.replace(tzinfo=None) - dt).total_seconds()
-    abs_date = dt.strftime("%d/%m/%Y %H:%M")
+    abs_date = dt.strftime("%Y-%m-%d %H:%M")
     
     if delta < 0:
-        return f"{abs_date} • agora mesmo"
+        return f"{abs_date} • right now"
     elif delta < 60:
-        return f"{abs_date} • há {int(delta)}s"
+        return f"{abs_date} • {int(delta)}s ago"
     elif delta < 3600:
         mins = int(delta // 60)
-        return f"{abs_date} • há {mins} min"
+        return f"{abs_date} • {mins} min ago"
     elif delta < 86400:
         hours = int(delta // 3600)
-        return f"{abs_date} • há {hours}h"
+        return f"{abs_date} • {hours}h ago"
     elif delta < 172800:
-        return f"{abs_date} • ontem"
+        return f"{abs_date} • yesterday"
     else:
         days = int(delta // 86400)
-        return f"{abs_date} • há {days} dias"
+        return f"{abs_date} • {days} days ago"
 
 
 def format_memory_injection(
@@ -140,26 +133,28 @@ def format_memory_injection(
     emotional_state: Optional[Dict[str, Any]] = None,
     emotional_engine: Optional[Any] = None,
 ) -> str:
-    """Formata as memórias com âncora cronológica precisa, biologia sintética e sonhos noturnos."""
+    """Formats memories with accurate chronological anchor, cognitive state and recent insights."""
     sections = []
     
     now_utc = datetime.now(timezone.utc)
     now_brt = now_utc - timedelta(hours=3)
     
-    dia_nome = DIAS_SEMANA.get(now_brt.weekday(), "Hoje")
-    mes_nome = MESES.get(now_brt.month, "")
-    
-    data_br_str = f"{dia_nome}, {now_brt.day} de {mes_nome} de {now_brt.year} às {now_brt.strftime('%H:%M:%S')} (Horário de Brasília) | {now_utc.strftime('%H:%M:%S')} UTC"
-    
+    weekday = WEEKDAYS[now_brt.weekday()]
+    month = MONTHS[now_brt.month - 1]
+    current_time = (
+        f"{weekday}, {month} {now_brt.day}, {now_brt.year} at {now_brt:%H:%M:%S} "
+        f"(Brasília time) | {now_utc:%H:%M:%S} UTC"
+    )
+
     temporal_anchor = [
-        "### [ÂNCORA TEMPORAL DO PRESENTE]",
-        f"- ⏰ Momento Atual do Sistema: **{data_br_str}**"
+        "### [PRESENT TEMPORAL ANCHOR]",
+        f"- ⏰ Current System Moment: **{current_time}**"
     ]
     sections.append("\n".join(temporal_anchor))
 
     
     if recalled_memories:
-        lines = ["### [MEMÓRIAS ESPECÍFICAS ATIVADAS PELO ASSUNTO]"]
+        lines = ["### [SPECIFIC MEMORIES ACTIVATED BY SUBJECT]"]
         seen_ids = set()
         for m in recalled_memories:
             m_id = m.get("id") or m.get("uuid")
@@ -172,20 +167,20 @@ def format_memory_injection(
             time_tag = format_relative_time(created_at, now_utc)
             
             conf = int(float(m.get("confidence", 1.0)) * 100)
-            conf_str = f" [Confiança: {conf}%]" if conf < 100 else ""
+            conf_str = f" [Trust: {conf}%]" if conf < 100 else ""
             line = f"- [{cat}] 🕒 ({time_tag}){conf_str}: {content}"
             
-            # Se substituiu preferências anteriores, exibe a evolução histórica explícita
+            # If you replaced previous preferences, display the explicit historical evolution
             history = m.get("superseded_history", [])
             if history:
                 prev_texts = [f"'{h.get('content', '').strip()}'" for h in history if h.get('content')]
                 if prev_texts:
-                    line += f" ➔ [Evolução Histórica: Substituiu preferência anterior: {'; '.join(prev_texts)}]"
+                    line += f" ➔ [Historical Evolution: Replaced previous preference: {'; '.join(prev_texts)}]"
             lines.append(line)
         sections.append("\n".join(lines))
 
     if background_memories:
-        lines = ["### [PREFERÊNCIAS & CONTEXTO PERMANENTE - ÓRBITA]"]
+        lines = ["### [PREFERENCES & PERMANENT CONTEXT - ORBIT]"]
         for m in background_memories:
             cat = str(m.get("category", "preference")).upper()
             content = str(m.get("content", "")).strip()
@@ -221,12 +216,12 @@ def run_hook() -> None:
     try:
         engine = OrbitaMemoryEngine(db_path)
         
-        # 1. Se identificou o que o usuário falou, busca memórias relevantes com time-awareness
+        # 1. If you identify what the user said, search for relevant memories with time-awareness
         if query:
             recalled_memories = engine.recall(query=query, limit=5, threshold=0.0)
 
 
-        # 2. Traz 2 preferências essenciais
+        # 2. Brings 2 essential preferences
         background_memories = engine.list_memories(limit=2, category="preference")
 
         

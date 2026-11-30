@@ -13,7 +13,7 @@ if [ ! -x "$AAPT2" ] && command -v aapt2 >/dev/null 2>&1; then
 fi
 for required in "$SDK/platforms/android-35/android.jar" "$ECJ" "$AAPT2" "$BT/lib/d8.jar" "$BT/lib/apksigner.jar"; do
  if [ ! -f "$required" ]; then
-  echo "Dependência ausente: $required" >&2
+  echo "Missing dependency: $required" >&2
   exit 1
  fi
 done

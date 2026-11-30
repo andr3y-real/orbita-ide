@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -100,7 +102,7 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         if (android.os.Build.VERSION.SDK_INT >= 26) {
             android.app.NotificationChannel channel = new android.app.NotificationChannel(
                     channelId, "Órbita IDE · Avisos", android.app.NotificationManager.IMPORTANCE_HIGH);
-            channel.setDescription("Notificações e conclusões da Órbita IDE");
+            channel.setDescription(localized(R.string.orbita_ide_notifications_and_completed_tasks));
             nm.createNotificationChannel(channel);
         }
         Intent open = new Intent(activity, MainActivity.class);
@@ -167,7 +169,7 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
                 return;
             case "accounts": content = accounts.open(); break;
             default:
-                activity.toast("Esta atividade não tem uma tela para abrir.");
+                activity.toast(localized(R.string.this_activity_does_not_have_a_screen));
                 return;
         }
         FrameLayout panel = new FrameLayout(activity);
@@ -215,7 +217,7 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         if (destroyed || text == null || text.trim().isEmpty()) return;
         final int request = ++playRequest;
         releasePlayer();
-        activity.toast("Preparando áudio…");
+        activity.toast(localized(R.string.preparing_audio));
         bridge.audio(text, new OrbitAssistantBridge.AudioReply() {
             @Override public void success(File audio) {
                 if (destroyed || playRequest != request) {
@@ -235,7 +237,7 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
     @Override public void stopVoice() {
         playRequest++;
         releasePlayer();
-        activity.toast("Áudio interrompido.");
+        activity.toast(localized(R.string.audio_interrupted));
     }
 
     private void playAudio(File audio) {
@@ -250,13 +252,13 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
             player.setOnCompletionListener(ignored -> releasePlayer());
             player.setOnErrorListener((ignored, what, extra) -> {
                 releasePlayer();
-                activity.toast("O Android não conseguiu reproduzir o áudio.");
+                activity.toast(localized(R.string.android_was_unable_to_play_audio));
                 return true;
             });
             player.prepareAsync();
         } catch (RuntimeException | IOException error) {
             releasePlayer();
-            activity.toast("O Android não conseguiu abrir o áudio.");
+            activity.toast(localized(R.string.android_was_unable_to_open_audio));
         }
     }
 
@@ -273,15 +275,18 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
     }
 
     @Override public void dictate(Consumer<String> listener) {
+        java.util.Locale deviceLocale = activity.getResources().getConfiguration().getLocales().get(0);
+        java.util.Locale speechLocale = "pt".equals(deviceLocale.getLanguage()) ? deviceLocale : java.util.Locale.US;
         Intent recognize = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE,
+                        speechLocale.toLanguageTag());
         try {
             dictation = listener;
             activity.startActivityForResult(recognize, DICTATION);
         } catch (ActivityNotFoundException error) {
             dictation = null;
-            activity.toast("O serviço de reconhecimento de voz está indisponível.");
+            activity.toast(localized(R.string.the_voice_recognition_service_is_unavailable));
         }
     }
 
@@ -313,12 +318,12 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
                 if (pair.has("url")) {
                     android.net.Uri uri = android.net.Uri.parse(pair.getString("url"));
                     if (!"http".equals(uri.getScheme()) || !"127.0.0.1".equals(uri.getHost()) || uri.getPort() < 1)
-                        throw new JSONException("Endereço fora do dispositivo");
+                        throw new JSONException(localized(R.string.address_outside_the_device));
                     port = uri.getPort();
                 }
                 pair(port, pair.getString("token"), null);
             } catch (IOException | JSONException | SecurityException error) {
-                activity.toast("O arquivo de conexão é inválido ou não pôde ser aberto.");
+                activity.toast(localized(R.string.the_connection_file_is_invalid_or_could));
             }
         }
         return true;
@@ -328,7 +333,7 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         OrbitAssistantViewVisual design = screens.ui;
         OrbitAssistantViewVisual.Backdrop frame = screens.backdrop();
         LinearLayout outer = screens.columnOver(frame);
-        design.add(outer, screens.top("Configurações da Órbita IDE", "", true,
+        design.add(outer, screens.top(localized(R.string.orbita_ide_settings), "", true,
                 () -> navigate("assistant"), null, null), -1, 52);
         ScrollView scroller = design.scroll();
         LinearLayout body = design.column();
@@ -336,46 +341,46 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         scroller.addView(body);
         design.flex(outer, scroller);
 
-        LinearLayout connection = settingsCard("Conexão com a ponte local");
+        LinearLayout connection = settingsCard(localized(R.string.connection_to_local_bridge));
         design.add(body, connection, -1, -2);
-        TextView status = design.text(bridge.configured() ? "Conexão salva" : "Aguardando conexão com o Termux",
+        TextView status = design.text(bridge.configured() ? localized(R.string.connection_saved) : localized(R.string.waiting_for_connection_to_termux),
                 13, OrbitAssistantViewVisual.MUTED);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         design.add(connection, status, -1, 34);
-        EditText port = design.field("Porta local", Integer.toString(bridge.port()), false);
+        EditText port = design.field(localized(R.string.ui_local_port), Integer.toString(bridge.port()), false);
         port.setInputType(InputType.TYPE_CLASS_NUMBER);
-        EditText token = design.field("Token da ponte", "", false);
+        EditText token = design.field(localized(R.string.bridge_token), "", false);
         token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         design.add(connection, port, -1, -2);
         design.gap(connection, 7);
         design.add(connection, token, -1, -2);
-        settingsAction(connection, "Conectar", () -> {
+        settingsAction(connection, localized(R.string.connect), () -> {
             int number;
             try { number = Integer.parseInt(port.getText().toString().trim()); }
             catch (NumberFormatException error) { number = -1; }
             if (number < 1 || number > 65535) {
-                port.setError("Use uma porta de 1 a 65535.");
+                port.setError(localized(R.string.use_a_port_from_1_to_65535));
                 port.requestFocus();
                 return;
             }
             String credential = token.getText().toString().trim();
             if (credential.isEmpty()) {
-                token.setError("Informe o token da ponte.");
+                token.setError(localized(R.string.enter_the_bridge_token));
                 token.requestFocus();
                 return;
             }
             pair(number, credential, status);
         });
-        settingsAction(connection, "Importar arquivo de conexão", () -> {
+        settingsAction(connection, localized(R.string.import_connection_file), () -> {
             Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);
             try { activity.startActivityForResult(picker, PAIR_DOCUMENT); }
-            catch (ActivityNotFoundException error) { activity.toast("O seletor de arquivos está indisponível."); }
+            catch (ActivityNotFoundException error) { activity.toast(localized(R.string.the_file_chooser_is_unavailable)); }
         });
-        settingsAction(connection, "Reabrir configuração inicial", activity::openOnboarding);
-        settingsAction(connection, "Contas e modelos", () -> navigate("accounts"));
-        settingsAction(connection, "Memória (Órbita Memory)", screens::openMemorySettings);
-        settingsAction(connection, "Verificar conexão", () -> {
-            status.setText("Verificando…");
+        settingsAction(connection, localized(R.string.reopen_initial_configuration), activity::openOnboarding);
+        settingsAction(connection, localized(R.string.accounts_and_models), () -> navigate("accounts"));
+        settingsAction(connection, localized(R.string.memory_orbita_memory), screens::openMemorySettings);
+        settingsAction(connection, localized(R.string.check_connection), () -> {
+            status.setText(localized(R.string.ui_checking));
             bridge.request("status", new JSONObject(), new OrbitAssistantBridge.Reply() {
                 @Override public void success(JSONObject value) { status.setText(statusLabel(value)); }
                 @Override public void failure(String message) { status.setText(message); }
@@ -383,15 +388,15 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         });
 
         design.gap(body, 12);
-        LinearLayout agentPermissions = settingsCard("Aprovações do agente");
+        LinearLayout agentPermissions = settingsCard(localized(R.string.agent_approvals));
         design.add(body, agentPermissions, -1, -2);
-        android.widget.Switch automatic = settingsSwitch("Aprovação automática", false);
+        android.widget.Switch automatic = settingsSwitch(localized(R.string.automatic_approval), false);
         automatic.setEnabled(false);
         design.add(agentPermissions, automatic, -1, -2);
-        TextView modeStatus = design.text("Carregando preferência…", 12, OrbitAssistantViewVisual.MUTED);
+        TextView modeStatus = design.text(localized(R.string.loading_preference), 12, OrbitAssistantViewVisual.MUTED);
         design.add(agentPermissions, modeStatus, -1, -2);
-        String modeDescription = "Aprova automaticamente as ações permitidas no chat e nos subagentes. "
-                + "A configuração fica salva na ponte.";
+        String modeDescription = localized(R.string.automatically_approves_actions_allowed_in_chat_and)
+                + localized(R.string.the_configuration_is_saved_in_the_bridge);
         screens.request("chat.settings", new JSONObject(), result -> {
             automatic.setChecked(result.optBoolean("auto_approve"));
             automatic.setEnabled(true);
@@ -442,7 +447,7 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
     }
 
     private void pair(int port, String token, TextView status) {
-        if (status != null) status.setText("Conectando…");
+        if (status != null) status.setText(localized(R.string.ui_connecting));
         bridge.pair(port, token, new OrbitAssistantBridge.Reply() {
             @Override public void success(JSONObject value) {
                 if (status != null) status.setText(statusLabel(value));
@@ -457,6 +462,6 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
 
     private static String statusLabel(JSONObject value) {
         String model = value.optString("model");
-        return "Ponte conectada" + (model.isEmpty() ? "" : " · " + model);
+        return localized(R.string.connected_bridge) + (model.isEmpty() ? "" : " · " + model);
     }
 }

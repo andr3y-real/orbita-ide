@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.app.Dialog;
 import android.content.DialogInterface;
 import android.content.res.ColorStateList;
@@ -163,7 +165,7 @@ final class OrbitAssistantSheet extends Dialog {
             heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
             ui.flex(header, heading);
             View dismiss = ui.icon("close", 14, TEXT);
-            dismiss.setContentDescription("Fechar");
+            dismiss.setContentDescription(localized(R.string.close));
             ui.materialAction(dismiss, 17, sheet::dismiss);
             ui.add(header, dismiss, 34, 34);
             ui.add(panel, header, MATCH, WRAP);

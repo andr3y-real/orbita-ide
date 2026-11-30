@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.app.AlertDialog;
 import android.graphics.Typeface;
 import android.graphics.drawable.ClipDrawable;
@@ -42,19 +44,19 @@ final class OrbitAssistantViewWork {
     }
 
     public View projects() {
-        Page page = new Page("Projetos", "Seus projetos em andamento e recentes.", () -> searchProjects());
+        Page page = new Page(localized(R.string.projects), localized(R.string.your_ongoing_and_recent_projects), () -> searchProjects());
         projectList(page);
         return page.shell;
     }
 
     public View workspace() {
-        Page page = new Page("Workspace", "Seu ambiente de trabalho integrado.", () -> workspaceSearch());
+        Page page = new Page("Workspace", localized(R.string.your_integrated_work_environment), () -> workspaceSearch());
         workspaceOverview(page);
         return page.shell;
     }
 
     public View files() {
-        Page page = new Page("Arquivos", "Seus arquivos, organizados pela Órbita.", () -> searchFiles());
+        Page page = new Page(localized(R.string.files_2), localized(R.string.your_files_organized_by_orbita), () -> searchFiles());
         browse(page, filePath);
         return page.shell;
     }
@@ -76,9 +78,9 @@ final class OrbitAssistantViewWork {
             Page page = active;
             if (page != null) {
                 page.push(() -> workspaceOverview(page));
-                page.heading("Terminal da execução", "");
+                page.heading(localized(R.string.execution_terminal), "");
                 page.load("workspace.terminal.poll", json("id", event.optString("id")), result ->
-                        terminal(page, object(result, "process"), json("name", "Terminal da execução")));
+                        terminal(page, object(result, "process"), json("name", localized(R.string.execution_terminal))));
             }
             return true;
         }
@@ -107,7 +109,7 @@ final class OrbitAssistantViewWork {
 
     private void searchProjects() {
         Page page = active;
-        if (page != null) ui.ask("Pesquisar projetos", "Nome ou categoria", "", false, input -> projects(page, input));
+        if (page != null) ui.ask(localized(R.string.search_projects), localized(R.string.name_or_category), "", false, input -> projects(page, input));
     }
 
     private void projectList(Page page) {
@@ -115,11 +117,11 @@ final class OrbitAssistantViewWork {
     }
 
     private void projects(Page page, String query) {
-        page.heading("Projetos", "Seus projetos em andamento e recentes.");
-        page.footer("Novo projeto", () -> projectForm(page, null));
+        page.heading(localized(R.string.projects), localized(R.string.your_ongoing_and_recent_projects));
+        page.footer(localized(R.string.new_project), () -> projectForm(page, null));
         page.load("projects.list", json(), result -> {
             JSONArray items = array(result, "items");
-            ui.add(page.content, filters(new String[]{"Todos", "Em andamento", "Concluídos"}, projectFilter, index -> {
+            ui.add(page.content, filters(new String[]{localized(R.string.ui_all), localized(R.string.in_progress), localized(R.string.completed_3)}, projectFilter, index -> {
                 projectFilter = index;
                 projects(page, query);
             }), MATCH, 45);
@@ -137,21 +139,21 @@ final class OrbitAssistantViewWork {
                 ui.gap(page.content, 6);
                 count++;
             }
-            if (count == 0) page.empty(query.isEmpty() ? "Nenhum projeto nessa categoria." : "Nenhum projeto encontrado.");
-            ui.add(page.content, ui.button("Projetos arquivados", () -> archivedProjects(page, items)), MATCH, 42);
+            if (count == 0) page.empty(query.isEmpty() ? localized(R.string.no_projects_in_this_category) : localized(R.string.no_projects_found));
+            ui.add(page.content, ui.button(localized(R.string.archived_projects), () -> archivedProjects(page, items)), MATCH, 42);
         });
     }
 
     private void archivedProjects(Page page, JSONArray items) {
         page.push(() -> projectList(page));
-        page.heading("Projetos arquivados", "Os projetos permanecem disponíveis para restauração.");
+        page.heading(localized(R.string.archived_projects), localized(R.string.blueprints_remain_available_for_restoration));
         page.noFooter();
         int count = 0;
         for (int i = 0; i < items.length(); i++) {
             JSONObject project = items.optJSONObject(i);
             if (project == null || !project.optBoolean("archived")) continue;
             ui.add(page.content, ui.tile("box", project.optString("title"), project.optString("category"), "", LILAC,
-                    () -> ui.confirm("Restaurar projeto", "Este projeto voltará para a lista principal.", "Restaurar",
+                    () -> ui.confirm(localized(R.string.restore_project), localized(R.string.this_project_will_return_to_the_main), localized(R.string.ui_restore),
                             () -> owner.request("projects.archive", json("id", project.optString("id"), "archived", false), answer -> {
                                 page.previous.clear();
                                 projectList(page);
@@ -159,12 +161,12 @@ final class OrbitAssistantViewWork {
             ui.gap(page.content, 6);
             count++;
         }
-        if (count == 0) page.empty("Nenhum projeto arquivado.");
+        if (count == 0) page.empty(localized(R.string.no_projects_archived));
     }
 
     private View projectTile(Page page, JSONObject project, int progress) {
         String id = project.optString("id");
-        String title = project.optString("title", "Projeto");
+        String title = project.optString("title", localized(R.string.project));
         String category = project.optString("category");
         LinearLayout tile = ui.row();
         ui.padding(tile, 6, 6);
@@ -190,7 +192,7 @@ final class OrbitAssistantViewWork {
         ui.add(copy, meta, MATCH, WRAP);
         ui.gap(copy, 7);
         if (progress >= 100) {
-            ui.add(copy, ui.text("✓ Concluído", 10, GREEN), MATCH, WRAP);
+            ui.add(copy, ui.text(localized(R.string.completed_2), 10, GREEN), MATCH, WRAP);
         } else {
             LinearLayout progressRow = ui.row();
             progressRow.addView(progress(progress), new LinearLayout.LayoutParams(0, ui.dp(4), 1));
@@ -201,7 +203,7 @@ final class OrbitAssistantViewWork {
             ui.add(copy, progressRow, MATCH, WRAP);
         }
         ui.flex(tile, copy);
-        ui.add(tile, ui.iconButton("dots", "Opções de " + title, 14, () -> projectActions(page, project)), 30, 48);
+        ui.add(tile, ui.iconButton("dots", localized(R.string.options) + title, 14, () -> projectActions(page, project)), 30, 48);
         return tile;
     }
 
@@ -209,7 +211,7 @@ final class OrbitAssistantViewWork {
         String type = category.toLowerCase(Locale.ROOT);
         if (type.contains("jogo")) return "play";
         if (type.contains("livro") || type.contains("escrit")) return "notes";
-        if (type.contains("vídeo") || type.contains("video")) return "camera";
+        if (type.contains(localized(R.string.video)) || type.contains("video")) return "camera";
         return "code";
     }
 
@@ -223,7 +225,7 @@ final class OrbitAssistantViewWork {
 
     private void showProject(Page page, JSONObject project) {
         String id = project.optString("id");
-        String title = project.optString("title", "Projeto");
+        String title = project.optString("title", localized(R.string.project));
         String meta = project.optString("category");
         if (project.optLong("updated_at") > 0) meta += "  ·  Atividade " + ui.ago(project.optLong("updated_at"));
         page.heading(title, meta);
@@ -231,7 +233,7 @@ final class OrbitAssistantViewWork {
 
         LinearLayout card = ui.boxed(13);
         LinearLayout progressRow = ui.row();
-        ui.flex(progressRow, ui.title("Progresso estimado", 13));
+        ui.flex(progressRow, ui.title(localized(R.string.estimated_progress), 13));
         int percent = percent(project.optDouble("progress"));
         ui.add(progressRow, ui.title(percent + "%", 16), WRAP, WRAP);
         ui.add(card, progressRow, MATCH, WRAP);
@@ -246,7 +248,7 @@ final class OrbitAssistantViewWork {
         }
         ui.add(page.content, card, MATCH, WRAP);
         ui.gap(page.content, 12);
-        addGrid(page.content, new String[]{"Conversar", "Arquivos", "Tarefas", "Histórico", "Memória", "Configurações"},
+        addGrid(page.content, new String[]{localized(R.string.ui_chat), localized(R.string.files_2), localized(R.string.tasks), localized(R.string.history), localized(R.string.memory), localized(R.string.settings)},
                 new String[]{"message", "folder", "check", "clock", "notes", "settings"}, index -> {
                     if (index == 0) owner.chatForProject(project);
                     else if (index == 1) openProjectWorkspace(project);
@@ -260,7 +262,7 @@ final class OrbitAssistantViewWork {
             JSONArray tasks = array(result, "items");
             if (tasks.length() == 0) return;
             ui.gap(page.content, 12);
-            page.section("Atividade recente");
+            page.section(localized(R.string.recent_activity));
             for (int i = 0; i < Math.min(tasks.length(), 3); i++) {
                 JSONObject task = tasks.optJSONObject(i);
                 if (task != null) addTaskTile(page, project, task);
@@ -269,12 +271,12 @@ final class OrbitAssistantViewWork {
     }
 
     private void projectActions(Page page, JSONObject project) {
-        ui.choose(project.optString("title", "Projeto"),
-                new String[]{"Editar projeto", "Permissões de autonomia", "Arquivar"}, index -> {
+        ui.choose(project.optString("title", localized(R.string.project)),
+                new String[]{localized(R.string.edit_project), localized(R.string.autonomy_permissions), localized(R.string.ui_archive)}, index -> {
                     if (index == 0) projectForm(page, project);
                     else if (index == 1) projectPermissions(page, project);
-                    else ui.confirm("Arquivar projeto", "O projeto sairá da lista principal e poderá ser restaurado depois.",
-                            "Arquivar", () -> owner.request("projects.archive", json("id", project.optString("id"), "archived", true), result -> {
+                    else ui.confirm(localized(R.string.archive_project), localized(R.string.the_project_will_be_removed_from_the),
+                            localized(R.string.ui_archive), () -> owner.request("projects.archive", json("id", project.optString("id"), "archived", true), result -> {
                                 page.previous.clear();
                                 projectList(page);
                             }));
@@ -284,44 +286,44 @@ final class OrbitAssistantViewWork {
     private void projectForm(Page page, JSONObject project) {
         boolean editing = project != null;
         JSONObject initial = editing ? project : json();
-        EditText title = ui.field("Ex. Meu projeto", initial.optString("title"), false);
-        EditText category = ui.field("Ex. Jogo, vídeo ou estudo", initial.optString("category"), false);
-        EditText notes = ui.field("O que você quer fazer neste projeto?", initial.optString("notes"), true);
-        EditText progress = ui.field("Progresso de 0 a 100", String.valueOf(percent(initial.optDouble("progress"))), false);
+        EditText title = ui.field(localized(R.string.ex_my_project), initial.optString("title"), false);
+        EditText category = ui.field(localized(R.string.ex_game_video_or_study), initial.optString("category"), false);
+        EditText notes = ui.field(localized(R.string.what_do_you_want_to_do_in), initial.optString("notes"), true);
+        EditText progress = ui.field(localized(R.string.progress_from_0_to_100), String.valueOf(percent(initial.optDouble("progress"))), false);
         progress.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        EditText root = ui.field("Escolher ambiente", initial.optString("root"), false);
+        EditText root = ui.field(localized(R.string.choose_environment), initial.optString("root"), false);
         root.setCompoundDrawablesWithIntrinsicBounds(null, null, ui.icon("chevron", 14, MUTED).getDrawable(), null);
         root.setCompoundDrawablePadding(ui.dp(8));
         root.setFocusable(false);
         root.setClickable(true);
-        root.setOnClickListener(view -> ui.choose("Ambiente vinculado", new String[]{"Escolher ambiente", "Remover vínculo"}, i -> {
-            if (i == 0) chooseWorkspace("Vincular ambiente", false, workspace -> root.setText(workspace.optString("id")));
+        root.setOnClickListener(view -> ui.choose(localized(R.string.ui_linked_workspace), new String[]{localized(R.string.choose_environment), localized(R.string.remove_link)}, i -> {
+            if (i == 0) chooseWorkspace(localized(R.string.link_environment), false, workspace -> root.setText(workspace.optString("id")));
             else root.setText("");
         }));
-        EditText path = ui.field("Ex. projetos/meu-projeto", initial.optString("path"), false);
+        EditText path = ui.field(localized(R.string.e_g_projects_my_project), initial.optString("path"), false);
         LinearLayout form = form(
-                projectField("Nome do projeto", title),
-                projectField("Categoria", category),
-                projectField("Objetivos e detalhes", notes),
-                projectField("Progresso (%)", progress),
-                projectField("Ambiente vinculado", root),
-                projectField("Subpasta", path));
+                projectField(localized(R.string.project_name), title),
+                projectField(localized(R.string.ui_category), category),
+                projectField(localized(R.string.ui_goals_and_details), notes),
+                projectField(localized(R.string.ui_progress), progress),
+                projectField(localized(R.string.ui_linked_workspace), root),
+                projectField(localized(R.string.ui_subfolder), path));
         TextView saveError = ui.text("", 13, ROSE);
         saveError.setVisibility(View.GONE);
         saveError.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         ui.add(form, saveError, MATCH, WRAP);
-        OrbitAssistantSheet dialog = editorDialog(editing ? "Editar projeto" : "Novo projeto", form, "Salvar");
+        OrbitAssistantSheet dialog = editorDialog(editing ? localized(R.string.edit_project) : localized(R.string.new_project), form, localized(R.string.save));
         dialog.setOnShowListener(shown -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             if (fieldEmpty(title)) return;
             int number = parseInt(progress.getText().toString(), -1);
             if (number < 0 || number > 100) {
-                progress.setError("Use um número de 0 a 100");
+                progress.setError(localized(R.string.use_a_number_from_0_to_100));
                 return;
             }
             String subfolder = string(path);
             if (subfolder.startsWith("/") || subfolder.contains("\\")
                     || java.util.Arrays.asList(subfolder.split("/")).contains("..")) {
-                path.setError("Escolha uma subpasta relativa ao ambiente.");
+                path.setError(localized(R.string.choose_a_subfolder_relative_to_the_environment));
                 path.requestFocus();
                 return;
             }
@@ -330,7 +332,7 @@ final class OrbitAssistantViewWork {
             if (editing) put(payload, "id", initial.optString("id"));
             android.widget.Button saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             saveButton.setEnabled(false);
-            saveButton.setText("Salvando…");
+            saveButton.setText(localized(R.string.ui_saving));
             saveError.setVisibility(View.GONE);
             owner.request(editing ? "projects.update" : "projects.create", payload, result -> {
                 dialog.dismiss();
@@ -341,7 +343,7 @@ final class OrbitAssistantViewWork {
                 } else projectList(page);
             }, error -> {
                 saveButton.setEnabled(true);
-                saveButton.setText("Salvar");
+                saveButton.setText(localized(R.string.save));
                 saveError.setText(error);
                 saveError.setVisibility(View.VISIBLE);
                 saveError.post(() -> saveError.requestRectangleOnScreen(
@@ -363,9 +365,9 @@ final class OrbitAssistantViewWork {
     }
 
     private void projectPermissions(Page page, JSONObject project) {
-        String[] labels = {"Observador", "Colaborativo", "Autônomo"};
+        String[] labels = {localized(R.string.ui_observer), localized(R.string.ui_collaborative), localized(R.string.autonomous)};
         String[] values = {"observer", "collaborative", "autonomous"};
-        ui.choose("Permissões do projeto", labels, index -> {
+        ui.choose(localized(R.string.project_permissions), labels, index -> {
             JSONObject current = project.optJSONObject("permissions");
             boolean canSend = current != null && current.optBoolean("share_workspace_results");
             String mode = values[index];
@@ -373,8 +375,8 @@ final class OrbitAssistantViewWork {
                 chooseProjectSharing(page, project, mode, new JSONArray(), canSend);
                 return;
             }
-            String[] options = {"Listar arquivos", "Ler arquivos", "Pesquisar arquivos", "Criar pastas", "Editar arquivos",
-                    "Mover arquivos", "Compilar projeto", "Executar testes"};
+            String[] options = {localized(R.string.list_files), localized(R.string.read_files), localized(R.string.search_files), localized(R.string.create_folders), localized(R.string.edit_files),
+                    localized(R.string.move_files), localized(R.string.compile_project), localized(R.string.ui_run_tests)};
             String[] actions = {"files.list", "files.read", "files.search", "files.mkdir", "files.write", "files.move",
                     "workspace.build.start", "workspace.test.start"};
             boolean[] selected = new boolean[actions.length];
@@ -382,9 +384,9 @@ final class OrbitAssistantViewWork {
             for (int i = 0; i < selected.length; i++) {
                 for (int j = 0; j < earlier.length(); j++) selected[i] |= actions[i].equals(earlier.optString(j));
             }
-            new OrbitAssistantSheet.Builder(ui).setTitle("Ações sem confirmação")
+            new OrbitAssistantSheet.Builder(ui).setTitle(localized(R.string.actions_without_confirmation))
                     .setMultiChoiceItems(options, selected, (dialog, at, checked) -> selected[at] = checked)
-                    .setNegativeButton("Cancelar", null).setPositiveButton("Continuar", (dialog, which) -> {
+                    .setNegativeButton(localized(R.string.cancel), null).setPositiveButton(localized(R.string.continue_action), (dialog, which) -> {
                         JSONArray allowed = new JSONArray();
                         for (int i = 0; i < actions.length; i++) if (selected[i]) allowed.put(actions[i]);
                         chooseProjectSharing(page, project, mode, allowed, canSend);
@@ -394,10 +396,10 @@ final class OrbitAssistantViewWork {
 
     private void chooseProjectSharing(Page page, JSONObject project, String mode, JSONArray allowed, boolean canSend) {
         android.widget.CheckBox share = new android.widget.CheckBox(owner.activity);
-        share.setText("Enviar resultados de arquivos autorizados ao modelo");
+        share.setText(localized(R.string.send_results_from_authorized_files_to_the));
         share.setChecked(canSend);
-        new OrbitAssistantSheet.Builder(ui).setTitle("Resultados do Workspace").setView(form(share))
-                .setNegativeButton("Cancelar", null).setPositiveButton("Salvar", (dialog, button) -> {
+        new OrbitAssistantSheet.Builder(ui).setTitle(localized(R.string.workspace_results)).setView(form(share))
+                .setNegativeButton(localized(R.string.cancel), null).setPositiveButton(localized(R.string.save), (dialog, button) -> {
                     JSONObject policy = json("mode", mode, "allowed_actions", allowed,
                             "share_workspace_results", share.isChecked());
                     owner.request("projects.update", json("id", project.optString("id"), "permissions", policy),
@@ -407,17 +409,17 @@ final class OrbitAssistantViewWork {
 
     private void projectMemory(Page page, JSONObject project) {
         page.push(() -> showProject(page, project));
-        page.heading("Memória", project.optString("title"));
+        page.heading(localized(R.string.memory), project.optString("title"));
         page.noFooter();
         page.load("projects.memory", json("id", project.optString("id")), result -> {
             JSONObject value = object(result, "project");
             String memory = value.optString("memory", project.optString("memory"));
-            TextView body = ui.text(memory.isEmpty() ? "Nenhuma decisão ou instrução foi registrada." : memory, 13, MUTED);
+            TextView body = ui.text(memory.isEmpty() ? localized(R.string.no_decisions_or_instructions_were_recorded) : memory, 13, MUTED);
             body.setTextIsSelectable(true);
             ui.padding(body, 13, 13);
             body.setBackground(ui.background(SURFACE, 14, 0x13ffffff));
             ui.add(page.content, body, MATCH, WRAP);
-            page.footer("Editar memória", () -> ui.ask("Memória do projeto", "Contexto, decisões e instruções", memory, true,
+            page.footer(localized(R.string.edit_memory), () -> ui.ask(localized(R.string.project_memory), localized(R.string.context_decisions_and_instructions), memory, true,
                     input -> owner.request("projects.memory", json("id", project.optString("id"), "memory", input), answer -> {
                         JSONObject updated = object(answer, "project");
                         page.pop();
@@ -433,26 +435,26 @@ final class OrbitAssistantViewWork {
 
     private void loadProjectHistory(Page page, JSONObject project) {
         String projectId = project.optString("id");
-        page.heading("Histórico", project.optString("title"));
+        page.heading(localized(R.string.history), project.optString("title"));
         page.noFooter();
         page.load("projects.history", json("id", projectId), result -> {
             JSONArray versions = array(result, "items");
-            if (versions.length() == 0) page.empty("Nenhuma versão anterior do projeto.");
+            if (versions.length() == 0) page.empty(localized(R.string.no_previous_version_of_the_project));
             for (int i = 0; i < versions.length(); i++) {
                 JSONObject version = versions.optJSONObject(i);
                 if (version == null) continue;
                 String action = version.optString("action");
-                String label = action.equals("memory") ? "Memória editada" : action.equals("archive")
-                        ? "Arquivamento alterado" : "Projeto editado";
+                String label = action.equals("memory") ? localized(R.string.edited_memory) : action.equals("archive")
+                        ? localized(R.string.ui_archive_status_updated) : localized(R.string.edited_project);
                 ui.add(page.content, ui.tile("clock", label, version.optString("actor"), ui.ago(version.optLong("created_at")), LILAC,
-                        () -> ui.confirm("Restaurar versão do projeto", "Restaurar dados, progresso e contexto desta versão?",
-                                "Restaurar", () -> owner.request("projects.restore",
+                        () -> ui.confirm(localized(R.string.restore_project_version), localized(R.string.restore_data_progress_and_context_from_this),
+                                localized(R.string.ui_restore), () -> owner.request("projects.restore",
                                         json("id", projectId, "revision_id", version.optString("id")),
                                         answer -> loadProjectHistory(page, object(answer, "project"))))), MATCH, WRAP);
                 ui.gap(page.content, 6);
             }
             String root = project.optString("root");
-            if (!root.isEmpty()) page.button("Ver alterações de arquivos", () -> {
+            if (!root.isEmpty()) page.button(localized(R.string.view_file_changes), () -> {
                 page.push(() -> loadProjectHistory(page, project));
                 audit(page, root, () -> loadProjectHistory(page, project));
             });
@@ -462,7 +464,7 @@ final class OrbitAssistantViewWork {
     private void openProjectWorkspace(JSONObject project) {
         String root = project.optString("root");
         if (root.isEmpty()) {
-            chooseWorkspace("Abrir arquivos em", true, workspace -> {
+            chooseWorkspace(localized(R.string.open_files_in), true, workspace -> {
                 filePath = "";
                 owner.host.navigate("files");
             });
@@ -479,16 +481,16 @@ final class OrbitAssistantViewWork {
     }
 
     private void loadTasks(Page page, JSONObject project) {
-        page.heading("Tarefas", project.optString("title"));
-        page.footer("Delegar tarefa", () -> newTask(page, project));
+        page.heading(localized(R.string.tasks), project.optString("title"));
+        page.footer(localized(R.string.delegate_task_2), () -> newTask(page, project));
         page.load("tasks.list", json("project_id", project.optString("id")), result -> {
             JSONArray items = array(result, "items");
             for (int i = 0; i < items.length(); i++) {
                 JSONObject task = items.optJSONObject(i);
                 if (task != null) addTaskTile(page, project, task);
             }
-            if (items.length() == 0) page.empty("Nenhuma tarefa delegada.");
-            ui.add(page.content, ui.button("Atualizar", () -> loadTasks(page, project)), MATCH, 42);
+            if (items.length() == 0) page.empty(localized(R.string.no_delegated_tasks));
+            ui.add(page.content, ui.button(localized(R.string.refresh), () -> loadTasks(page, project)), MATCH, 42);
         });
     }
 
@@ -506,15 +508,15 @@ final class OrbitAssistantViewWork {
                 JSONObject project = projects.optJSONObject(i);
                 if (project == null || !canDelegate(project)) continue;
                 available.add(project);
-                labels.add(project.optString("title", "Projeto"));
+                labels.add(project.optString("title", localized(R.string.project)));
             }
             if (available.isEmpty()) {
-                ui.confirm("Executar no Workspace",
-                        "Vincule um ambiente a um projeto com permissão de execução para delegar a tarefa.",
-                        "Abrir projetos", () -> owner.host.navigate("projects"));
+                ui.confirm(localized(R.string.ui_run_in_workspace),
+                        localized(R.string.link_an_environment_to_a_project_with),
+                        localized(R.string.open_projects), () -> owner.host.navigate("projects"));
                 return;
             }
-            ui.choose("Executar em qual projeto?", labels.toArray(new String[0]),
+            ui.choose(localized(R.string.execute_on_which_project), labels.toArray(new String[0]),
                     selected -> workspaceTaskFromChat(available.get(selected), prompt));
         });
     }
@@ -527,14 +529,14 @@ final class OrbitAssistantViewWork {
 
     private void workspaceTaskFromChat(JSONObject project, String prompt) {
         if (canDelegate(project)) chooseLocalTask(null, project, prompt);
-        else ui.confirm("Workspace do projeto",
-                "Vincule um ambiente ao projeto e confira as permissões.",
-                "Abrir projeto", () -> openActivity(json("route", "projects", "project_id", project.optString("id"))));
+        else ui.confirm(localized(R.string.project_workspace),
+                localized(R.string.link_an_environment_to_the_project_and),
+                localized(R.string.open_project), () -> openActivity(json("route", "projects", "project_id", project.optString("id"))));
     }
 
     private void newTask(Page page, JSONObject project) {
         if (optText(project, "root").isEmpty()) {
-            owner.toast("Vincule um Workspace ao projeto para executar uma tarefa local.");
+            owner.toast(localized(R.string.link_a_workspace_to_the_project_to));
             return;
         }
         chooseLocalTask(page, project, "");
@@ -544,27 +546,27 @@ final class OrbitAssistantViewWork {
         JSONObject policy = project.optJSONObject("permissions");
         boolean readOnly = policy == null || "observer".equals(policy.optString("mode", "observer"));
         String[] labels = readOnly
-                ? new String[]{"Listar arquivos", "Buscar no projeto"}
-                : new String[]{"Listar arquivos", "Buscar no projeto", "Rodar build", "Rodar testes"};
+                ? new String[]{localized(R.string.list_files), localized(R.string.search_in_project)}
+                : new String[]{localized(R.string.list_files), localized(R.string.search_in_project), localized(R.string.ui_run_build), localized(R.string.ui_run_tests_2)};
         String[] actions = {"files.list", "files.search", "workspace.build.start", "workspace.test.start"};
-        ui.choose("Tarefa local", labels, index -> taskForm(page, project, actions[index], labels[index], initial));
+        ui.choose(localized(R.string.local_task), labels, index -> taskForm(page, project, actions[index], labels[index], initial));
     }
 
     private void taskForm(Page page, JSONObject project, String action, String label, String initial) {
-        EditText prompt = ui.field("Título da tarefa", initial.isEmpty() ? label : initial, false);
-        EditText path = ui.field("Pasta relativa ao projeto (opcional)", "", false);
-        EditText query = "files.search".equals(action) ? ui.field("Texto para buscar", "", false) : null;
+        EditText prompt = ui.field(localized(R.string.task_title), initial.isEmpty() ? label : initial, false);
+        EditText path = ui.field(localized(R.string.folder_related_to_the_project_optional), "", false);
+        EditText query = "files.search".equals(action) ? ui.field(localized(R.string.text_to_search), "", false) : null;
         LinearLayout fields = form(prompt, path);
         if (query != null) ui.add(fields, query, MATCH, WRAP);
-        EditText schedule = ui.field("Minutos até iniciar (opcional)", "", false);
+        EditText schedule = ui.field(localized(R.string.minutes_until_start_optional), "", false);
         schedule.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         ui.add(fields, schedule, MATCH, WRAP);
-        OrbitAssistantSheet dialog = editorDialog(label, fields, "Criar tarefa");
+        OrbitAssistantSheet dialog = editorDialog(label, fields, localized(R.string.create_task));
         dialog.setOnShowListener(dial -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             if (fieldEmpty(prompt) || (query != null && fieldEmpty(query))) return;
             int minutes = string(schedule).isEmpty() ? 0 : parseInt(string(schedule), -1);
             if (minutes < 0 || minutes > 525600) {
-                schedule.setError("Use um valor de 0 a 525600 minutos");
+                schedule.setError(localized(R.string.use_a_value_from_0_to_525600));
                 return;
             }
             String text = string(prompt);
@@ -599,38 +601,38 @@ final class OrbitAssistantViewWork {
 
     private void addTaskTile(Page page, JSONObject project, JSONObject task) {
         String state = state(task.optString("state"));
-        ui.add(page.content, ui.tile("check", task.optString("title", "Tarefa"), state,
+        ui.add(page.content, ui.tile("check", task.optString("title", localized(R.string.task)), state,
                 ui.ago(task.optLong("updated_at")), ACCENT, () -> taskDetails(page, project, task.optString("id"), true)), MATCH, WRAP);
         ui.gap(page.content, 6);
     }
 
     private void taskDetails(Page page, JSONObject project, String id, boolean goDeeper) {
         if (goDeeper) page.push(() -> loadTasks(page, project));
-        page.heading("Tarefa", project.optString("title"));
+        page.heading(localized(R.string.task), project.optString("title"));
         page.noFooter();
         page.load("tasks.get", json("id", id), result -> {
             JSONObject task = object(result, "task");
             String status = task.optString("state");
             String detail = task.optString("prompt", task.optString("text"));
-            page.section(task.optString("title", "Tarefa"));
+            page.section(task.optString("title", localized(R.string.task)));
             page.paragraph(state(status) + "\n\n" + detail);
             if (task.optLong("scheduled_at") > System.currentTimeMillis() / 1000L) {
                 java.text.DateFormat clock = java.text.DateFormat.getDateTimeInstance(
                         java.text.DateFormat.SHORT, java.text.DateFormat.SHORT, new Locale("pt", "BR"));
-                page.paragraph("Início agendado · " + clock.format(new java.util.Date(task.optLong("scheduled_at") * 1000L)));
+                page.paragraph(localized(R.string.scheduled_start) + clock.format(new java.util.Date(task.optLong("scheduled_at") * 1000L)));
             }
             String resultText = optText(task, "result");
             if (!resultText.isEmpty()) {
-                page.section("Resultado");
+                page.section(localized(R.string.result));
                 page.paragraph(resultText);
             }
             String errorText = optText(task, "error");
             if (!errorText.isEmpty()) {
-                page.section("Erro");
+                page.section(localized(R.string.error));
                 page.paragraph(errorText);
             }
             LinearLayout timeline = ui.boxed(12);
-            ui.add(timeline, ui.title("Atividade da tarefa", 15), MATCH, 28);
+            ui.add(timeline, ui.title(localized(R.string.task_activity), 15), MATCH, 28);
             android.widget.ProgressBar spinner = new android.widget.ProgressBar(owner.activity);
             spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(TEXT));
             ui.add(timeline, spinner, 14, 14);
@@ -643,17 +645,17 @@ final class OrbitAssistantViewWork {
             if (logs != null && logs.length() > 0) {
                 StringBuilder output = new StringBuilder();
                 for (int i = 0; i < logs.length(); i++) output.append(logs.optString(i)).append('\n');
-                page.button("Ver registros completos", () -> ui.detail("Registros da tarefa", output));
+                page.button(localized(R.string.ui_view_full_logs), () -> ui.detail(localized(R.string.task_records), output));
             }
             if (status.equals("awaiting_approval") || status.equals("pending_approval") || status.equals("approval")
                     || status.equals("waiting_for_approval") || status.equals("unknown")) {
-                page.button("Revisar decisão pendente", () -> owner.presentApproval("tasks", task,
+                page.button(localized(R.string.review_pending_decision), () -> owner.presentApproval("tasks", task,
                         answer -> taskDetails(page, project, id, false)));
             } else if (status.equals("queued") || status.equals("running") || status.equals("pending")
                     || status.equals("dispatching") || status.equals("stopping")) {
                 page.button("Interromper", () -> owner.request("tasks.cancel", json("id", id), answer -> taskDetails(page, project, id, false)));
             }
-            page.button("Atualizar", () -> taskDetails(page, project, id, false));
+            page.button(localized(R.string.refresh), () -> taskDetails(page, project, id, false));
         });
     }
 
@@ -695,26 +697,26 @@ final class OrbitAssistantViewWork {
     }
 
     private void workspaceSearch() {
-        chooseWorkspace("Escolher ambiente", true, workspace -> workspaceOverview(active));
+        chooseWorkspace(localized(R.string.choose_environment), true, workspace -> workspaceOverview(active));
     }
 
     private void workspaceOverview(Page page) {
         if (page == null) return;
-        page.heading("Workspace", "Seu ambiente de trabalho integrado.");
-        page.footer("Novo ambiente", () -> workspaceForm(page, null));
+        page.heading("Workspace", localized(R.string.your_integrated_work_environment));
+        page.footer(localized(R.string.new_environment), () -> workspaceForm(page, null));
         page.load("workspace.overview", json("workspace", workspaceId), result -> {
             JSONArray workspaces = array(result, "workspaces");
             JSONObject selected = select(workspaces);
             JSONObject metrics = result.optJSONObject("metrics");
             if (selected != null) {
             ui.add(page.content, storageCard(selected.optString("name"), selected.optString("absolutePath", selected.optString("path")), metrics,
-                        () -> chooseWorkspace("Ambientes", true, workspace -> workspaceOverview(page))), MATCH, WRAP);
+                        () -> chooseWorkspace(localized(R.string.ui_workspaces), true, workspace -> workspaceOverview(page))), MATCH, WRAP);
                 ui.gap(page.content, 13);
-                addGrid(page.content, new String[]{"Terminal", "Editor", "Git", "Build", "Executar", "Sincronizar"},
+                addGrid(page.content, new String[]{"Terminal", "Editor", "Git", "Build", localized(R.string.ui_run), localized(R.string.ui_sync)},
                         new String[]{"terminal", "edit", "git", "box", "play", "sync"},
                         index -> workspaceAction(page, selected, index));
                 ui.gap(page.content, 13);
-                page.section("Ambientes");
+                page.section(localized(R.string.ui_workspaces));
             }
             for (int i = 0; i < workspaces.length(); i++) {
                 JSONObject item = workspaces.optJSONObject(i);
@@ -727,16 +729,16 @@ final class OrbitAssistantViewWork {
                     selectWorkspace(id);
                     workspaceOverview(page);
                 }));
-                ui.add(row, ui.iconButton("dots", "Configurar " + item.optString("name"), 16, () -> workspaceForm(page, item)), 35, 46);
+                ui.add(row, ui.iconButton("dots", localized(R.string.configure) + item.optString("name"), 16, () -> workspaceForm(page, item)), 35, 46);
                 ui.add(page.content, row, MATCH, WRAP);
                 ui.gap(page.content, 6);
             }
-            if (workspaces.length() == 0) page.empty("Crie um ambiente para vincular uma pasta.");
+            if (workspaces.length() == 0) page.empty(localized(R.string.create_an_environment_to_link_a_folder));
             if (selected != null) {
                 JSONArray processes = array(result, "processes");
                 ui.gap(page.content, 8);
-                page.section("Processos");
-                if (processes.length() == 0) page.empty("Nenhum processo registrado.");
+                page.section(localized(R.string.ui_processes));
+                if (processes.length() == 0) page.empty(localized(R.string.no_process_registered));
                 for (int i = 0; i < processes.length(); i++) {
                     JSONObject process = processes.optJSONObject(i);
                     if (process != null) processTile(page, selected, process);
@@ -744,21 +746,21 @@ final class OrbitAssistantViewWork {
                 JSONArray recent = array(result, "activity");
                 if (recent.length() > 0) {
                     ui.gap(page.content, 6);
-                    page.section("Atividade recente");
+                    page.section(localized(R.string.recent_activity));
                     for (int i = 0; i < Math.min(3, recent.length()); i++) {
                         JSONObject item = recent.optJSONObject(i);
                         if (item != null) auditTile(page, item);
                     }
                 }
-                page.button("Monitor de recursos", () -> metrics(selected));
-                page.button("Histórico e auditoria", () -> {
+                page.button(localized(R.string.resource_monitor), () -> metrics(selected));
+                page.button(localized(R.string.history_and_audit), () -> {
                     page.push(() -> workspaceOverview(page));
                     audit(page, selected.optString("id"), () -> workspaceOverview(page));
                 });
-                page.button("Prévia de aplicação", () -> preview(page, selected));
+                page.button(localized(R.string.application_preview), () -> preview(page, selected));
                 JSONArray connections = array(result, "connections");
                 if (connections.length() > 0) {
-                    page.section("Conexões");
+                    page.section(localized(R.string.connections));
                     for (int i = 0; i < connections.length(); i++) {
                         JSONObject link = connections.optJSONObject(i);
                         if (link != null) page.paragraph(link.optString("url"));
@@ -788,9 +790,9 @@ final class OrbitAssistantViewWork {
         owner.request("workspace.overview", json(), response -> {
             JSONArray grants = array(response, "roots");
             JSONObject value = existing == null ? json() : existing;
-            EditText name = ui.field("Nome do ambiente", value.optString("name"), false);
-            EditText path = ui.field("Pasta relativa ou caminho autorizado", value.optString("path"), false);
-            EditText root = ui.field("Diretório autorizado", "", false);
+            EditText name = ui.field(localized(R.string.environment_name), value.optString("name"), false);
+            EditText path = ui.field(localized(R.string.relative_folder_or_authorized_path), value.optString("path"), false);
+            EditText root = ui.field(localized(R.string.authorized_directory), "", false);
             root.setFocusable(false);
             root.setClickable(true);
             String[] selected = {value.optString("root", grants.optJSONObject(0) == null ? "" : grants.optJSONObject(0).optString("id"))};
@@ -804,45 +806,50 @@ final class OrbitAssistantViewWork {
                     ids.add(grant.optString("id"));
                     labels.add(grant.optString("name", grant.optString("id")) + " · " + grant.optString("path"));
                 }
-                if (labels.isEmpty()) owner.toast("Nenhuma pasta foi concedida pela ponte.");
-                else ui.choose("Pastas autorizadas", labels.toArray(new String[0]), i -> {
+                if (labels.isEmpty()) owner.toast(localized(R.string.no_portfolio_was_granted_by_the_bridge));
+                else ui.choose(localized(R.string.authorized_folders), labels.toArray(new String[0]), i -> {
                     selected[0] = ids.get(i);
                     root.setText(rootLabel(grants, selected[0]));
                 });
             });
-            EditText kind = ui.field("Tipo de ambiente", value.optString("kind", "Geral"), false);
+            String[] kinds = {"Android", "Python", "Web", "Escrita", "Audiovisual", "Remoto", "Geral"};
+            String[] selectedKind = {value.optString("kind", "Geral")};
+            EditText kind = ui.field(localized(R.string.type_of_environment), kind(selectedKind[0]), false);
             kind.setFocusable(false);
             kind.setOnClickListener(view -> {
-                String[] choices = {"Android", "Python", "Web", "Escrita", "Audiovisual", "Remoto", "Geral"};
-                ui.choose("Tipo de ambiente", choices, i -> kind.setText(choices[i]));
+                String[] labels = java.util.Arrays.stream(kinds).map(OrbitAssistantViewWork::kind).toArray(String[]::new);
+                ui.choose(localized(R.string.type_of_environment), labels, i -> {
+                    selectedKind[0] = kinds[i];
+                    kind.setText(labels[i]);
+                });
             });
             if (existing != null) {
                 root.setEnabled(false);
                 path.setEnabled(false);
             }
             String[] modes = {"observer", "collaborative", "autonomous"};
-            String[] labels = {"Observador", "Colaborativo", "Autônomo"};
+            String[] labels = {localized(R.string.ui_observer), localized(R.string.ui_collaborative), localized(R.string.autonomous)};
             String[] mode = {value.optString("mode", "observer")};
-            EditText permission = ui.field("Permissão", state(mode[0]), false);
+            EditText permission = ui.field(localized(R.string.permission), state(mode[0]), false);
             permission.setFocusable(false);
-            permission.setOnClickListener(view -> ui.choose("Permissão", labels, index -> {
+            permission.setOnClickListener(view -> ui.choose(localized(R.string.permission), labels, index -> {
                 mode[0] = modes[index];
                 permission.setText(labels[index]);
             }));
             JSONObject settings = value.optJSONObject("settings");
-            EditText battery = ui.field("Bateria mínima (%)", optText(settings, "minBattery"), false);
-            EditText heat = ui.field("Temperatura máxima (°C)", optText(settings, "maxTemperature"), false);
+            EditText battery = ui.field(localized(R.string.minimum_battery), optText(settings, "minBattery"), false);
+            EditText heat = ui.field(localized(R.string.maximum_temperature_c), optText(settings, "maxTemperature"), false);
             battery.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
             heat.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
             android.widget.CheckBox create = new android.widget.CheckBox(owner.activity);
-            create.setText("Criar pasta se não existir");
+            create.setText(localized(R.string.create_folder_if_it_doesn_t_exist));
             create.setVisibility(existing == null ? View.VISIBLE : View.GONE);
-            OrbitAssistantSheet dialog = editorDialog(existing == null ? "Novo ambiente" : "Editar ambiente",
-                    form(name, root, path, kind, permission, battery, heat, create), "Salvar");
+            OrbitAssistantSheet dialog = editorDialog(existing == null ? localized(R.string.new_environment) : localized(R.string.edit_environment),
+                    form(name, root, path, kind, permission, battery, heat, create), localized(R.string.save));
             dialog.setOnShowListener(shown -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
                 if (fieldEmpty(name)) return;
                 JSONObject payload = json("name", string(name), "root", selected[0], "path", string(path),
-                        "kind", string(kind), "mode", mode[0], "create", create.isChecked());
+                        "kind", selectedKind[0], "mode", mode[0], "create", create.isChecked());
                 if (existing != null) put(payload, "workspace", existing.optString("id"));
                 JSONObject limits = json();
                 if (!resourceLimit(battery, limits, "minBattery", 100) || !resourceLimit(heat, limits, "maxTemperature", 90)) return;
@@ -855,8 +862,8 @@ final class OrbitAssistantViewWork {
                 });
                 boolean modeChanged = existing != null && !existing.optString("mode").equals(mode[0]);
                 if (modeChanged || mode[0].equals("autonomous") || create.isChecked()) {
-                    ui.confirm("Salvar ambiente", "Permissão: " + state(mode[0]) + (create.isChecked() ? ". A pasta será criada se necessário." : ""),
-                            "Salvar", () -> {
+                    ui.confirm(localized(R.string.save_environment), localized(R.string.permission_2) + state(mode[0]) + (create.isChecked() ? localized(R.string.the_folder_will_be_created_if_necessary) : ""),
+                            localized(R.string.save), () -> {
                                 put(payload, "confirm", true);
                                 submit.run();
                             });
@@ -881,7 +888,7 @@ final class OrbitAssistantViewWork {
         }
         int number = parseInt(string(field), -1);
         if (number < 0 || number > maximum) {
-            field.setError("Use um valor de 0 a " + maximum);
+            field.setError(localized(R.string.use_a_value_from_0_to) + maximum);
             return false;
         }
         put(limits, key, number);
@@ -892,7 +899,7 @@ final class OrbitAssistantViewWork {
         if (deeper) page.push(() -> workspaceOverview(page));
         String id = workspace.optString("id");
         page.heading("Terminal", workspace.optString("name"));
-        page.footer("Nova sessão", () -> ui.ask("Nova sessão", "Nome", "Terminal", false,
+        page.footer(localized(R.string.new_session), () -> ui.ask(localized(R.string.new_session), localized(R.string.name), "Terminal", false,
                 name -> owner.request("workspace.terminal.start", json("workspace", id, "name", name), result -> {
                     page.push(() -> terminalList(page, workspace, false));
                     terminal(page, object(result, "process"), workspace);
@@ -904,13 +911,13 @@ final class OrbitAssistantViewWork {
                 JSONObject process = processes.optJSONObject(i);
                 if (process != null) processTile(page, workspace, process);
             }
-            if (processes.length() == 0) page.empty("Nenhuma sessão ativa.");
+            if (processes.length() == 0) page.empty(localized(R.string.no_active_sessions));
         });
     }
 
     private void processTile(Page page, JSONObject workspace, JSONObject process) {
         String kind = process.optString("kind");
-        String name = process.optString("name", process.optString("title", kind.isEmpty() ? "Sessão" : kind(kind)));
+        String name = process.optString("name", process.optString("title", kind.isEmpty() ? localized(R.string.session) : kind(kind)));
         String processState = optText(process, "state");
         if (processState.isEmpty()) processState = optText(process, "status");
         ui.add(page.content, ui.tile("terminal", name, state(processState), "", BLUE, () -> {
@@ -923,7 +930,7 @@ final class OrbitAssistantViewWork {
     private void terminal(Page page, JSONObject process, JSONObject workspace) {
         String id = process.optString("id");
         if (id.isEmpty()) {
-            owner.toast("O processo não informou seu identificador.");
+            owner.toast(localized(R.string.the_process_did_not_provide_its_identifier));
             return;
         }
         String kind = process.optString("kind", "terminal");
@@ -942,24 +949,24 @@ final class OrbitAssistantViewWork {
         ui.add(panel, output, MATCH, WRAP);
         ui.add(page.content, panel, MATCH, WRAP);
         ui.gap(page.content, 8);
-        TextView stop = ui.button("Interromper processo", () -> ui.confirm("Interromper processo",
-                "O processo será encerrado e seu histórico será preservado.", "Interromper",
-                () -> owner.request("workspace.terminal.stop", json("id", id), result -> owner.toast("Processo interrompido."))));
+        TextView stop = ui.button(localized(R.string.ui_stop_process), () -> ui.confirm(localized(R.string.ui_stop_process),
+                localized(R.string.the_process_will_close_and_your_history), "Interromper",
+                () -> owner.request("workspace.terminal.stop", json("id", id), result -> owner.toast(localized(R.string.process_interrupted)))));
         ui.add(page.content, stop, MATCH, 44);
-        final EditText input = ui.field("Comando", "", false);
+        final EditText input = ui.field(localized(R.string.ui_command), "", false);
         if (terminal) {
-            page.button("Renomear sessão", () -> ui.ask("Renomear sessão", "Nome", process.optString("name"), false,
+            page.button(localized(R.string.rename_session), () -> ui.ask(localized(R.string.rename_session), localized(R.string.name), process.optString("name"), false,
                     name -> owner.request("workspace.terminal.rename", json("id", id, "name", name),
                             result -> terminal(page, object(result, "process"), workspace))));
         }
         if (interactive) {
             LinearLayout editor = ui.row();
             if (!terminal) {
-                input.setHint("Entrada solicitada pelo build");
+                input.setHint(localized(R.string.input_requested_by_the_build));
                 input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
             }
             ui.flex(editor, input);
-            ui.add(editor, ui.iconButton("send", "Executar comando", 18, () -> {
+            ui.add(editor, ui.iconButton("send", localized(R.string.ui_run_command), 18, () -> {
                 String command = string(input);
                 if (!command.isEmpty()) owner.request("workspace.terminal.input", json("id", id, "input", command + "\n"), result -> input.setText(""));
             }), 45, 48);
@@ -1004,7 +1011,7 @@ final class OrbitAssistantViewWork {
                             String artifactId = optText(artifact, "id");
                             String path = optText(artifact, "path");
                             if (artifactId.isEmpty() && path.isEmpty()) continue;
-                            page.button("Abrir " + artifact.optString("name", "artefato"),
+                            page.button(localized(R.string.open) + artifact.optString("name", "artefato"),
                                     () -> openArtifact(workspace.optString("id"), artifactId, path));
                         }
                     }
@@ -1027,8 +1034,8 @@ final class OrbitAssistantViewWork {
 
     private void runs(Page page, JSONObject workspace) {
         String id = workspace.optString("id");
-        page.heading("Executar aplicações", workspace.optString("name"));
-        page.footer("Novo processo", () -> processStart(page, workspace));
+        page.heading(localized(R.string.run_applications), workspace.optString("name"));
+        page.footer(localized(R.string.new_process), () -> processStart(page, workspace));
         page.load("workspace.run.list", json("workspace", id, "kind", "run"), result -> {
             JSONArray entries = array(result, "processes");
             int count = 0;
@@ -1043,29 +1050,29 @@ final class OrbitAssistantViewWork {
                         }), MATCH, WRAP);
                 ui.gap(page.content, 6);
             }
-            if (count == 0) page.empty("Nenhuma aplicação registrada.");
-            page.button("Atualizar", () -> runs(page, workspace));
+            if (count == 0) page.empty(localized(R.string.no_applications_registered));
+            page.button(localized(R.string.refresh), () -> runs(page, workspace));
         });
     }
 
     private void processStart(Page page, JSONObject workspace) {
         String id = workspace.optString("id");
-        String label = "Executar aplicação";
-        EditText name = ui.field("Nome da aplicação", "", false);
-        EditText command = ui.field("Comando no ambiente " + workspace.optString("name"), "", false);
-        EditText portField = ui.field("Porta para prévia (opcional)", "", false);
+        String label = localized(R.string.run_application);
+        EditText name = ui.field(localized(R.string.application_name), "", false);
+        EditText command = ui.field(localized(R.string.ui_command_in_workspace) + workspace.optString("name"), "", false);
+        EditText portField = ui.field(localized(R.string.preview_port_optional), "", false);
         portField.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        OrbitAssistantSheet dialog = editorDialog(label, form(name, command, portField), "Revisar");
+        OrbitAssistantSheet dialog = editorDialog(label, form(name, command, portField), localized(R.string.ui_review));
         dialog.setOnShowListener(dial -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             if (fieldEmpty(name) || fieldEmpty(command)) return;
             int port = string(portField).isEmpty() ? 0 : parseInt(string(portField), -1);
             if (port < 0 || port > 65535) {
-                portField.setError("Informe uma porta de 1 a 65535");
+                portField.setError(localized(R.string.enter_a_port_from_1_to_65535));
                 return;
             }
             JSONObject payload = json("workspace", id, "name", string(name), "command", string(command), "confirm", true);
             if (port > 0) put(payload, "port", port);
-            ui.confirm(label, "Executar no Termux?\n\n" + string(command), "Executar",
+            ui.confirm(label, localized(R.string.ui_run_in_termux_n_n) + string(command), localized(R.string.ui_run),
                     () -> owner.request("workspace.run.start", payload, result -> {
                         dialog.dismiss();
                         page.push(() -> runs(page, workspace));
@@ -1085,10 +1092,10 @@ final class OrbitAssistantViewWork {
     private void buildHistory(Page page, JSONObject workspace) {
         String id = workspace.optString("id");
         page.heading("Build", workspace.optString("name"));
-        page.footer("Compilar projeto", () -> startRecipe(page, workspace, false));
+        page.footer(localized(R.string.compile_project), () -> startRecipe(page, workspace, false));
         page.load("workspace.build.list", json("workspace", id), result -> {
             JSONArray items = result.has("builds") ? array(result, "builds") : array(result, "processes");
-            if (items.length() == 0) page.empty("Nenhuma compilação registrada.");
+            if (items.length() == 0) page.empty(localized(R.string.no_builds_registered));
             for (int i = 0; i < items.length(); i++) {
                 JSONObject item = items.optJSONObject(i);
                 if (item == null) continue;
@@ -1098,14 +1105,14 @@ final class OrbitAssistantViewWork {
                 }), MATCH, WRAP);
                 ui.gap(page.content, 6);
             }
-            page.button("Executar testes", () -> startRecipe(page, workspace, true));
-            page.button("Atualizar", () -> buildHistory(page, workspace));
+            page.button(localized(R.string.ui_run_tests), () -> startRecipe(page, workspace, true));
+            page.button(localized(R.string.refresh), () -> buildHistory(page, workspace));
         });
     }
 
     private void startRecipe(Page page, JSONObject workspace, boolean tests) {
-        String label = tests ? "Executar testes" : "Compilar projeto";
-        ui.confirm(label, "Usar a configuração encontrada no ambiente " + workspace.optString("name") + "?", "Executar",
+        String label = tests ? localized(R.string.ui_run_tests) : localized(R.string.compile_project);
+        ui.confirm(label, localized(R.string.use_the_configuration_found_in_the_environment) + workspace.optString("name") + "?", localized(R.string.ui_run),
                 () -> owner.request(tests ? "workspace.test.start" : "workspace.build.start",
                         json("workspace", workspace.optString("id"), "confirm", true), result -> {
                             page.push(() -> buildHistory(page, workspace));
@@ -1119,22 +1126,22 @@ final class OrbitAssistantViewWork {
         page.heading("Git", workspace.optString("name"));
         page.noFooter();
         page.load("workspace.git.status", json("workspace", id), result -> {
-            page.section("Branch atual");
-            page.paragraph(result.optString("branch", "Sem branch"));
+            page.section(localized(R.string.current_branch));
+            page.paragraph(result.optString("branch", localized(R.string.no_branch)));
             JSONArray changes = array(result, "changes");
-            page.section("Alterações");
+            page.section(localized(R.string.changes_2));
             for (int i = 0; i < changes.length(); i++) {
                 JSONObject change = changes.optJSONObject(i);
                 String path = change == null ? changes.optString(i) : change.optString("path");
                 if (path.isEmpty()) continue;
                 ui.add(page.content, ui.tile("file", path, change == null ? "" : change.optString("status"),
                         "", BLUE, () -> owner.request("workspace.git.diff", json("workspace", id, "path", path),
-                                diff -> ui.detail("Diff · " + path, diff.optString("diff", "Sem alterações no arquivo.")))), MATCH, WRAP);
+                                diff -> ui.detail("Diff · " + path, diff.optString("diff", localized(R.string.no_changes_to_the_file))))), MATCH, WRAP);
                 ui.gap(page.content, 6);
             }
-            if (changes.length() == 0) page.empty("Nenhuma alteração pendente.");
+            if (changes.length() == 0) page.empty(localized(R.string.no_changes_pending));
             JSONArray commits = array(result, "commits");
-            page.section("Commits recentes");
+            page.section(localized(R.string.ui_recent_commits));
             for (int i = 0; i < Math.min(8, commits.length()); i++) {
                 JSONObject commit = commits.optJSONObject(i);
                 if (commit == null) page.paragraph(commits.optString(i));
@@ -1144,12 +1151,12 @@ final class OrbitAssistantViewWork {
                     page.paragraph(hash + "  " + commit.optString("message", commit.optString("subject")));
                 }
             }
-            page.button("Nova branch", () -> ui.ask("Nova branch", "Nome da branch", "", false, name ->
-                    ui.confirm("Criar branch", "Criar e abrir a branch " + name + "?", "Criar",
+            page.button(localized(R.string.new_branch_2), () -> ui.ask(localized(R.string.new_branch_2), localized(R.string.branch_name), "", false, name ->
+                    ui.confirm(localized(R.string.create_branch), localized(R.string.create_and_open_the_branch) + name + "?", localized(R.string.create),
                             () -> owner.request("workspace.git.branch", json("workspace", id, "name", name, "checkout", true, "confirm", true),
                                     answer -> git(page, workspace, false)))));
-            page.button("Preparar commit", () -> gitCommit(page, workspace, changes));
-            page.button("Sincronizar Git", () -> syncWorktree(workspace, () -> git(page, workspace, false)));
+            page.button(localized(R.string.ui_prepare_commit), () -> gitCommit(page, workspace, changes));
+            page.button(localized(R.string.ui_sync_git), () -> syncWorktree(workspace, () -> git(page, workspace, false)));
         });
     }
 
@@ -1161,29 +1168,29 @@ final class OrbitAssistantViewWork {
             if (!path.isEmpty()) names.add(path);
         }
         if (names.isEmpty()) {
-            owner.toast("Nenhum arquivo disponível para commit.");
+            owner.toast(localized(R.string.no_files_available_for_commit));
             return;
         }
         boolean[] selected = new boolean[names.size()];
-        new OrbitAssistantSheet.Builder(ui).setTitle("Arquivos do commit")
+        new OrbitAssistantSheet.Builder(ui).setTitle(localized(R.string.commit_files))
                 .setMultiChoiceItems(names.toArray(new String[0]), selected, (dialog, index, checked) -> selected[index] = checked)
-                .setNegativeButton("Cancelar", null).setPositiveButton("Continuar", (dialog, button) -> {
+                .setNegativeButton(localized(R.string.cancel), null).setPositiveButton(localized(R.string.continue_action), (dialog, button) -> {
                     JSONArray paths = new JSONArray();
                     for (int i = 0; i < selected.length; i++) if (selected[i]) paths.put(names.get(i));
                     if (paths.length() == 0) {
-                        owner.toast("Selecione pelo menos um arquivo.");
+                        owner.toast(localized(R.string.select_at_least_one_file));
                         return;
                     }
-                    ui.ask("Mensagem do commit", "Descrição das mudanças", "", false, message ->
+                    ui.ask(localized(R.string.commit_message), localized(R.string.description_of_changes), "", false, message ->
                             owner.request("workspace.git.commit", json("workspace", workspace.optString("id"), "message", message,
                                     "paths", paths, "confirm", true), result -> git(page, workspace, false)));
                 }).show();
     }
 
     private void syncWorktree(JSONObject workspace, Runnable done) {
-        ui.confirm("Sincronizar Git", "Consultar e sincronizar o repositório remoto deste ambiente?", "Sincronizar",
+        ui.confirm(localized(R.string.ui_sync_git), localized(R.string.query_and_synchronize_the_remote_repository_of), localized(R.string.ui_sync),
                 () -> owner.request("workspace.git.sync", json("workspace", workspace.optString("id"), "confirm", true), result -> {
-                    owner.toast("Sincronização concluída.");
+                    owner.toast(localized(R.string.sync_completed));
                     done.run();
                 }));
     }
@@ -1193,20 +1200,20 @@ final class OrbitAssistantViewWork {
             JSONObject metrics = object(result, "metrics");
             JSONObject storage = object(metrics, "storage");
             JSONObject memory = object(metrics, "ram");
-            StringBuilder summary = new StringBuilder("Armazenamento livre · ").append(size(storage.optLong("free")))
+            StringBuilder summary = new StringBuilder(localized(R.string.free_storage)).append(size(storage.optLong("free")))
                     .append(" de ").append(size(storage.optLong("total")));
-            if (memory.optLong("total") > 0) summary.append("\nMemória disponível · ")
+            if (memory.optLong("total") > 0) summary.append(localized(R.string.navailable_memory))
                     .append(size(memory.optLong("available", memory.optLong("free")))).append(" de ").append(size(memory.optLong("total")));
-            if (metrics.optJSONArray("load") != null) summary.append("\nCarga do sistema · ").append(metrics.optJSONArray("load"));
+            if (metrics.optJSONArray("load") != null) summary.append(localized(R.string.nsystem_load)).append(metrics.optJSONArray("load"));
             JSONObject battery = metrics.optJSONObject("battery");
             if (battery != null && !battery.isNull("percent")) summary.append("\nBateria · ").append(battery.optString("percent")).append("%");
             if (battery != null && !battery.isNull("temperature")) summary.append("\nTemperatura · ").append(battery.optString("temperature")).append(" °C");
-            ui.detail("Monitor de recursos", summary);
+            ui.detail(localized(R.string.resource_monitor), summary);
         });
     }
 
     private void audit(Page page, String workspace, Runnable refresh) {
-        page.heading("Histórico e auditoria", "Mudanças registradas neste ambiente.");
+        page.heading(localized(R.string.history_and_audit), localized(R.string.changes_recorded_in_this_environment));
         page.noFooter();
         page.load("workspace.audit", json("workspace", workspace), result -> {
             JSONArray entries = result.optJSONArray("activity");
@@ -1216,28 +1223,28 @@ final class OrbitAssistantViewWork {
                 JSONObject item = entries.optJSONObject(i);
                 if (item != null) auditTile(page, item);
             }
-            if (entries.length() == 0) page.empty("Nenhuma alteração auditada.");
-            page.button("Atualizar", () -> audit(page, workspace, refresh));
+            if (entries.length() == 0) page.empty(localized(R.string.no_changes_audited));
+            page.button(localized(R.string.refresh), () -> audit(page, workspace, refresh));
         });
     }
 
     private void auditTile(Page page, JSONObject item) {
-        String title = item.optString("title", item.optString("action", "Alteração"));
+        String title = item.optString("title", item.optString("action", localized(R.string.change)));
         JSONObject body = item.optJSONObject("details");
         String details = item.optString("detail", item.optString("path"));
         if (details.isEmpty() && body != null) details = body.optString("path", body.toString());
         String actor = item.optString("actor");
-        String subtitle = actor.isEmpty() ? details : (actor.equals("user") ? "Você" : "Órbita") + " · " + details;
+        String subtitle = actor.isEmpty() ? details : (actor.equals("user") ? localized(R.string.you) : "Órbita") + " · " + details;
         ui.add(page.content, ui.tile("clock", title, subtitle, ui.ago(item.optLong("created_at", item.optLong("created"))), LILAC,
                 () -> ui.detail(title, subtitle)), MATCH, WRAP);
         ui.gap(page.content, 6);
     }
 
     private void preview(Page page, JSONObject workspace) {
-        ui.ask("Prévia de aplicação", "Porta local do aplicativo", "", false, value -> {
+        ui.ask(localized(R.string.application_preview), localized(R.string.application_local_port), "", false, value -> {
             int port = parseInt(value, 0);
             if (port < 1 || port > 65535) {
-                owner.toast("Informe uma porta válida.");
+                owner.toast(localized(R.string.enter_a_valid_port));
                 return;
             }
             owner.request("workspace.preview", json("workspace", workspace.optString("id"), "port", port), result -> {
@@ -1245,11 +1252,11 @@ final class OrbitAssistantViewWork {
                 android.net.Uri address = android.net.Uri.parse(url);
                 if (!("http".equals(address.getScheme()) || "https".equals(address.getScheme()))
                         || !("localhost".equals(address.getHost()) || "127.0.0.1".equals(address.getHost()))) {
-                    owner.toast("A prévia precisa apontar para um serviço local.");
+                    owner.toast(localized(R.string.the_preview_needs_to_point_to_a));
                     return;
                 }
                 page.push(() -> workspaceOverview(page));
-                page.heading("Prévia de aplicação", url);
+                page.heading(localized(R.string.application_preview), url);
                 page.noFooter();
                 android.webkit.WebView web = new android.webkit.WebView(owner.activity);
                 page.preview = web;
@@ -1270,8 +1277,8 @@ final class OrbitAssistantViewWork {
                         return true;
                     }
                 });
-                page.button("Atualizar prévia", web::reload);
-                page.button("Console", () -> ui.detail("Console", console.isEmpty() ? "Nenhuma mensagem." : android.text.TextUtils.join("\n", console)));
+                page.button(localized(R.string.update_preview), web::reload);
+                page.button("Console", () -> ui.detail("Console", console.isEmpty() ? localized(R.string.no_messages) : android.text.TextUtils.join("\n", console)));
                 ui.add(page.content, web, MATCH, 470);
                 web.loadUrl(url);
             });
@@ -1280,34 +1287,34 @@ final class OrbitAssistantViewWork {
 
     private void browse(Page page, String path) {
         filePath = path;
-        page.heading("Arquivos", path.isEmpty() ? "Seus arquivos, organizados pela Órbita." : path);
-        page.footer("Opções da pasta", () -> directoryActions(page, path));
+        page.heading(localized(R.string.files_2), path.isEmpty() ? localized(R.string.your_files_organized_by_orbita) : path);
+        page.footer(localized(R.string.folder_options), () -> directoryActions(page, path));
         if (path.isEmpty()) {
             page.load("workspace.overview", selectionPayload(), data -> {
                 JSONObject selected = select(array(data, "workspaces"));
                 JSONObject metrics = data.optJSONObject("metrics");
                 renderFileFilters(page, path);
                 if (selected == null) {
-                    page.empty("Vincule uma pasta autorizada em Workspace.");
-                    page.button("Abrir Workspace", () -> owner.host.navigate("workspace"));
+                    page.empty(localized(R.string.link_an_authorized_folder_in_workspace));
+                    page.button(localized(R.string.open_workspace), () -> owner.host.navigate("workspace"));
                     return;
                 }
                 if (fileFilter == 0) {
                     JSONArray workspaces = array(data, "workspaces");
-                    fileCategory(page, "Projetos", "Pastas vinculadas aos projetos", "folder", LILAC,
+                    fileCategory(page, localized(R.string.projects), localized(R.string.folders_linked_to_projects), "folder", LILAC,
                             () -> owner.host.navigate("projects"));
                     fileCategory(page, "Workspace", selected.optString("name"), "layers", LILAC,
-                            () -> chooseWorkspace("Ambientes", true, item -> browse(page, "")));
+                            () -> chooseWorkspace(localized(R.string.ui_workspaces), true, item -> browse(page, "")));
                     categoryFor(page, workspaces, "Downloads", "download", BLUE, "download");
-                    categoryFor(page, workspaces, "Documentos", "file", LILAC, "document");
-                    categoryFor(page, workspaces, "Mídia", "photos", BLUE, "media", "picture", "dcim", "music", "movie", "foto");
-                    fileCategory(page, "Backups", "Versões preservadas", "box", LILAC,
+                    categoryFor(page, workspaces, localized(R.string.ui_documents), "file", LILAC, "document");
+                    categoryFor(page, workspaces, localized(R.string.media), "photos", BLUE, "media", "picture", "dcim", "music", "movie", "foto");
+                    fileCategory(page, "Backups", localized(R.string.preserved_versions), "box", LILAC,
                             () -> openVersions(page, "", false));
-                    fileCategory(page, "Lixeira", "Itens que podem ser restaurados", "trash", ROSE,
+                    fileCategory(page, localized(R.string.ui_trash), localized(R.string.items_that_can_be_restored), "trash", ROSE,
                             () -> openVersions(page, "", true));
-                    ui.add(page.content, storageCard("Armazenamento", "", metrics, () -> metrics(selected)), MATCH, WRAP);
+                    ui.add(page.content, storageCard(localized(R.string.storage), "", metrics, () -> metrics(selected)), MATCH, WRAP);
                     ui.gap(page.content, 16);
-                    page.section(selected.optString("name", "Arquivos do ambiente"));
+                    page.section(selected.optString("name", localized(R.string.environment_files)));
                 }
                 loadFileEntries(page, path, selected.optString("id"), false);
             });
@@ -1318,7 +1325,7 @@ final class OrbitAssistantViewWork {
     }
 
     private void renderFileFilters(Page page, String path) {
-        ui.add(page.content, filters(new String[]{"Todos", "Recentes", "☆ Favoritos"}, fileFilter, choice -> {
+        ui.add(page.content, filters(new String[]{localized(R.string.ui_all), localized(R.string.ui_recent), "☆ Favoritos"}, fileFilter, choice -> {
             fileFilter = choice;
             browse(page, path);
         }), MATCH, 44);
@@ -1338,9 +1345,9 @@ final class OrbitAssistantViewWork {
                 }
             }
         }
-        fileCategory(page, label, matching.isEmpty() ? "Vincular pasta autorizada" : matching.get(0).optString("name"), icon, color, () -> {
+        fileCategory(page, label, matching.isEmpty() ? localized(R.string.link_authorized_folder) : matching.get(0).optString("name"), icon, color, () -> {
             if (matching.isEmpty()) {
-                chooseWorkspace("Escolher ambiente para " + label, true, item -> browse(page, ""));
+                chooseWorkspace(localized(R.string.choose_environment_for) + label, true, item -> browse(page, ""));
             } else {
                 selectWorkspace(matching.get(0).optString("id"));
                 browse(page, "");
@@ -1361,16 +1368,16 @@ final class OrbitAssistantViewWork {
         if (!filter.isEmpty()) put(input, "filter", filter);
         Consumer<JSONObject> render = data -> {
             JSONArray entries = array(data, "entries");
-            if (entries.length() == 0) page.empty(fileFilter == 2 ? "Nenhum arquivo favorito." : "Nenhum arquivo encontrado.");
+            if (entries.length() == 0) page.empty(fileFilter == 2 ? localized(R.string.no_favorite_files) : localized(R.string.no_files_found));
             for (int i = 0; i < entries.length(); i++) {
                 JSONObject entry = entries.optJSONObject(i);
                 if (entry != null) fileTile(page, entry, path);
             }
-            if (data.optBoolean("truncated")) page.paragraph("A lista foi limitada. Use a busca para encontrar outros arquivos.");
+            if (data.optBoolean("truncated")) page.paragraph(localized(R.string.the_list_was_limited_use_search_to));
         };
         if (showLoading) {
             long revision = page.revision;
-            TextView loading = ui.text("Carregando arquivos…", 12, MUTED);
+            TextView loading = ui.text(localized(R.string.loading_files), 12, MUTED);
             ui.add(page.content, loading, MATCH, 48);
             owner.request("files.list", input, data -> {
                 if (page.revision != revision || active != page) return;
@@ -1393,7 +1400,7 @@ final class OrbitAssistantViewWork {
         String name = entry.optString("name");
         String path = entry.optString("path");
         boolean directory = entry.optString("kind").equals("directory");
-        String detail = directory ? "Pasta" : size(entry.optLong("size"));
+        String detail = directory ? localized(R.string.folder_2) : size(entry.optLong("size"));
         if (entry.optLong("modified") > 0) detail += "  ·  " + ui.ago(entry.optLong("modified"));
         String star = entry.optBoolean("favorite") ? "★" : "";
         LinearLayout row = ui.row();
@@ -1406,7 +1413,7 @@ final class OrbitAssistantViewWork {
                 openFile(page, entry, currentPath);
             }
         }));
-        ui.add(row, ui.iconButton("dots", "Opções de " + name, 15, () -> fileActions(page, entry, currentPath)), 32, 46);
+        ui.add(row, ui.iconButton("dots", localized(R.string.options) + name, 15, () -> fileActions(page, entry, currentPath)), 32, 46);
         ui.add(page.content, row, MATCH, WRAP);
         ui.gap(page.content, 6);
     }
@@ -1437,15 +1444,15 @@ final class OrbitAssistantViewWork {
         Page page = active;
         if (page == null) return;
         String path = filePath;
-        ui.ask("Pesquisar arquivos", "Nome, assunto ou trecho do documento", "", false, query -> {
+        ui.ask(localized(R.string.search_files), localized(R.string.name_subject_or_excerpt_of_the_document), "", false, query -> {
             page.push(() -> browse(page, path));
-            page.heading("Pesquisa", query);
+            page.heading(localized(R.string.search_2), query);
             page.noFooter();
             JSONObject input = put(fileInput(path), "query", query);
             put(input, "content", true);
             page.load("files.search", input, result -> {
                 JSONArray entries = array(result, "entries");
-                if (entries.length() == 0) page.empty("Nenhum arquivo encontrado.");
+                if (entries.length() == 0) page.empty(localized(R.string.no_files_found));
                 for (int i = 0; i < entries.length(); i++) {
                     JSONObject entry = entries.optJSONObject(i);
                     if (entry != null) fileTile(page, entry, path);
@@ -1466,12 +1473,12 @@ final class OrbitAssistantViewWork {
         page.load("files.read", fileInput(path), result -> {
             String text = result.isNull("text") ? null : result.optString("text", null);
             if (text == null) {
-                page.paragraph("Visualização externa disponível para arquivos compatíveis.");
-                page.button("Abrir no Android", () -> attachment(path, false));
-                page.button("Compartilhar", () -> attachment(path, true));
-                page.button("Detalhes", () -> fileDetails(object(result, "entry")));
+                page.paragraph(localized(R.string.external_preview_available_for_supported_files));
+                page.button(localized(R.string.open_on_android), () -> attachment(path, false));
+                page.button(localized(R.string.share), () -> attachment(path, true));
+                page.button(localized(R.string.ui_details), () -> fileDetails(object(result, "entry")));
             } else {
-                TextView preview = ui.text(text.isEmpty() ? "Arquivo vazio" : text, 13, TEXT);
+                TextView preview = ui.text(text.isEmpty() ? localized(R.string.empty_file) : text, 13, TEXT);
                 preview.setTextIsSelectable(true);
                 preview.setTypeface(Typeface.MONOSPACE);
                 preview.setLineSpacing(ui.dp(2), 1);
@@ -1480,14 +1487,14 @@ final class OrbitAssistantViewWork {
                 ui.add(page.content, preview, MATCH, WRAP);
                 ui.gap(page.content, 12);
                 if (result.optBoolean("editable")) {
-                    page.footer("Editar arquivo", () -> editFile(page, path, text, result.optString("version"), () -> {
+                    page.footer(localized(R.string.edit_file), () -> editFile(page, path, text, result.optString("version"), () -> {
                         page.pop();
                         openFile(page, entry, currentPath);
                     }));
                 }
-                page.button("Conversar sobre este arquivo", () -> discussFile(path, text));
-                page.button("Compartilhar", () -> attachment(path, true));
-                page.button("Histórico de versões", () -> {
+                page.button(localized(R.string.chat_about_this_file), () -> discussFile(path, text));
+                page.button(localized(R.string.share), () -> attachment(path, true));
+                page.button(localized(R.string.version_history), () -> {
                     page.push(() -> {
                         page.pop();
                         openFile(page, entry, currentPath);
@@ -1500,29 +1507,29 @@ final class OrbitAssistantViewWork {
 
     private void discussFile(String path, String text) {
         if (text == null || text.isEmpty()) {
-            owner.toast("Não há conteúdo de texto disponível.");
+            owner.toast(localized(R.string.no_text_content_available));
             return;
         }
         String excerpt = text.length() > 12000 ? text.substring(0, 12000) : text;
-        ui.confirm("Conversar sobre o arquivo", "Adicionar uma prévia de até 12 mil caracteres ao rascunho? Revise antes de enviar ao modelo.", "Abrir conversa", () -> {
-            owner.prepareChat("Sobre o arquivo " + path + ":\n\n" + excerpt + "\n\n");
+        ui.confirm(localized(R.string.chat_about_the_file), localized(R.string.add_a_preview_of_up_to_12), localized(R.string.open_conversation), () -> {
+            owner.prepareChat(localized(R.string.about_the_file) + path + ":\n\n" + excerpt + "\n\n");
         });
     }
 
     private void fileDetails(JSONObject entry) {
         String details = entry.optString("path") + "\n\n" + size(entry.optLong("size"));
         if (entry.optLong("modified") > 0) details += "\nModificado " + ui.ago(entry.optLong("modified"));
-        ui.detail(entry.optString("name", "Detalhes"), details);
+        ui.detail(entry.optString("name", localized(R.string.ui_details)), details);
     }
 
     private void editFile(Page page, String path, String initial, String version, Runnable onDone) {
-        EditText field = ui.field("Conteúdo do arquivo", initial, true);
+        EditText field = ui.field(localized(R.string.file_contents), initial, true);
         field.setTypeface(Typeface.MONOSPACE);
         ScrollView scroller = ui.scroll();
         scroller.addView(form(field));
         OrbitAssistantSheet dialog = new OrbitAssistantSheet.Builder(ui).setTitle(path).setView(scroller)
-                .setNegativeButton("Cancelar", null).setNeutralButton("Perguntar à IA", null)
-                .setPositiveButton("Revisar", null).create();
+                .setNegativeButton(localized(R.string.cancel), null).setNeutralButton(localized(R.string.ask_the_ai), null)
+                .setPositiveButton(localized(R.string.ui_review), null).create();
         dialog.setOnShowListener(dial -> {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
                 int start = Math.max(0, field.getSelectionStart());
@@ -1543,13 +1550,13 @@ final class OrbitAssistantViewWork {
                     if (!dialog.isShowing()) return;
                     String diff = answer.optString("diff");
                     if (!answer.optBoolean("changed") && !version.isEmpty()) {
-                        owner.toast("O conteúdo está igual à versão atual.");
+                        owner.toast(localized(R.string.the_content_is_the_same_as_the));
                         return;
                     }
                     String message = diff.isEmpty()
-                            ? (answer.optBoolean("truncated") ? "Prévia do diff indisponível para este tamanho." : "Novo arquivo vazio.")
+                            ? (answer.optBoolean("truncated") ? localized(R.string.diff_preview_unavailable_for_this_size) : localized(R.string.new_empty_file))
                             : diff;
-                    if (answer.optBoolean("truncated") && !diff.isEmpty()) message += "\n\nPrévia parcial.";
+                    if (answer.optBoolean("truncated") && !diff.isEmpty()) message += localized(R.string.n_npartial_preview);
                     LinearLayout review = ui.column();
                     ui.padding(review, 20, 13);
                     ScrollView preview = ui.scroll();
@@ -1558,8 +1565,8 @@ final class OrbitAssistantViewWork {
                     patch.setTextIsSelectable(true);
                     preview.addView(patch);
                     ui.add(review, preview, MATCH, 280);
-                    new OrbitAssistantSheet.Builder(ui).setTitle("Revisar alterações").setView(review)
-                            .setNegativeButton("Voltar", null).setPositiveButton("Salvar", (question, which) -> {
+                    new OrbitAssistantSheet.Builder(ui).setTitle(localized(R.string.review_changes)).setView(review)
+                            .setNegativeButton(localized(R.string.back), null).setPositiveButton(localized(R.string.save), (question, which) -> {
                                 put(payload, "confirm", true);
                                 owner.request("files.write", payload, saved -> {
                                     dialog.dismiss();
@@ -1581,27 +1588,27 @@ final class OrbitAssistantViewWork {
         boolean directory = entry.optString("kind").equals("directory");
         ArrayList<String> options = new ArrayList<>();
         ArrayList<Runnable> actions = new ArrayList<>();
-        addChoice(options, actions, "Detalhes", () -> fileDetails(entry));
+        addChoice(options, actions, localized(R.string.ui_details), () -> fileDetails(entry));
         if (!directory) {
-            addChoice(options, actions, "Abrir no Android", () -> attachment(path, false));
-            addChoice(options, actions, "Compartilhar", () -> attachment(path, true));
-            addChoice(options, actions, "Conversar sobre o arquivo", () -> owner.request("files.read", fileInput(path),
+            addChoice(options, actions, localized(R.string.open_on_android), () -> attachment(path, false));
+            addChoice(options, actions, localized(R.string.share), () -> attachment(path, true));
+            addChoice(options, actions, localized(R.string.chat_about_the_file), () -> owner.request("files.read", fileInput(path),
                     data -> discussFile(path, data.isNull("text") ? null : data.optString("text"))));
         }
-        addChoice(options, actions, entry.optBoolean("favorite") ? "Desfavoritar" : "Favoritar", () ->
+        addChoice(options, actions, entry.optBoolean("favorite") ? localized(R.string.ui_remove_from_favorites) : localized(R.string.ui_add_to_favorites), () ->
                 owner.request("files.favorite", put(fileInput(path), "favorite", !entry.optBoolean("favorite")),
                         answer -> browse(page, currentPath)));
-        addChoice(options, actions, "Renomear", () -> ui.ask("Renomear", "Novo nome", name, false, replacement ->
-                changeFile(page, currentPath, "files.rename", put(fileInput(path), "name", replacement), "Renomear", path + " → " + replacement)));
-        addChoice(options, actions, "Mover", () -> ui.ask("Mover", "Novo caminho relativo, incluindo o nome", path, false, destination ->
-                changeFile(page, currentPath, "files.move", put(fileInput(path), "destination", destination), "Mover", path + " → " + destination)));
-        addChoice(options, actions, "Copiar", () -> ui.ask("Copiar", "Novo caminho relativo, incluindo o nome", path, false, destination ->
-                changeFile(page, currentPath, "files.copy", put(fileInput(path), "destination", destination), "Copiar", path + " → " + destination)));
-        addChoice(options, actions, "Compactar em ZIP", () -> archiveSelection(page, currentPath, path));
-        if (archiveName(name)) addChoice(options, actions, "Extrair", () -> extract(page, path, currentPath));
-        addChoice(options, actions, "Histórico de versões", () -> openVersions(page, path, false));
-        addChoice(options, actions, "Enviar para a lixeira", () -> changeFile(page, currentPath, "files.trash", fileInput(path),
-                "Enviar à lixeira", "Mover " + name + " para a lixeira? Você poderá restaurar depois."));
+        addChoice(options, actions, localized(R.string.rename), () -> ui.ask(localized(R.string.rename), localized(R.string.new_name), name, false, replacement ->
+                changeFile(page, currentPath, "files.rename", put(fileInput(path), "name", replacement), localized(R.string.rename), path + " → " + replacement)));
+        addChoice(options, actions, localized(R.string.ui_move), () -> ui.ask(localized(R.string.ui_move), localized(R.string.new_relative_path_including_name), path, false, destination ->
+                changeFile(page, currentPath, "files.move", put(fileInput(path), "destination", destination), localized(R.string.ui_move), path + " → " + destination)));
+        addChoice(options, actions, localized(R.string.copy), () -> ui.ask(localized(R.string.copy), localized(R.string.new_relative_path_including_name), path, false, destination ->
+                changeFile(page, currentPath, "files.copy", put(fileInput(path), "destination", destination), localized(R.string.copy), path + " → " + destination)));
+        addChoice(options, actions, localized(R.string.compress_in_zip), () -> archiveSelection(page, currentPath, path));
+        if (archiveName(name)) addChoice(options, actions, localized(R.string.ui_extract), () -> extract(page, path, currentPath));
+        addChoice(options, actions, localized(R.string.version_history), () -> openVersions(page, path, false));
+        addChoice(options, actions, localized(R.string.send_to_trash), () -> changeFile(page, currentPath, "files.trash", fileInput(path),
+                localized(R.string.send_to_trash_2), localized(R.string.ui_move_2) + name + localized(R.string.to_the_trash_you_can_restore_later)));
         ui.choose(name, options.toArray(new String[0]), position -> actions.get(position).run());
     }
 
@@ -1613,13 +1620,13 @@ final class OrbitAssistantViewWork {
     }
 
     private void directoryActions(Page page, String path) {
-        String[] labels = {"Nova pasta", "Novo arquivo", "Organizar pasta", "Pesquisar duplicados", "Compactar itens",
-                "Versões e backups", "Lixeira", "Downloads", "Regras automáticas", "Permissões desta pasta", "Trocar ambiente"};
-        ui.choose("Arquivos", labels, index -> {
+        String[] labels = {localized(R.string.new_folder), localized(R.string.new_file), localized(R.string.organize_folder), localized(R.string.ui_find_duplicates), localized(R.string.ui_archive_items),
+                localized(R.string.versions_and_backups), localized(R.string.ui_trash), "Downloads", localized(R.string.automatic_rules), localized(R.string.permissions_for_this_folder), localized(R.string.ui_switch_workspace)};
+        ui.choose(localized(R.string.files_2), labels, index -> {
             switch (index) {
-                case 0: ui.ask("Nova pasta", "Nome", "", false, name -> owner.request("files.mkdir",
+                case 0: ui.ask(localized(R.string.new_folder), localized(R.string.name), "", false, name -> owner.request("files.mkdir",
                         fileInput(join(path, name)), result -> browse(page, path))); break;
-                case 1: ui.ask("Novo arquivo", "Nome com extensão", "", false, name ->
+                case 1: ui.ask(localized(R.string.new_file), localized(R.string.name_with_extension), "", false, name ->
                         editFile(page, join(path, name), "", "", () -> browse(page, path))); break;
                 case 2: organize(page, path); break;
                 case 3: cleanup(page, path); break;
@@ -1629,7 +1636,7 @@ final class OrbitAssistantViewWork {
                 case 7: listDownloads(page); break;
                 case 8: rules(page, path, true); break;
                 case 9: permissions(page, path, true); break;
-                default: chooseWorkspace("Escolher ambiente", true, item -> browse(page, ""));
+                default: chooseWorkspace(localized(R.string.choose_environment), true, item -> browse(page, ""));
             }
         });
     }
@@ -1650,34 +1657,34 @@ final class OrbitAssistantViewWork {
                 paths.add(move.optString("path"));
                 labels.add(move.optString("path") + " → " + move.optString("destination"));
             }
-            chooseMultiple(conflicts == 0 ? "Revisar organização" : "Revisar organização · " + conflicts + " conflito(s)",
+            chooseMultiple(conflicts == 0 ? localized(R.string.review_organization) : localized(R.string.review_organization_2) + conflicts + " conflito(s)",
                     labels, paths, selected -> changeFile(page, path, "files.organize", put(fileInput(path), "paths", selected),
-                            "Organizar", "Mover " + selected.length() + " arquivo(s) para os destinos selecionados?"));
+                            localized(R.string.ui_organize), localized(R.string.ui_move_2) + selected.length() + localized(R.string.file_s_for_the_selected_destinations)));
         });
     }
 
     private void cleanup(Page page, String path) {
         page.push(() -> browse(page, path));
-        page.heading("Limpeza inteligente", "Selecione individualmente o que pode ir para a lixeira.");
+        page.heading(localized(R.string.ui_smart_cleanup), localized(R.string.individually_select_what_can_go_in_the));
         page.noFooter();
         page.load("files.cleanup", fileInput(path), result -> {
             JSONArray groups = array(result, "duplicates");
             for (int i = 0; i < groups.length(); i++) {
                 JSONArray group = groups.optJSONArray(i);
                 if (group == null) continue;
-                page.section("Arquivos idênticos");
+                page.section(localized(R.string.identical_files));
                 for (int j = 0; j < group.length(); j++) {
                     JSONObject entry = group.optJSONObject(j);
                     if (entry != null) cleanupEntry(page, entry, path);
                 }
             }
             JSONArray incomplete = array(result, "suggestions");
-            if (incomplete.length() > 0) page.section("Downloads possivelmente incompletos");
+            if (incomplete.length() > 0) page.section(localized(R.string.ui_possibly_incomplete_downloads));
             for (int i = 0; i < incomplete.length(); i++) {
                 JSONObject entry = incomplete.optJSONObject(i);
                 if (entry != null) cleanupEntry(page, entry, path);
             }
-            if (groups.length() == 0 && incomplete.length() == 0) page.empty("Nenhuma sugestão encontrada.");
+            if (groups.length() == 0 && incomplete.length() == 0) page.empty(localized(R.string.no_suggestions_found));
         });
     }
 
@@ -1685,9 +1692,9 @@ final class OrbitAssistantViewWork {
         String name = entry.optString("name");
         String relative = entry.optString("path");
         ui.add(page.content, ui.tile("file", name, relative, size(entry.optLong("size")), BLUE,
-                () -> ui.choose(name, new String[]{"Ver detalhes", "Enviar à lixeira"}, index -> {
+                () -> ui.choose(name, new String[]{localized(R.string.ui_view_details), localized(R.string.send_to_trash_2)}, index -> {
                     if (index == 0) fileDetails(entry);
-                    else ui.confirm("Enviar à lixeira", "Mover " + relative + "?", "Mover", () ->
+                    else ui.confirm(localized(R.string.send_to_trash_2), localized(R.string.ui_move_2) + relative + "?", localized(R.string.ui_move), () ->
                             owner.request("files.trash", put(fileInput(relative), "confirm", true), result -> {
                                 page.pop();
                                 cleanup(page, path);
@@ -1712,13 +1719,13 @@ final class OrbitAssistantViewWork {
                     ids.add(entry.optString("path"));
                 }
             }
-            chooseMultiple("Itens para compactar", labels, ids, chosen -> archiveDestination(page, currentPath, chosen));
+            chooseMultiple(localized(R.string.items_to_zip), labels, ids, chosen -> archiveDestination(page, currentPath, chosen));
         });
     }
 
     private void archiveDestination(Page page, String path, JSONArray ids) {
-        ui.ask("Compactar", "Destino do ZIP", join(path, "arquivos.zip"), false, destination ->
-                ui.ask("Excluir do ZIP", "Padrões separados por vírgulas", "node_modules/**,build/**,__pycache__/**", false, exclude -> {
+        ui.ask(localized(R.string.ui_archive_2), localized(R.string.zip_destination), join(path, localized(R.string.ui_files_zip)), false, destination ->
+                ui.ask(localized(R.string.delete_from_zip), localized(R.string.comma_separated_patterns), "node_modules/**,build/**,__pycache__/**", false, exclude -> {
                     JSONObject input = put(selectionPayload(), "paths", ids);
                     put(input, "destination", destination);
                     JSONArray exclusions = new JSONArray();
@@ -1726,18 +1733,18 @@ final class OrbitAssistantViewWork {
                         if (!pattern.trim().isEmpty()) exclusions.put(pattern.trim());
                     }
                     put(input, "exclude", exclusions);
-                    changeFile(page, path, "files.archive", input, "Compactar", "Criar " + destination + "?");
+                    changeFile(page, path, "files.archive", input, localized(R.string.ui_archive_2), localized(R.string.create_2) + destination + "?");
                 }));
     }
 
     private void showArchive(Page page, JSONObject entry, String currentPath) {
         String path = entry.optString("path");
         page.push(() -> browse(page, currentPath));
-        page.heading(entry.optString("name"), "Conteúdo do arquivo compactado");
-        page.footer("Extrair", () -> extract(page, path, currentPath));
+        page.heading(entry.optString("name"), localized(R.string.compressed_file_content));
+        page.footer(localized(R.string.ui_extract), () -> extract(page, path, currentPath));
         page.load("files.archive.list", fileInput(path), result -> {
             JSONArray entries = array(result, "entries");
-            if (entries.length() == 0) page.empty("Arquivo compactado vazio.");
+            if (entries.length() == 0) page.empty(localized(R.string.empty_compressed_file));
             for (int i = 0; i < entries.length(); i++) {
                 JSONObject item = entries.optJSONObject(i);
                 if (item == null) continue;
@@ -1749,9 +1756,9 @@ final class OrbitAssistantViewWork {
     }
 
     private void extract(Page page, String archive, String currentPath) {
-        ui.ask("Extrair", "Pasta de destino", join(currentPath, "extraidos"), false, destination ->
+        ui.ask(localized(R.string.ui_extract), localized(R.string.destination_folder), join(currentPath, localized(R.string.ui_extracted)), false, destination ->
                 changeFile(page, currentPath, "files.extract", put(fileInput(archive), "destination", destination),
-                        "Extrair", "Extrair " + archive + " para " + destination + "?"));
+                        localized(R.string.ui_extract), localized(R.string.ui_extract_2) + archive + " para " + destination + "?"));
     }
 
     private void openVersions(Page page, String path, boolean trash) {
@@ -1761,7 +1768,7 @@ final class OrbitAssistantViewWork {
     }
 
     private void versions(Page page, String path, boolean trash) {
-        page.heading(trash ? "Lixeira" : "Versões e backups", path.isEmpty() ? "Arquivos preservados neste ambiente." : path);
+        page.heading(trash ? localized(R.string.ui_trash) : localized(R.string.versions_and_backups), path.isEmpty() ? localized(R.string.files_preserved_in_this_environment) : path);
         page.noFooter();
         page.load(trash ? "files.trash.list" : "files.history", fileInput(path), result -> {
             JSONArray revisions = array(result, "revisions");
@@ -1776,22 +1783,22 @@ final class OrbitAssistantViewWork {
                 count++;
                 ui.add(page.content, ui.tile(trash ? "trash" : "clock", basename(item), item, ui.ago(revision.optLong("created")), LILAC,
                         () -> ui.choose(basename(item), trash
-                                ? new String[]{"Restaurar", "Excluir permanentemente"}
-                                : new String[]{"Comparar com versão atual", "Restaurar"}, index -> {
+                                ? new String[]{localized(R.string.ui_restore), localized(R.string.permanently_delete)}
+                                : new String[]{localized(R.string.compare_with_current_version), localized(R.string.ui_restore)}, index -> {
                             if (index == 0 && !trash) {
                                 owner.request("files.diff", put(selectionPayload(), "id", id),
-                                        diff -> ui.detail("Alterações", diff.optString("diff", "Sem diferenças.")));
+                                        diff -> ui.detail(localized(R.string.changes_2), diff.optString("diff", localized(R.string.no_differences))));
                             } else if (index == 1 && trash) {
-                                ui.confirm("Excluir permanentemente", "Apagar a cópia de " + item + " da lixeira?",
-                                        "Excluir", () -> owner.request("files.purge", jsonWithId(id), data -> versions(page, path, true)));
+                                ui.confirm(localized(R.string.permanently_delete), localized(R.string.delete_copy_of) + item + localized(R.string.from_the_trash_can),
+                                        localized(R.string.delete_2), () -> owner.request("files.purge", jsonWithId(id), data -> versions(page, path, true)));
                             } else {
-                                ui.confirm("Restaurar versão", "Restaurar " + item + "?", "Restaurar",
+                                ui.confirm(localized(R.string.restore_version), localized(R.string.ui_restore_2) + item + "?", localized(R.string.ui_restore),
                                         () -> owner.request("files.restore", jsonWithId(id), data -> versions(page, path, trash)));
                             }
                         })), MATCH, WRAP);
                 ui.gap(page.content, 6);
             }
-            if (count == 0) page.empty(trash ? "A lixeira está vazia." : "Nenhuma versão anterior disponível.");
+            if (count == 0) page.empty(trash ? localized(R.string.the_recycle_bin_is_empty) : localized(R.string.no_previous_version_available));
         });
     }
 
@@ -1808,15 +1815,15 @@ final class OrbitAssistantViewWork {
     }
 
     private void downloadOverview(Page page, String path) {
-        page.heading("Downloads", "Acompanhe arquivos baixados pelo Workspace.");
-        page.footer("Novo download", () -> ui.ask("Novo download", "Endereço HTTPS", "", false, url ->
-                ui.ask("Destino", "Nome do arquivo ou caminho relativo", join(path, "download"), false, destination ->
-                        ui.confirm("Baixar arquivo", url + "\n→ " + destination, "Baixar", () ->
+        page.heading("Downloads", localized(R.string.track_files_downloaded_through_workspace));
+        page.footer(localized(R.string.new_download), () -> ui.ask(localized(R.string.new_download), localized(R.string.https_address), "", false, url ->
+                ui.ask(localized(R.string.destination), localized(R.string.file_name_or_relative_path), join(path, "download"), false, destination ->
+                        ui.confirm(localized(R.string.download_file), url + "\n→ " + destination, localized(R.string.ui_download), () ->
                                 owner.request("files.download", put(put(put(selectionPayload(), "url", url), "destination", destination), "confirm", true),
                                         result -> downloadOverview(page, path))))));
         page.load("workspace.download.list", selectionPayload(), result -> {
             JSONArray downloads = result.has("downloads") ? array(result, "downloads") : array(result, "processes");
-            if (downloads.length() == 0) page.empty("Nenhum download registrado.");
+            if (downloads.length() == 0) page.empty(localized(R.string.no_downloads_registered));
             for (int i = 0; i < downloads.length(); i++) {
                 JSONObject item = downloads.optJSONObject(i);
                 if (item == null) continue;
@@ -1828,8 +1835,8 @@ final class OrbitAssistantViewWork {
                 ui.add(page.content, ui.tile("download", name, state(status) + metric, "", BLUE,
                         () -> {
                             if (status.equals("running") || status.equals("paused")) {
-                                String verb = status.equals("running") ? "Pausar" : "Retomar";
-                                ui.choose(name, new String[]{verb, "Interromper", "Ver log"}, index -> {
+                                String verb = status.equals("running") ? localized(R.string.ui_pause) : localized(R.string.resume);
+                                ui.choose(name, new String[]{verb, "Interromper", localized(R.string.ui_view_log)}, index -> {
                                     if (index == 2) {
                                         page.push(() -> downloadOverview(page, path));
                                         terminal(page, item, json("name", "Downloads"));
@@ -1845,29 +1852,29 @@ final class OrbitAssistantViewWork {
                         }), MATCH, WRAP);
                 ui.gap(page.content, 6);
             }
-            page.button("Atualizar", () -> downloadOverview(page, path));
+            page.button(localized(R.string.refresh), () -> downloadOverview(page, path));
         });
     }
 
     private void rules(Page page, String path, boolean deeper) {
         if (deeper) page.push(() -> browse(page, path));
-        page.heading("Regras automáticas", "Organize novos arquivos por extensão em ambientes autônomos.");
-        page.footer("Nova regra", () -> ui.ask("Organização automática", "Extensão (por exemplo, APK)", "", false, extension ->
-                ui.ask("Pasta de destino", "Caminho relativo", join(path, "Organizados"), false, destination ->
-                        ui.confirm("Ativar regra", "Mover arquivos ." + extension + " para " + destination + "?", "Ativar", () ->
+        page.heading(localized(R.string.automatic_rules), localized(R.string.organize_new_files_by_extension_in_standalone));
+        page.footer(localized(R.string.new_rule), () -> ui.ask(localized(R.string.automatic_organization), localized(R.string.extension_e_g_apk), "", false, extension ->
+                ui.ask(localized(R.string.destination_folder), localized(R.string.relative_path), join(path, localized(R.string.ui_organized)), false, destination ->
+                        ui.confirm(localized(R.string.activate_rule), localized(R.string.move_files_2) + extension + " para " + destination + "?", localized(R.string.enable), () ->
                                 owner.request("files.rules.save", put(put(put(fileInput(path), "extension", extension), "destination", destination), "confirm", true),
                                         result -> rules(page, path, false))))));
         page.load("files.rules.list", selectionPayload(), result -> {
             JSONArray entries = array(result, "rules");
-            if (entries.length() == 0) page.empty("Nenhuma regra configurada.");
+            if (entries.length() == 0) page.empty(localized(R.string.no_rules_configured));
             for (int i = 0; i < entries.length(); i++) {
                 JSONObject rule = entries.optJSONObject(i);
                 if (rule == null) continue;
                 String extension = rule.optString("extension");
                 String target = rule.optString("destination");
                 ui.add(page.content, ui.tile("folder", "*." + extension, rule.optString("source") + " → " + target,
-                        rule.optInt("enabled") != 0 ? "Ativa" : "Desativada", GREEN,
-                        () -> ui.confirm("Remover regra", "Cancelar a organização automática de ." + extension + "?", "Remover",
+                        rule.optInt("enabled") != 0 ? localized(R.string.active_2) : localized(R.string.ui_disabled), GREEN,
+                        () -> ui.confirm(localized(R.string.remove_rule), localized(R.string.cancel_automatic_organization_of) + extension + "?", localized(R.string.remove_2),
                                 () -> owner.request("files.rules.delete", jsonWithId(rule.optString("id")), ans -> rules(page, path, false)))), MATCH, WRAP);
                 ui.gap(page.content, 6);
             }
@@ -1876,21 +1883,21 @@ final class OrbitAssistantViewWork {
 
     private void permissions(Page page, String path, boolean deeper) {
         if (deeper) page.push(() -> browse(page, path));
-        page.heading("Acesso da IA", path.isEmpty() ? "Permissões do ambiente e de suas pastas" : path);
-        page.footer("Definir permissão", () -> editPermission(page, path, null));
+        page.heading(localized(R.string.ai_access), path.isEmpty() ? localized(R.string.permissions_for_the_environment_and_its_folders) : path);
+        page.footer(localized(R.string.set_permission), () -> editPermission(page, path, null));
         page.load("files.permissions.list", selectionPayload(), result -> {
             JSONArray rules = array(result, "permissions");
-            if (rules.length() == 0) page.empty("Nenhuma permissão de pasta definida.");
+            if (rules.length() == 0) page.empty(localized(R.string.no_folder_permissions_set));
             for (int i = 0; i < rules.length(); i++) {
                 JSONObject rule = rules.optJSONObject(i);
                 if (rule == null) continue;
                 String rulePath = rule.optString("path");
                 String type = permissionLabel(rule.optString("access"));
                 if (rule.optBoolean("localOnly")) type += " · Somente local";
-                ui.add(page.content, ui.tile("folder", rulePath.isEmpty() ? "Raiz do ambiente" : rulePath, type, "", ACCENT,
-                        () -> ui.choose("Acesso da IA", new String[]{"Editar permissão", "Remover permissão"}, index -> {
+                ui.add(page.content, ui.tile("folder", rulePath.isEmpty() ? localized(R.string.root_of_the_environment) : rulePath, type, "", ACCENT,
+                        () -> ui.choose(localized(R.string.ai_access), new String[]{localized(R.string.edit_permission), localized(R.string.remove_permission)}, index -> {
                             if (index == 0) editPermission(page, path, rule);
-                            else ui.confirm("Remover permissão", "Voltar a usar a permissão herdada?", "Remover", () ->
+                            else ui.confirm(localized(R.string.remove_permission), localized(R.string.go_back_to_using_inherited_permission), localized(R.string.remove_2), () ->
                                     owner.request("files.permissions.delete", put(fileInput(rulePath), "confirm", true),
                                             response -> permissions(page, path, false)));
                         })), MATCH, WRAP);
@@ -1901,37 +1908,37 @@ final class OrbitAssistantViewWork {
 
     private String permissionLabel(String mode) {
         switch (mode) {
-            case "private": return "Privada";
-            case "read": return "Leitura";
-            case "edit": return "Edição";
-            case "manage": return "Gerenciamento";
-            case "delete": return "Exclusão";
+            case "private": return localized(R.string.ui_private);
+            case "read": return localized(R.string.ui_read_2);
+            case "edit": return localized(R.string.edition);
+            case "manage": return localized(R.string.ui_management);
+            case "delete": return localized(R.string.exclusion);
             default: return mode;
         }
     }
 
     private void editPermission(Page page, String here, JSONObject existing) {
         String[] modes = {"private", "read", "edit", "manage", "delete"};
-        String[] labels = {"Privada", "Leitura", "Edição", "Gerenciamento", "Exclusão"};
+        String[] labels = {localized(R.string.ui_private), localized(R.string.ui_read_2), localized(R.string.edition), localized(R.string.ui_management), localized(R.string.exclusion)};
         String initial = existing == null ? "private" : existing.optString("access", "private");
         String path = existing == null ? here : existing.optString("path");
-        EditText field = ui.field("Caminho relativo (vazio para a raiz)", path, false);
+        EditText field = ui.field(localized(R.string.relative_path_empty_for_root), path, false);
         android.widget.CheckBox protect = new android.widget.CheckBox(owner.activity);
-        protect.setText("Somente processamento local");
+        protect.setText(localized(R.string.ui_local_processing_only));
         protect.setChecked(existing == null || existing.optBoolean("localOnly"));
         String[] selected = {initial};
-        EditText access = ui.field("Permissão", permissionLabel(initial), false);
+        EditText access = ui.field(localized(R.string.permission), permissionLabel(initial), false);
         access.setFocusable(false);
-        access.setOnClickListener(view -> ui.choose("Acesso da IA", labels, position -> {
+        access.setOnClickListener(view -> ui.choose(localized(R.string.ai_access), labels, position -> {
             selected[0] = modes[position];
             access.setText(labels[position]);
         }));
-        OrbitAssistantSheet dialog = editorDialog("Permissão de pasta", form(field, access, protect), "Salvar");
+        OrbitAssistantSheet dialog = editorDialog(localized(R.string.folder_permission), form(field, access, protect), localized(R.string.save));
         dialog.setOnShowListener(dial -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             JSONObject input = put(fileInput(string(field)), "access", selected[0]);
             put(input, "localOnly", protect.isChecked());
             put(input, "confirm", true);
-            ui.confirm("Aplicar acesso da IA", "Permissão: " + permissionLabel(selected[0]) + ".", "Aplicar", () ->
+            ui.confirm(localized(R.string.apply_ai_access), localized(R.string.permission_2) + permissionLabel(selected[0]) + ".", localized(R.string.apply), () ->
                     owner.request("files.permissions.set", input, result -> {
                         dialog.dismiss();
                         permissions(page, here, false);
@@ -1947,16 +1954,16 @@ final class OrbitAssistantViewWork {
 
     private void chooseMultiple(String title, ArrayList<String> labels, ArrayList<String> ids, Consumer<JSONArray> action) {
         if (labels.isEmpty()) {
-            owner.toast("Nenhum item disponível.");
+            owner.toast(localized(R.string.no_items_available));
             return;
         }
         boolean[] checked = new boolean[labels.size()];
         new OrbitAssistantSheet.Builder(ui).setTitle(title)
                 .setMultiChoiceItems(labels.toArray(new String[0]), checked, (dial, index, selected) -> checked[index] = selected)
-                .setNegativeButton("Cancelar", null).setPositiveButton("Continuar", (dial, button) -> {
+                .setNegativeButton(localized(R.string.cancel), null).setPositiveButton(localized(R.string.continue_action), (dial, button) -> {
                     JSONArray selected = new JSONArray();
                     for (int i = 0; i < checked.length; i++) if (checked[i]) selected.put(ids.get(i));
-                    if (selected.length() == 0) owner.toast("Selecione pelo menos um item.");
+                    if (selected.length() == 0) owner.toast(localized(R.string.select_at_least_one_item));
                     else action.accept(selected);
                 }).show();
     }
@@ -1999,13 +2006,13 @@ final class OrbitAssistantViewWork {
                         intent.setClipData(android.content.ClipData.newRawUri(displayName, uri));
                         intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         try {
-                            owner.activity.startActivity(android.content.Intent.createChooser(intent, share ? "Compartilhar" : "Abrir com"));
+                            owner.activity.startActivity(android.content.Intent.createChooser(intent, share ? localized(R.string.share) : localized(R.string.open_with)));
                         } catch (android.content.ActivityNotFoundException e) {
-                            owner.toast("Nenhum aplicativo compatível instalado.");
+                            owner.toast(localized(R.string.no_compatible_applications_installed));
                         }
                     });
                 } catch (IllegalArgumentException | java.io.IOException e) {
-                    owner.activity.runOnUiThread(() -> owner.toast("Não foi possível preparar este arquivo."));
+                    owner.activity.runOnUiThread(() -> owner.toast(localized(R.string.this_file_could_not_be_prepared)));
                 }
             }, "orbita-share").start();
     }
@@ -2023,7 +2030,7 @@ final class OrbitAssistantViewWork {
                 }
             }
             if (names.isEmpty()) {
-                owner.toast("Nenhum ambiente está disponível.");
+                owner.toast(localized(R.string.no_environments_are_available));
                 return;
             }
             ui.choose(title, names.toArray(new String[0]), position -> {
@@ -2155,12 +2162,12 @@ final class OrbitAssistantViewWork {
         ScrollView scroll = ui.scroll();
         scroll.addView(form);
         return new OrbitAssistantSheet.Builder(ui).setTitle(title).setView(scroll)
-                .setNegativeButton("Cancelar", null).setPositiveButton(action, null).create();
+                .setNegativeButton(localized(R.string.cancel), null).setPositiveButton(action, null).create();
     }
 
     private boolean fieldEmpty(EditText view) {
         if (!string(view).isEmpty()) return false;
-        view.setError("Preencha este campo");
+        view.setError(localized(R.string.fill_in_this_field));
         return true;
     }
 
@@ -2201,32 +2208,37 @@ final class OrbitAssistantViewWork {
     private static String kind(String value) {
         switch (value) {
             case "build": return "Build";
-            case "test": return "Teste";
+            case "test": return localized(R.string.ui_test);
             case "terminal": return "Terminal";
-            case "run": return "Aplicação";
+            case "run": return localized(R.string.application);
             case "download": return "Download";
-            default: return value.isEmpty() ? "Geral" : value;
+            case "Escrita":
+            case "Writing": return localized(R.string.writing);
+            case "Audiovisual": return localized(R.string.ui_media);
+            case "Remoto": return localized(R.string.ui_remote);
+            case "Geral": return localized(R.string.ui_general);
+            default: return value.isEmpty() ? localized(R.string.ui_general) : value;
         }
     }
 
     private static String state(String value) {
         switch (value) {
-            case "observer": return "Observador";
-            case "collaborative": return "Colaborativo";
-            case "autonomous": return "Autônomo";
-            case "running": return "Em execução";
-            case "queued": case "pending": case "dispatching": return "Em espera";
-            case "stopping": return "Encerrando";
-            case "paused": return "Pausado";
+            case "observer": return localized(R.string.ui_observer);
+            case "collaborative": return localized(R.string.ui_collaborative);
+            case "autonomous": return localized(R.string.autonomous);
+            case "running": return localized(R.string.running);
+            case "queued": case "pending": case "dispatching": return localized(R.string.on_hold);
+            case "stopping": return localized(R.string.ui_stopping_2);
+            case "paused": return localized(R.string.ui_paused);
             case "manual_required": case "approval": case "awaiting_approval":
-            case "pending_approval": case "waiting_for_approval": return "Aguardando autorização";
-            case "succeeded": case "completed": case "finished": return "Concluído";
-            case "failed": return "Falhou";
-            case "stopped": case "interrupted": return "Interrompido";
-            case "canceled": case "cancelled": return "Cancelado";
-            case "rejected": return "Recusado";
-            case "unknown": return "Resultado incerto";
-            default: return value.isEmpty() ? "Indisponível" : value;
+            case "pending_approval": case "waiting_for_approval": return localized(R.string.waiting_for_authorization);
+            case "succeeded": case "completed": case "finished": return localized(R.string.completed_4);
+            case "failed": return localized(R.string.ui_failed);
+            case "stopped": case "interrupted": return localized(R.string.interrupted);
+            case "canceled": case "cancelled": return localized(R.string.ui_cancelled);
+            case "rejected": return localized(R.string.ui_declined);
+            case "unknown": return localized(R.string.uncertain_outcome);
+            default: return value.isEmpty() ? localized(R.string.unavailable) : value;
         }
     }
 
@@ -2247,9 +2259,9 @@ final class OrbitAssistantViewWork {
             String status = "● " + owner.status();
             ui.add(layout, owner.top("Órbita IA", status, true, () -> {
                 if (!back()) owner.host.navigate("assistant");
-            }, search, () -> ui.choose("Órbita IA", new String[]{"Atualizar tela", "Configurações"}, index -> {
+            }, search, () -> ui.choose("Órbita IA", new String[]{localized(R.string.update_screen), localized(R.string.settings)}, index -> {
                 if (index == 1) owner.host.navigate("assistant.settings");
-                else if (heading.equals("Projetos")) owner.host.navigate("projects");
+                else if (heading.equals(localized(R.string.projects))) owner.host.navigate("projects");
                 else if (heading.equals("Workspace")) owner.host.navigate("workspace");
                 else owner.host.navigate("files");
             })), MATCH, 50);
@@ -2306,7 +2318,7 @@ final class OrbitAssistantViewWork {
         void load(String endpoint, JSONObject request, Consumer<JSONObject> draw) {
             long current = revision;
             content.removeAllViews();
-            empty("Carregando…");
+            empty(localized(R.string.loading));
             owner.request(endpoint, request, result -> {
                 if (active != this || current != revision) return;
                 content.removeAllViews();
@@ -2315,7 +2327,7 @@ final class OrbitAssistantViewWork {
                 if (active != this || current != revision) return;
                 content.removeAllViews();
                 empty(error);
-                button("Tentar novamente", () -> load(endpoint, request, draw));
+                button(localized(R.string.try_again), () -> load(endpoint, request, draw));
             });
         }
 
@@ -2376,7 +2388,7 @@ final class OrbitAssistantViewWork {
             byte[] bytes = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT);
             if (bytes.length > MAX_BYTES || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
                     || name.length() > 255 || name.equals(".") || name.equals("..") || name.trim().isEmpty()) {
-                throw new java.io.IOException("Anexo inválido.");
+                throw new java.io.IOException(localized(R.string.invalid_attachment));
             }
             String id = java.util.UUID.randomUUID().toString();
             java.io.File cache = new java.io.File(context.getCacheDir(), CACHE);
@@ -2390,7 +2402,7 @@ final class OrbitAssistantViewWork {
                 }
             }
             java.io.File folder = new java.io.File(cache, id);
-            if (!folder.mkdirs()) throw new java.io.IOException("Cache indisponível.");
+            if (!folder.mkdirs()) throw new java.io.IOException(localized(R.string.cache_unavailable));
             java.io.File file = new java.io.File(folder, name);
             try (java.io.FileOutputStream handle = new java.io.FileOutputStream(file)) { handle.write(bytes); }
             return new android.net.Uri.Builder().scheme("content").authority(context.getPackageName() + ".orbita.attachments")

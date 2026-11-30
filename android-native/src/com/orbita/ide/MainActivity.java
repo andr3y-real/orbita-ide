@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.app.Activity;
 import android.animation.ValueAnimator;
 import android.content.ActivityNotFoundException;
@@ -46,6 +48,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        OrbitStrings.initialize(this);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         root = new FrameLayout(this);
         root.setBackgroundColor(OrbitAssistantViewVisual.BG);
@@ -175,7 +178,7 @@ public class MainActivity extends Activity {
         try {
             startActivityForResult(picker, ONBOARDING_PAIR_DOCUMENT);
         } catch (ActivityNotFoundException error) {
-            toast("Seletor de arquivos indisponível. Cole o link ou o JSON.");
+            toast(localized(R.string.file_selector_unavailable_paste_the_link_or));
         }
     }
 

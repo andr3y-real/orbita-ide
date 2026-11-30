@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.os.Handler;
@@ -116,7 +118,7 @@ final class OrbitModelPicker {
                 }
             }
             if (!level.isEmpty()) {
-                return shortModel + " · Raciocínio " + thinkingLabel(level).toLowerCase(Locale.ROOT);
+                return shortModel + localized(R.string.reasoning_3) + thinkingLabel(level).toLowerCase(Locale.ROOT);
             }
             return shortModel;
         }
@@ -157,12 +159,12 @@ final class OrbitModelPicker {
         ui.add(searchBox, ui.icon("search", 16, MUTED), 22, 22);
         ui.gap(searchBox, 8);
 
-        searchInput = ui.field("Buscar modelo…", "", false);
+        searchInput = ui.field(localized(R.string.search_model), "", false);
         searchInput.setBackgroundColor(Color.TRANSPARENT);
         searchInput.setPadding(0, ui.dp(8), 0, ui.dp(8));
         ui.flex(searchBox, searchInput);
 
-        clearSearch = ui.iconButton("close", "Limpar busca", 15, () -> {
+        clearSearch = ui.iconButton("close", localized(R.string.clear_search_2), 15, () -> {
             searchInput.setText("");
             searchInput.requestFocus();
         });
@@ -187,9 +189,9 @@ final class OrbitModelPicker {
         root.addView(scroll, scrollParams);
 
         sheet = new OrbitAssistantSheet.Builder(ui)
-                .setTitle("Provedor e modelo")
+                .setTitle(localized(R.string.provider_and_model))
                 .setView(root)
-                .setPositiveButton("Fechar", null)
+                .setPositiveButton(localized(R.string.close), null)
                 .show();
 
         searchInput.addTextChangedListener(new TextWatcher() {
@@ -218,9 +220,9 @@ final class OrbitModelPicker {
     private void renderScopeBar() {
         ui.expand(scopeBar);
         scopeBar.removeAllViews();
-        ui.add(scopeBar, ui.pill("Modelo do Chat", "chat", "chat".equals(activeScope), () -> switchScope("chat")), WRAP, 34);
+        ui.add(scopeBar, ui.pill(localized(R.string.chat_model), "chat", "chat".equals(activeScope), () -> switchScope("chat")), WRAP, 34);
         ui.gap(scopeBar, 8);
-        ui.add(scopeBar, ui.pill("Modelo do Dev", "code", "dev".equals(activeScope), () -> switchScope("dev")), WRAP, 34);
+        ui.add(scopeBar, ui.pill(localized(R.string.dev_model), "code", "dev".equals(activeScope), () -> switchScope("dev")), WRAP, 34);
     }
 
     private void switchScope(String scope) {
@@ -259,7 +261,7 @@ final class OrbitModelPicker {
 
     private void loadCatalog(boolean syncProvider) {
         if (sheet == null || !sheet.isShowing()) return;
-        showLoading("Carregando provedores…");
+        showLoading(localized(R.string.loading_providers));
         requester.request("providers.list", new JSONObject(), result -> {
             if (sheet == null || !sheet.isShowing()) return;
             catalogData = result;
@@ -297,7 +299,7 @@ final class OrbitModelPicker {
             ui.gap(providerStrip, 6);
         }
 
-        ui.add(providerStrip, ui.pill("+ Adicionar provedor", "plus", false, () -> openEditor(null)), WRAP, 36);
+        ui.add(providerStrip, ui.pill(localized(R.string.add_provider), "plus", false, () -> openEditor(null)), WRAP, 36);
     }
 
     private void selectProviderTab(String pid) {
@@ -312,27 +314,27 @@ final class OrbitModelPicker {
     private void renderFilterBar(JSONObject provider) {
         ui.expand(filterBar);
         filterBar.removeAllViews();
-        ui.add(filterBar, ui.pill("Todos", "", "all".equals(filterMode), () -> {
+        ui.add(filterBar, ui.pill(localized(R.string.ui_all), "", "all".equals(filterMode), () -> {
             filterMode = "all";
             renderFilterBar(provider);
             renderExternalModels(provider);
         }), WRAP, 32);
         ui.gap(filterBar, 6);
-        ui.add(filterBar, ui.pill("Grátis (:free)", "", "free".equals(filterMode), () -> {
+        ui.add(filterBar, ui.pill(localized(R.string.free_free), "", "free".equals(filterMode), () -> {
             filterMode = "free";
             renderFilterBar(provider);
             renderExternalModels(provider);
         }), WRAP, 32);
         ui.gap(filterBar, 6);
-        ui.add(filterBar, ui.pill("Favoritos", "star", "fav".equals(filterMode), () -> {
+        ui.add(filterBar, ui.pill(localized(R.string.ui_favorites), "star", "fav".equals(filterMode), () -> {
             filterMode = "fav";
             renderFilterBar(provider);
             renderExternalModels(provider);
         }), WRAP, 32);
         ui.gap(filterBar, 6);
-        ui.add(filterBar, ui.iconButton("refresh", "Atualizar modelos", 16, () -> refreshExternalModels(provider)), 32, 32);
+        ui.add(filterBar, ui.iconButton("refresh", localized(R.string.update_templates), 16, () -> refreshExternalModels(provider)), 32, 32);
         ui.gap(filterBar, 4);
-        ui.add(filterBar, ui.iconButton("edit", "Editar provedor", 16, () -> openEditor(provider)), 32, 32);
+        ui.add(filterBar, ui.iconButton("edit", localized(R.string.edit_provider), 16, () -> openEditor(provider)), 32, 32);
     }
 
     private void renderModels() {
@@ -372,9 +374,9 @@ final class OrbitModelPicker {
         if (accounts == null || accounts.length() == 0) {
             LinearLayout empty = ui.boxed(16);
             empty.setGravity(Gravity.CENTER_HORIZONTAL);
-            ui.add(empty, ui.text("Nenhuma conta Google conectada.", 13, MUTED), MATCH, WRAP);
+            ui.add(empty, ui.text(localized(R.string.no_google_account_connected), 13, MUTED), MATCH, WRAP);
             ui.gap(empty, 10);
-            ui.add(empty, ui.pill("Conectar conta Google", "ai", true, () -> {
+            ui.add(empty, ui.pill(localized(R.string.connect_google_account), "ai", true, () -> {
                 sheet.dismiss();
                 openGoogleAccounts.run();
             }), WRAP, 36);
@@ -396,8 +398,8 @@ final class OrbitModelPicker {
 
         LinearLayout accRow = ui.row();
         accRow.setGravity(Gravity.CENTER_VERTICAL);
-        ui.flex(accRow, ui.text(activeAcc.optString("email", "Conta Google"), 12, MUTED));
-        ui.add(accRow, ui.pill("Contas", "settings", false, () -> {
+        ui.flex(accRow, ui.text(activeAcc.optString("email", localized(R.string.google_account)), 12, MUTED));
+        ui.add(accRow, ui.pill(localized(R.string.accounts), "settings", false, () -> {
             sheet.dismiss();
             openGoogleAccounts.run();
         }), WRAP, 32);
@@ -414,7 +416,7 @@ final class OrbitModelPicker {
 
         JSONArray models = activeAcc.optJSONArray("models");
         if (models == null || models.length() == 0) {
-            ui.add(list, ui.text("Carregando catálogo Google…", 12, MUTED), MATCH, WRAP);
+            ui.add(list, ui.text(localized(R.string.loading_google_catalog), 12, MUTED), MATCH, WRAP);
             JSONObject req = new JSONObject();
             try { req.put("account_id", accId); } catch (JSONException ignored) { }
             requester.request("google.models", req, res -> loadCatalog(false), err -> { });
@@ -456,10 +458,10 @@ final class OrbitModelPicker {
         }
 
         ui.gap(list, 14);
-        ui.add(list, ui.title("Cotas da conta", 14), MATCH, WRAP);
+        ui.add(list, ui.title(localized(R.string.account_quotas), 14), MATCH, WRAP);
         LinearLayout quotaBox = ui.column();
         ui.add(list, quotaBox, MATCH, WRAP);
-        TextView qStatus = ui.text("Consultando cotas…", 12, MUTED);
+        TextView qStatus = ui.text(localized(R.string.ui_checking_quotas), 12, MUTED);
         ui.add(quotaBox, qStatus, MATCH, WRAP);
         JSONObject qReq = new JSONObject();
         try { qReq.put("account_id", accId); } catch (JSONException ignored) { }
@@ -476,13 +478,13 @@ final class OrbitModelPicker {
                 LinearLayout card = ui.boxed(12);
                 card.setBackground(ui.background(SURFACE, 10, BORDER));
                 ui.add(quotaBox, card, MATCH, WRAP);
-                ui.add(card, ui.title(group.optString("name", "Cotas"), 13), MATCH, WRAP);
+                ui.add(card, ui.title(group.optString("name", localized(R.string.quotas)), 13), MATCH, WRAP);
                 for (int j = 0; j < buckets.length(); j++) {
                     JSONObject bucket = buckets.optJSONObject(j);
                     if (bucket == null) continue;
                     ui.gap(card, 8);
                     LinearLayout row = ui.row();
-                    String label = bucket.optString("name", "Cota");
+                    String label = bucket.optString("name", localized(R.string.quota));
                     String window = bucket.optString("window");
                     if (!window.isEmpty()) label += " · " + window;
                     ui.flex(row, ui.text(label, 12, TEXT));
@@ -490,7 +492,7 @@ final class OrbitModelPicker {
                     boolean measured = !bucket.optBoolean("disabled") && Double.isFinite(percent);
                     String value = measured ? String.format(new Locale("pt", "BR"), "%.0f%%", percent)
                             : bucket.optBoolean("disabled") || bucket.isNull("remaining_amount")
-                            ? "Indisponível" : bucket.optString("remaining_amount");
+                            ? localized(R.string.unavailable) : bucket.optString("remaining_amount");
                     ui.gap(row, 8);
                     ui.add(row, ui.title(value, 12), WRAP, WRAP);
                     ui.add(card, row, MATCH, WRAP);
@@ -505,7 +507,7 @@ final class OrbitModelPicker {
                 }
             }
             if (quotaBox.getChildCount() == 0) {
-                ui.add(quotaBox, ui.text("A conta está sem janelas de cota.", 12, MUTED), MATCH, WRAP);
+                ui.add(quotaBox, ui.text(localized(R.string.the_account_has_no_quota_windows), 12, MUTED), MATCH, WRAP);
             }
         }, qStatus::setText);
     }
@@ -560,9 +562,9 @@ final class OrbitModelPicker {
         if (models == null || models.length() == 0) {
             LinearLayout empty = ui.boxed(16);
             empty.setGravity(Gravity.CENTER_HORIZONTAL);
-            ui.add(empty, ui.text("Nenhum modelo em cache para " + provider.optString("name") + ".", 13, MUTED), MATCH, WRAP);
+            ui.add(empty, ui.text(localized(R.string.no_cached_models_for) + provider.optString("name") + ".", 13, MUTED), MATCH, WRAP);
             ui.gap(empty, 10);
-            ui.add(empty, ui.pill("Buscar modelos agora", "refresh", true, () -> refreshExternalModels(provider)), WRAP, 36);
+            ui.add(empty, ui.pill(localized(R.string.search_models_now), "refresh", true, () -> refreshExternalModels(provider)), WRAP, 36);
             ui.add(list, empty, MATCH, WRAP);
             return;
         }
@@ -631,7 +633,7 @@ final class OrbitModelPicker {
             if (!id.equals(name)) sub.append(id);
             if (m.optBoolean("reasoning", false)) {
                 if (sub.length() > 0) sub.append(" · ");
-                sub.append("Raciocínio");
+                sub.append(localized(R.string.reasoning));
             }
             if (m.optBoolean("tool_call", false)) {
                 if (sub.length() > 0) sub.append(" · ");
@@ -643,7 +645,7 @@ final class OrbitModelPicker {
             ui.flex(row, info);
 
             ui.gap(row, 6);
-            ImageView starBtn = ui.iconButton(isFav ? "star_filled" : "star", "Favoritar", 16, () -> toggleFavorite(pid, id));
+            ImageView starBtn = ui.iconButton(isFav ? "star_filled" : "star", localized(R.string.ui_add_to_favorites), 16, () -> toggleFavorite(pid, id));
             ui.add(row, starBtn, 34, 34);
             if (active) {
                 TextView check = ui.title("✓", 15);
@@ -660,17 +662,17 @@ final class OrbitModelPicker {
 
         if (shown == 0) {
             LinearLayout empty = ui.boxed(14);
-            ui.add(empty, ui.text("Nenhum modelo corresponde ao filtro atual.", 13, MUTED), MATCH, WRAP);
+            ui.add(empty, ui.text(localized(R.string.no_templates_match_the_current_filter), 13, MUTED), MATCH, WRAP);
             ui.add(list, empty, MATCH, WRAP);
         }
     }
 
     private void refreshExternalModels(JSONObject provider) {
-        showLoading("Atualizando modelos de " + provider.optString("name") + "…");
+        showLoading(localized(R.string.updating_templates) + provider.optString("name") + "…");
         JSONObject payload = new JSONObject();
         try { payload.put("provider_id", provider.optString("id")); } catch (JSONException ignored) { }
         requester.request("providers.fetch_models", payload, res -> {
-            onToast.accept(res.optInt("count", 0) + " modelos atualizados.");
+            onToast.accept(res.optInt("count", 0) + localized(R.string.updated_models));
             loadCatalog(false);
         }, err -> {
             onToast.accept(err);
@@ -729,11 +731,11 @@ final class OrbitModelPicker {
 
     private static String thinkingLabel(String level) {
         switch (level == null ? "" : level) {
-            case "": return "Padrão";
-            case "minimal": return "Mínimo";
-            case "low": return "Baixo";
-            case "medium": return "Médio";
-            case "high": return "Alto";
+            case "": return localized(R.string.action_default);
+            case "minimal": return localized(R.string.minimum);
+            case "low": return localized(R.string.low);
+            case "medium": return localized(R.string.medium);
+            case "high": return localized(R.string.high);
             case "xhigh": return "Extra";
             default: return level;
         }

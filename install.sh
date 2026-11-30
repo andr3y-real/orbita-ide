@@ -11,10 +11,10 @@ main() {
     fi
     if (( ${#missing[@]} )); then
         if ! command -v pkg >/dev/null; then
-            echo "Execute este instalador no Termux. Dependências ausentes: ${missing[*]}." >&2
+            echo "Run this installer on Termux. Missing dependencies: ${missing[*]}." >&2
             return 1
         fi
-        printf '[TERMUX] Instalando dependências: %s\n' "${missing[*]}"
+        printf '[TERMUX] Installing dependencies: %s\n' "${missing[*]}"
         pkg install -y "${missing[@]}"
     fi
 
@@ -41,7 +41,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 
 REPOSITORY_URL = "https://github.com/andr3y-real/orbita-ide.git"
-RELEASE_TAG = "v1.0.10"
+RELEASE_TAG = "v1.0.11"
 
 
 class Terminal:
@@ -64,7 +64,7 @@ class Terminal:
 '''
             print(self.style(art.rstrip(), "36"))
         print(self.style("  O R B I T A  /  I D E", "1;97"))
-        print(self.style("  Instalador da ponte para Termux", "2") + "\n", flush=True)
+        print(self.style("  Termux bridge installer", "2") + "\n", flush=True)
 
     def step(self, number, label):
         print(self.style(f"[{number}/3]", "1;36"), self.style(label, "1"), flush=True)
@@ -125,7 +125,7 @@ lines = [line for line in original.splitlines() if not setting.match(line)]
 updated = "\\n".join(lines + ["allow-external-apps = true"]) + "\\n"
 if original != updated:
     atomic_private_write(config.resolve(), updated)
-print("Recuperação automática habilitada no Termux.")
+print("Automatic recovery enabled in Termux.")
 """
 
 
@@ -151,7 +151,7 @@ def save_recovery(home, repo, state, port, write, allow_app):
     helper = home / ".local/share/orbita-ide/recover.sh"
     write(helper, script)
     if allow_app and subprocess.run(["bash", str(helper), "--configure-only"]).returncode != 0:
-        raise RuntimeError("Não foi possível ativar a recuperação automática no Termux.")
+        raise RuntimeError("Unable to enable automatic recovery on Termux.")
 
 
 def status_error(opener, url, token):
@@ -159,20 +159,20 @@ def status_error(opener, url, token):
     try:
         with opener.open(request, timeout=2) as response:
             if response.status != 200:
-                return f"Resposta inesperada (HTTP {response.status})."
+                return f"Unexpected response (HTTP {response.status})."
             status = json.load(response)
             if isinstance(status, dict) and status.get("ready") is True and status.get("api_version"):
                 return None
-            return "O status não confirmou que a ponte da Órbita está pronta."
+            return "The status has not confirmed that the Órbita bridge is ready."
     except HTTPError as error:
         error.close()
         if error.code == 401:
-            return "A ponte nessa porta rejeitou o token."
-        return f"A ponte respondeu HTTP {error.code}."
+            return "The bridge on that port rejected the token."
+        return f"The bridge responded HTTP {error.code}."
     except (URLError, OSError):
-        return "A ponte não respondeu."
+        return "The bridge did not respond."
     except ValueError:
-        return "A ponte devolveu um status inválido."
+        return "The bridge returned an invalid status."
 
 
 def find_repo(state, script, terminal):
@@ -186,17 +186,17 @@ def find_repo(state, script, terminal):
         if (candidate / "bridge" / "orbita_server.py").is_file():
             return candidate
     if checkout.exists():
-        raise RuntimeError(f"Checkout incompleto em {checkout}. Execute o instalador em um repositório da Órbita.")
+        raise RuntimeError(f"Incomplete checkout at {checkout}. Run the installer from an Órbita checkout.")
     checkout.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".orbita-source-", dir=checkout.parent) as staging:
         source = Path(staging) / "source"
-        with terminal.wait("Baixando o código da Órbita"):
+        with terminal.wait("Downloading Órbita code"):
             clone = subprocess.run(
                 ["git", "clone", "--depth", "1", "--branch", RELEASE_TAG, REPOSITORY_URL, str(source)],
                 capture_output=True, text=True,
             )
         if clone.returncode != 0:
-            raise RuntimeError("O Git não conseguiu baixar a Órbita.\n" + clone.stderr.strip())
+            raise RuntimeError("Git was unable to download Órbita.\n" + clone.stderr.strip())
         source.rename(checkout)
     return checkout
 
@@ -210,7 +210,7 @@ def private_open(path, flags):
 def prepare(state, script, terminal, allow_app):
     terminal.step(1, "Preparar o ambiente")
     repo = find_repo(state, script, terminal)
-    terminal.note(f"Código em {repo}")
+    terminal.note(f"Source checkout: {repo}")
     bridge_dir = repo / "bridge"
     sys.path.insert(0, str(bridge_dir))
     from orbita_server import DEFAULT_PORT, VERSION
@@ -218,7 +218,7 @@ def prepare(state, script, terminal, allow_app):
 
     port = DEFAULT_PORT
     if not 1024 <= port <= 65535:
-        raise ValueError("ORBITA_PORT precisa estar entre 1024 e 65535.")
+        raise ValueError("ORBITA_PORT must be between 1024 and 65535.")
     token_path = state / "bridge.token"
     token = secret_file(token_path, os.environ.get("ORBITA_TOKEN"))
     if not token_path.exists():
@@ -227,9 +227,9 @@ def prepare(state, script, terminal, allow_app):
             atomic_private_write(token_path, token + "\n", overwrite=False)
         except FileExistsError:
             pass
-    terminal.note("Credencial local pronta.")
+    terminal.note("Local credential ready.")
 
-    terminal.step(2, "Subir a ponte")
+    terminal.step(2, "Start the bridge")
     url = f"http://127.0.0.1:{port}"
     opener = build_opener(ProxyHandler({}), NoRedirects())
     with terminal.wait(f"Verificando {url}"):
@@ -242,7 +242,7 @@ def prepare(state, script, terminal, allow_app):
                 cwd=repo, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
             )
         deadline = time.monotonic() + 25
-        with terminal.wait("Aguardando o status autenticado da ponte"):
+        with terminal.wait("Waiting for the authenticated bridge status"):
             while failure is not None and time.monotonic() < deadline:
                 if process.poll() is not None:
                     break
@@ -254,16 +254,16 @@ def prepare(state, script, terminal, allow_app):
         if failure is not None:
             if process.poll() is None:
                 process.terminate()
-            raise RuntimeError(f"{failure} Veja o log em {log_path}.")
+            raise RuntimeError(f"{failure} See the log at {log_path}.")
     else:
-        terminal.note("Ponte ativa reaproveitada.")
+        terminal.note("Using the running bridge.")
 
     save_recovery(Path.home(), repo, state, port, atomic_private_write, allow_app)
     payload = json.dumps({"url": url, "token": token, "api_version": VERSION}, ensure_ascii=False)
     pairing_path = state / "orbita-ide-pairing.json"
     atomic_private_write(pairing_path, payload + "\n")
     link = "orbita://pair?" + urlencode({"port": port, "token": token})
-    print(terminal.style(f"Ponte Órbita ONLINE em {url}.", "1;32"), flush=True)
+    print(terminal.style(f"Órbita bridge is online at {url}.", "1;32"), flush=True)
     return link, token, payload, pairing_path
 
 
@@ -286,27 +286,27 @@ def install(script, terminal, allow_app):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            with terminal.wait("Aguardando outra instalação"):
+            with terminal.wait("Waiting for another installation"):
                 fcntl.flock(lock, fcntl.LOCK_EX)
         link, token, payload, pairing_path = prepare(state, script, terminal, allow_app)
 
-    terminal.step(3, "Parear com o app")
-    with terminal.wait("Entregando o link ao Android"):
+    terminal.step(3, "Pair with the app")
+    with terminal.wait("Delivering the link to Android"):
         opened = run_termux(["termux-open-url", link])
     if opened:
-        terminal.note("Link entregue ao Android. Confira o pareamento na Órbita.")
+        terminal.note("Link delivered to Android. Check the pairing on Órbita.")
         return
-    terminal.note("Pareamento manual disponível.", "warning")
-    print("O Termux não abriu a Órbita pelo link. Abra Pareamento manual no app, cole o link ou o JSON e toque em Conectar.")
+    terminal.note("Manual pairing available.", "warning")
+    print("Termux did not open Órbita via the link. Open Manual Pairing in the app, paste the link or JSON and tap Connect.")
     print(f"Link: {link}")
     print(f"Token: {token}")
-    print(f"JSON salvo em: {pairing_path}")
+    print(f"JSON saved in: {pairing_path}")
     print(payload)
     if shutil.which("termux-clipboard-set"):
-        with terminal.wait("Copiando o JSON de pareamento"):
+        with terminal.wait("Copying the pairing JSON"):
             copied = run_termux(["termux-clipboard-set"], input=payload)
         if copied:
-            print("JSON de pareamento copiado para a área de transferência.")
+            print("Pairing JSON copied to clipboard.")
 
 
 try:
@@ -314,7 +314,7 @@ try:
         raise ValueError("Uso: bash install.sh [--allow-app]")
     install(sys.argv[1], Terminal(), sys.argv[2:] == ["--allow-app"])
 except KeyboardInterrupt:
-    print("\nInstalação interrompida.", file=sys.stderr)
+    print("\nInstallation interrupted.", file=sys.stderr)
     sys.exit(130)
 except (ImportError, OSError, RuntimeError, ValueError) as error:
     print(f"Instalador Órbita: {error}", file=sys.stderr)

@@ -279,7 +279,7 @@ class TokenUsageTests(unittest.TestCase):
 
             hist_after = fixture.post("chat.history", {"session_id": sid_a})
             self.assertEqual(len(hist_after["items"]), 3)
-            self.assertTrue(hist_after["items"][0]["text"].startswith("[Contexto compactado]"))
+            self.assertTrue(hist_after["items"][0]["text"].startswith("[Compressed Context]"))
             self.assertEqual(hist_after["items"][1]["text"], "Agora adicione testes para login().")
             self.assertEqual(hist_after["usage"]["context_tokens"], compacted["after_tokens"])
             self.assertTrue(hist_after["usage"]["estimated"])

@@ -136,10 +136,10 @@ class ProjectToolsTest(unittest.TestCase):
             self.assertIn("currency.py", control["diff"])
             self.approve(fixture, job, control)
             control = self.until(fixture, job, {"waiting_for_approval"})["approval"]
-            self.assertIn("Criar a branch local review-invoice", control["description"])
+            self.assertIn("Create the local branch review-invoice", control["description"])
             self.approve(fixture, job, control)
             control = self.until(fixture, job, {"waiting_for_approval"})["approval"]
-            self.assertIn("Trocar para a branch local review-invoice", control["description"])
+            self.assertIn("Switch to local branch review-invoice", control["description"])
             self.approve(fixture, job, control)
             self.until(fixture, job, {"completed"})
             self.assertEqual(self.git(fixture.root, "branch", "--show-current"), "review-invoice")
@@ -159,7 +159,7 @@ class ProjectToolsTest(unittest.TestCase):
             self.assertIn("/dev/null", review["diff"])
             changed = FIXED + "# alteração manual\n"
             (fixture.root / "invoice.py").write_text(changed)
-            with self.assertRaisesRegex(RuntimeError, "mudou"):
+            with self.assertRaisesRegex(RuntimeError, "changed"):
                 fixture.post("chat.restore.apply", {**target, "review": review["review"]})
             self.assertEqual((fixture.root / "invoice.py").read_text(), changed)
             (fixture.root / "invoice.py").write_text(FIXED)
@@ -174,7 +174,7 @@ class ProjectToolsTest(unittest.TestCase):
         def finish(history, tools):
             result = json.loads(history[-1]["output"])
             self.assertEqual(result["state"], "failed")
-            self.assertIn("mudou", result["error"])
+            self.assertIn("changed", result["error"])
             return final("As alterações do lote foram recusadas.")
 
         with self.fixture([lambda h,t: call("edit", "edit_files", edits=[

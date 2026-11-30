@@ -140,7 +140,7 @@ def _compact_model(mid, raw):
 def compact_catalog(raw_catalog, *, synced_at=None):
     """Reduce raw models.dev/api.json into a fast, compact local index."""
     if not isinstance(raw_catalog, dict):
-        raise ValueError("Catálogo models.dev inválido.")
+        raise ValueError("Invalid catalog models.dev.")
     providers = {}
     total_models = 0
     for pid, pdata in raw_catalog.items():
@@ -191,22 +191,22 @@ def fetch_models_dev_api(*, url=MODELS_DEV_API_URL, timeout=25):
         with MODELS_DEV_HTTP.open(req, timeout=timeout) as resp:
             raw = resp.read(MAX_API_BYTES)
             if len(raw) >= MAX_API_BYTES:
-                raise BridgeError(502, "models_dev_too_large", "Resposta do models.dev excedeu o limite.")
+                raise BridgeError(502, "models_dev_too_large", "Response from models.dev exceeded limit.")
             encoding = (resp.headers.get("Content-Encoding") or "").lower()
             if "gzip" in encoding or raw[:2] == b"\x1f\x8b":
                 raw = gzip.decompress(raw)
     except HTTPError as exc:
         code = exc.code
         exc.close()
-        raise BridgeError(502, "models_dev_http_error", f"models.dev respondeu HTTP {code}.") from exc
+        raise BridgeError(502, "models_dev_http_error", f"models.dev returned HTTP {code}.") from exc
     except (URLError, TimeoutError, OSError, EOFError) as exc:
-        raise BridgeError(502, "models_dev_unreachable", f"Não foi possível acessar models.dev: {exc}") from exc
+        raise BridgeError(502, "models_dev_unreachable", f"Unable to access models.dev: {exc}") from exc
     try:
         parsed = json.loads(raw.decode("utf-8", errors="replace"))
     except ValueError as exc:
-        raise BridgeError(502, "models_dev_invalid_json", "models.dev retornou JSON inválido.") from exc
+        raise BridgeError(502, "models_dev_invalid_json", "models.dev returned invalid JSON.") from exc
     if not isinstance(parsed, dict):
-        raise BridgeError(502, "models_dev_invalid_json", "Formato inesperado do catálogo models.dev.")
+        raise BridgeError(502, "models_dev_invalid_json", "Unexpected format of catalog models.dev.")
     return parsed
 
 

@@ -63,7 +63,7 @@ class LocalEngine(WorkspaceRunner):
         if kind != "task" or not ("operation" in payload or "steps" in payload):
             if not self.agent:
                 raise BridgeError(503, "agent_credentials_pending",
-                                  "O agente está desligado. O Workspace aceita ações locais.")
+                                  "The agent is disconnected. Workspace supports local actions.")
             provider = self.agent.provider
             scope = "dev" if (payload.get("type") == "dev" or (payload.get("type") is None and payload.get("project_id"))) else "chat"
             if self.external_providers is not None:
@@ -85,10 +85,10 @@ class LocalEngine(WorkspaceRunner):
             self.wake()
             return job
         if self.workspace is None:
-            raise BridgeError(503, "workspace_unavailable", "Workspace local indisponível.")
+            raise BridgeError(503, "workspace_unavailable", "Local workspace unavailable.")
         steps = payload.get("steps") if "steps" in payload else [payload.get("operation")]
         if not isinstance(steps, list) or not steps or steps == [None]:
-            raise ValueError("Escolha pelo menos uma ação local.")
+            raise ValueError("Choose at least one local action.")
         job = self.store.create_job(kind, payload, local=True)
         self.wake()
         return job
@@ -123,7 +123,7 @@ class LocalEngine(WorkspaceRunner):
             try:
                 self.submit("chat", {
                     "session_id": item["session_id"],
-                    "input": f"[Tarefa agendada {item['id']} ({item['cron_expr']})]\n{item['prompt']}",
+                    "input": f"[Scheduled task {item['id']} ({item['cron_expr']})]\n{item['prompt']}",
                     "mode": "chat",
                 })
             except Exception:
@@ -131,7 +131,7 @@ class LocalEngine(WorkspaceRunner):
                     self.store.create_push_notification(
                         item["session_id"],
                         item["prompt"][:220],
-                        title="Lembrete da Órbita",
+                        title="Órbita reminder",
                         status="proactive",
                     )
                 except Exception:
@@ -185,7 +185,7 @@ class LocalEngine(WorkspaceRunner):
             results = []
             for item in payload["results"]:
                 detail = item["detail"]
-                results.append(f'{item["action"]} · Concluído' + (f"\n{detail}" if detail and detail != "{}" else ""))
+                results.append(f'{item["action"]} · Completed' + (f"\n{detail}" if detail and detail != "{}" else ""))
             self.store.finish(job, "completed", "\n\n".join(results))
         except (KeyError, ValueError, PermissionError, FileNotFoundError) as exc:
             if self.agent:
@@ -197,7 +197,7 @@ class LocalEngine(WorkspaceRunner):
             # Preserve the in-flight marker when storage or a side effect may have failed.
             job = self.store.job(job["id"])
             state = "unknown" if json.loads(job["payload"]).get("in_flight") else "failed"
-            message = "Falha ao executar a tarefa local."
+            message = "Failed to run the local task."
             if state == "unknown":
                 self.store.snapshot(job, state, {"error": message})
             else:
@@ -205,10 +205,10 @@ class LocalEngine(WorkspaceRunner):
 
     def decide(self, job, data, approved):
         if not json.loads(job["payload"]).get("local"):
-            raise Conflict("A decisão pertence a uma execução anterior.")
+            raise Conflict("The decision belongs to a previous execution.")
         if "agent" in json.loads(job["payload"]):
             if not self.agent:
-                raise Conflict("Inicie o provedor de teste para retomar a conversa.")
+                raise Conflict("Start the test provider to resume the conversation.")
             result = self.agent.decide(job, data, approved)
         else:
             result = self.store.decide_local(job["id"], approved)
@@ -219,7 +219,7 @@ class LocalEngine(WorkspaceRunner):
         if job["state"] in TERMINAL:
             return job
         if job["state"] == "unknown" or not json.loads(job["payload"]).get("local"):
-            return self.store.finish(job, "interrupted", error="Execução encerrada sem reenvio.")
+            return self.store.finish(job, "interrupted", error="Execution terminated without resubmission.")
         result = self.store.request_cancel(job["id"], local=True)
         if self.agent:
             self.agent.discard_subagent_turns(job["id"])

@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -24,12 +26,12 @@ final class OrbitOnboarding {
 
         Pairing(String port, String token) {
             if (port == null || !port.matches("[0-9]{1,5}"))
-                throw new IllegalArgumentException("Informe uma porta local de 1 a 65535.");
+                throw new IllegalArgumentException(localized(R.string.enter_a_local_port_from_1_to));
             this.port = Integer.parseInt(port);
             if (this.port < 1 || this.port > 65535)
-                throw new IllegalArgumentException("Informe uma porta local de 1 a 65535.");
+                throw new IllegalArgumentException(localized(R.string.enter_a_local_port_from_1_to));
             if (!OrbitAssistantBridge.validToken(token))
-                throw new IllegalArgumentException("O token de pareamento está ausente ou tem formato inválido.");
+                throw new IllegalArgumentException(localized(R.string.the_pairing_token_is_missing_or_has));
             this.token = token;
         }
     }
@@ -63,16 +65,16 @@ final class OrbitOnboarding {
 
     void checkSaved(boolean manual) {
         int current = ++attempt;
-        update(manual ? State.VALIDATING_HANDSHAKE : State.CHECKING, "Verificando conexão salva…");
+        update(manual ? State.VALIDATING_HANDSHAKE : State.CHECKING, localized(R.string.checking_saved_connection));
         if (!bridge.configured()) {
             update(manual ? State.ERROR : State.NEEDS_SETUP, termuxInstalled()
-                    ? "Nenhum pareamento salvo." : "Termux não instalado. Instale o Termux para configurar a ponte.");
+                    ? localized(R.string.no_pairings_saved) : localized(R.string.termux_not_installed_install_termux_to_configure));
             return;
         }
         bridge.checkPairing(new OrbitAssistantBridge.Reply() {
             @Override public void success(JSONObject value) {
                 if (current != attempt) return;
-                update(State.PAIRED, "Ponte autenticada e pronta na porta " + bridge.port() + ".");
+                update(State.PAIRED, localized(R.string.bridge_authenticated_and_ready_at_the_door) + bridge.port() + ".");
             }
             @Override public void failure(String reason) {
                 if (current == attempt) update(manual ? State.ERROR : State.NEEDS_SETUP, reason);
@@ -90,7 +92,7 @@ final class OrbitOnboarding {
                     || !(uri.getPath() == null || uri.getPath().isEmpty() || "/".equals(uri.getPath()))
                     || uri.getFragment() != null
                     || uri.getQueryParameters("port").size() > 1 || uri.getQueryParameters("token").size() > 1)
-                throw new IllegalArgumentException("Link orbita://pair inválido.");
+                throw new IllegalArgumentException(localized(R.string.invalid_orbita_pair_link));
             validate(new Pairing(uri.getQueryParameter("port"), uri.getQueryParameter("token")));
         } catch (IllegalArgumentException error) {
             failInput(error.getMessage());
@@ -106,12 +108,12 @@ final class OrbitOnboarding {
                 if (json.has("url")) {
                     Uri url = Uri.parse(json.getString("url"));
                     if (!"http".equals(url.getScheme()) || !"127.0.0.1".equals(url.getHost()))
-                        throw new IllegalArgumentException("O JSON deve apontar para 127.0.0.1.");
+                        throw new IllegalArgumentException(localized(R.string.the_json_must_point_to_127_0));
                     port = Integer.toString(url.getPort());
                 }
                 validate(new Pairing(port, json.optString("token", null)));
             } catch (JSONException error) {
-                failInput("JSON de pareamento inválido.");
+                failInput(localized(R.string.invalid_pairing_json));
             } catch (IllegalArgumentException error) {
                 failInput(error.getMessage());
             }
@@ -125,12 +127,12 @@ final class OrbitOnboarding {
     }
 
     void waiting() {
-        update(State.WAITING_PAIR, "Execute o comando no Termux e aguarde o link de pareamento.");
+        update(State.WAITING_PAIR, localized(R.string.run_the_command_on_termux_and_wait));
     }
 
     void termuxUnavailable() {
         update(State.ERROR, termuxInstalled()
-                ? "O Android não conseguiu abrir o Termux." : "Termux não instalado.");
+                ? localized(R.string.android_was_unable_to_open_termux) : localized(R.string.termux_not_installed));
     }
 
     boolean complete() {
@@ -143,25 +145,25 @@ final class OrbitOnboarding {
         return bridge.configured() && bridge.preferences().getBoolean(COMPLETE, false);
     }
 
-    void fileError() { failInput("Não foi possível ler o arquivo JSON de pareamento."); }
+    void fileError() { failInput(localized(R.string.unable_to_read_pairing_file_json)); }
 
     void reset() {
         ++attempt;
         pending = null;
         bridge.preferences().edit().remove(COMPLETE).apply();
-        if (bridge.resetPairing()) update(State.NEEDS_SETUP, "Pareamento limpo neste app.");
-        else update(State.ERROR, "O Android não conseguiu gravar a limpeza do pareamento.");
+        if (bridge.resetPairing()) update(State.NEEDS_SETUP, localized(R.string.clean_matchmaking_in_this_app));
+        else update(State.ERROR, localized(R.string.android_was_unable_to_record_the_pairing));
     }
 
     private void validate(Pairing pairing) {
         int current = ++attempt;
         pending = pairing;
-        update(State.VALIDATING_HANDSHAKE, "Autenticando a ponte na porta " + pairing.port + "…");
+        update(State.VALIDATING_HANDSHAKE, localized(R.string.authenticating_the_bridge_on_the_port) + pairing.port + "…");
         bridge.pair(pairing.port, pairing.token, new OrbitAssistantBridge.Reply() {
             @Override public void success(JSONObject value) {
                 if (current != attempt) return;
                 pending = null;
-                update(State.PAIRED, "Ponte autenticada e pareamento salvo na porta " + pairing.port + ".");
+                update(State.PAIRED, localized(R.string.authenticated_bridge_and_port_saved_pairing) + pairing.port + ".");
             }
             @Override public void failure(String reason) {
                 if (current == attempt) update(State.ERROR, reason);

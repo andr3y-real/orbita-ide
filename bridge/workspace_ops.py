@@ -185,18 +185,18 @@ def blocked_segment(name):
 
 def relative_parts(value):
     if not isinstance(value, str):
-        raise ValueError("O caminho precisa ser texto.")
+        raise ValueError("The path must be text.")
     if "\x00" in value or "\\" in value or value.startswith("/"):
-        raise ValueError("Use um caminho relativo ao ambiente.")
+        raise ValueError("Use a path relative to the environment.")
     raw = value.split("/")
     if any(part == ".." or blocked_segment(part) for part in raw):
-        raise PermissionError("Caminho fora do acesso autorizado.")
+        raise PermissionError("Path outside authorized access.")
     return tuple(part for part in raw if part and part != ".")
 
 
 def clean_text(value, label, maximum=120):
     if not isinstance(value, str) or not value.strip() or len(value) > maximum or "\x00" in value:
-        raise ValueError(f"{label} inválido.")
+        raise ValueError(f"{label} invalid.")
     return value.strip()
 
 
@@ -204,12 +204,12 @@ def bounded_count(value, default, high):
     try:
         return max(1, min(high, int(default if value is None else value)))
     except (TypeError, ValueError) as exc:
-        raise ValueError("Limite inválido.") from exc
+        raise ValueError("Invalid limit.") from exc
 
 
 def confirm(payload):
     if payload.get("confirm") is not True:
-        raise PermissionError("Essa operação precisa da sua confirmação.")
+        raise PermissionError("This operation needs your confirmation.")
 
 
 def age_text(epoch):
@@ -229,7 +229,7 @@ def copy_limited(source, target, limit):
             return copied
         copied += len(block)
         if copied > limit:
-            raise ValueError("O conteúdo ultrapassa o limite permitido.")
+            raise ValueError("The content exceeds the permitted limit.")
         target.write(block)
 
 
@@ -248,16 +248,16 @@ def move_without_overwrite(source, target):
         os.link(source, target)
         source.unlink()
         return
-    raise OSError(errno.EOPNOTSUPP, "O armazenamento não permite mover sem substituir o destino.", target)
+    raise OSError(errno.EOPNOTSUPP, "Storage does not allow moving without replacing the destination.", target)
 
 
 def public_addresses(host, port):
     try:
         addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError as exc:
-        raise ValueError("Não consegui resolver o endereço de download.") from exc
+        raise ValueError("I couldn't resolve the download address.") from exc
     if not addresses or any(not ipaddress.ip_address(item[4][0].split("%")[0]).is_global for item in addresses):
-        raise PermissionError("O destino do download precisa de um endereço público.")
+        raise PermissionError("The download destination needs a public address.")
     return addresses
 
 
@@ -265,7 +265,7 @@ def public_http_url(url):
     parsed = urlparse.urlsplit(url)
     if (parsed.scheme not in {"http", "https"} or not parsed.hostname
             or parsed.username or parsed.password):
-        raise ValueError("Use um endereço HTTP ou HTTPS sem credenciais.")
+        raise ValueError("Use a HTTP or HTTPS address without credentials.")
     public_addresses(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
     return parsed
 
@@ -286,7 +286,7 @@ def public_connect(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_addre
         except OSError as exc:
             error = exc
             sock.close()
-    raise OSError("O servidor de download não respondeu.") from error
+    raise OSError("The download server did not respond.") from error
 
 
 class PublicHTTP(http.client.HTTPConnection):
@@ -327,21 +327,21 @@ def download_file(url, path, limit, checksum=""):
         with opener.open(req, timeout=35) as response, open(path, "xb") as file:
             declared = response.headers.get("Content-Length")
             if declared and int(declared) > limit:
-                raise ValueError("O conteúdo ultrapassa o limite do download.")
+                raise ValueError("The content exceeds the download limit.")
             finished = copy_limited(response, file, limit)
             file.flush()
             os.fsync(file.fileno())
         if checksum:
             with open(path, "rb") as file:
                 if hashlib.file_digest(file, "sha256").hexdigest() != checksum.lower():
-                    print("Download rejeitado · SHA-256 diferente do esperado", file=sys.stderr)
+                    print("Download rejected · SHA-256 different from expected", file=sys.stderr)
                     raise SystemExit(1)
         print(f"Download completo · {finished} bytes")
     except urlerror.HTTPError as exc:
-        print(f"Download rejeitado pela origem · HTTP {exc.code}", file=sys.stderr)
+        print(f"Download rejected by source · HTTP {exc.code}", file=sys.stderr)
         raise SystemExit(1) from None
     except (OSError, ValueError, PermissionError):
-        print("Falha ao baixar ou conteúdo acima do limite autorizado.", file=sys.stderr)
+        print("Failed to download or content above the authorized limit.", file=sys.stderr)
         raise SystemExit(1) from None
 
 
@@ -366,23 +366,23 @@ class WorkspaceOps:
             if "ORBITA_WORKSPACE_ROOTS" in os.environ:
                 declared_roots = json.loads(os.environ["ORBITA_WORKSPACE_ROOTS"])
                 if not isinstance(declared_roots, dict):
-                    raise ValueError("ORBITA_WORKSPACE_ROOTS deve ser um objeto JSON.")
+                    raise ValueError("ORBITA_WORKSPACE_ROOTS must be a JSON object.")
                 roots.update(declared_roots)
         self.roots = {}
         for key, value in roots.items():
-            key = clean_text(key, "Identificador do diretório", 70)
+            key = clean_text(key, "Directory identifier", 70)
             if key == CHAT_HOME:
-                raise ValueError("Este identificador está reservado para pastas de conversas.")
+                raise ValueError("This identifier is reserved for conversation folders.")
             root = Path(value).expanduser().resolve(strict=True)
             if not root.is_dir() or root == Path("/"):
-                raise ValueError("Autorize uma pasta específica para o ambiente.")
+                raise ValueError("Authorize a specific folder for the environment.")
             self.roots[key] = root
         if not self.roots:
-            raise ValueError("O Workspace precisa de uma pasta autorizada.")
+            raise ValueError("Workspace needs an authorized folder.")
         chat_files = self.state.parent / "chat-files"
         chat_files.mkdir(mode=0o700, exist_ok=True)
         if chat_files.is_symlink() or chat_files.resolve() != chat_files:
-            raise ValueError("A pasta dos arquivos do chat precisa estar dentro do Workspace.")
+            raise ValueError("The chat files folder must be inside the Workspace.")
         self.roots["chat-files"] = chat_files
         with self.connection() as db:
             db.executescript("""
@@ -423,7 +423,7 @@ class WorkspaceOps:
             """)
             db.execute("UPDATE processes SET status='interrupted', finished=? WHERE status IN ('running','paused','stopping')", (now(),))
             for key in self.roots:
-                name = ("Arquivos do chat" if key == "chat-files" else
+                name = ("Chat archives" if key == "chat-files" else
                         "Workspace Principal" if key == next(iter(self.roots)) else key)
                 kind = "Android" if key == "launcher" else "Geral"
                 db.execute("INSERT OR IGNORE INTO workspace VALUES (?,?,?,?,?,?,?,?,?)",
@@ -462,42 +462,42 @@ class WorkspaceOps:
 
     def handle(self, action, payload):
         if not isinstance(payload, dict):
-            raise ValueError("A solicitação precisa ser um objeto.")
+            raise ValueError("The request must be an object.")
         if action.startswith(("terminal.", "git.", "build.", "run.", "download.")):
             action = f"workspace.{action}"
         handler = ACTIONS.get(action)
         if handler is None:
-            raise ValueError("Operação do Workspace desconhecida.")
+            raise ValueError("Workspace operation unknown.")
         return getattr(self, handler)(payload)
 
     def workspace(self, payload, write=False):
         identity = payload.get("workspace") or payload.get("workspaceId") or next(iter(self.roots))
         if not isinstance(identity, str):
-            raise ValueError("Ambiente inválido.")
+            raise ValueError("Invalid environment.")
         with self.connection() as db:
             row = db.execute("SELECT * FROM workspace WHERE id=?", (identity,)).fetchone()
         if row is None or row["root"] not in self.roots:
-            raise FileNotFoundError("Ambiente indisponível.")
+            raise FileNotFoundError("Environment unavailable.")
         if write and row["mode"] == "observer":
-            raise PermissionError("O ambiente está no modo observador.")
+            raise PermissionError("The environment is in observer mode.")
         return row
 
     def resolve(self, ws, value="", must_exist=True, allow_root=True):
         parts = relative_parts(value)
         if not parts and not allow_root:
-            raise PermissionError("Selecione um item dentro do ambiente.")
+            raise PermissionError("Select an item within the room.")
         root = self.roots[ws["root"]]
         current = root
         for part in relative_parts(ws["path"]) + parts:
             current /= part
             if current.is_symlink():
-                raise PermissionError("Links simbólicos não fazem parte do acesso autorizado.")
+                raise PermissionError("Symbolic links are not part of authorized access.")
         # The working state can be under a granted parent. It is private to the bridge.
         private_state = self.state.parent if ws["root"] == CHAT_HOME else self.state
         if current.is_relative_to(private_state) or not current.is_relative_to(root):
-            raise PermissionError("A pasta pertence ao estado privado da ponte.")
+            raise PermissionError("The folder belongs to the private state of the bridge.")
         if must_exist and not current.exists():
-            raise FileNotFoundError("O item selecionado não existe.")
+            raise FileNotFoundError("The selected item does not exist.")
         return current
 
     def entry(self, ws, path, favorites=None):
@@ -561,15 +561,15 @@ class WorkspaceOps:
 
     def chat_folder(self, path):
         if CHAT_HOME not in self.roots:
-            raise FileNotFoundError("A pasta pessoal do Termux está indisponível.")
+            raise FileNotFoundError("Termux home folder is unavailable.")
         parts = relative_parts(path)
         if any(part.startswith(".") for part in parts):
-            raise PermissionError("Escolha uma pasta visível da pasta pessoal.")
+            raise PermissionError("Choose a visible folder from your home folder.")
         path = "/".join(parts)
         identifier = "chat-folder-" + hashlib.sha256(path.encode()).hexdigest()[:24]
         directory = self.resolve({"root": CHAT_HOME, "path": path})
         if not directory.is_dir():
-            raise FileNotFoundError("A pasta selecionada não existe.")
+            raise FileNotFoundError("The selected folder does not exist.")
         return identifier, path, directory
 
     def chat_folders(self, path, query=""):
@@ -611,21 +611,21 @@ class WorkspaceOps:
 
     def create_chat_folder(self, parent_path, name):
         _, parent_path, directory = self.chat_folder(parent_path)
-        clean = clean_text(name, "Nome da pasta", 120)
+        clean = clean_text(name, "Folder name", 120)
         if "/" in clean or "\\" in clean or clean in {".", ".."} or clean.startswith(".") or blocked_segment(clean):
-            raise ValueError("Nome de pasta inválido.")
+            raise ValueError("Invalid folder name.")
         target = directory / clean
         if target.is_relative_to(self.state.parent):
-            raise PermissionError("Caminho fora do acesso autorizado.")
+            raise PermissionError("Path outside authorized access.")
         if target.exists():
-            raise ValueError("Já existe uma pasta ou arquivo com esse nome.")
+            raise ValueError("A folder or file with that name already exists.")
         target.mkdir(parents=False, exist_ok=False)
         return {"name": target.name, "path": target.relative_to(self.chat_output).as_posix()}
 
     def focus_chat_folder(self, path):
         identifier, path, directory = self.chat_folder(path)
         if not path:
-            raise ValueError("Escolha uma subpasta da pasta pessoal.")
+            raise ValueError("Choose a subfolder of your home folder.")
         with self.connection() as db:
             db.execute("INSERT OR IGNORE INTO workspace VALUES (?,?,?,?,?,?,?,?,?)",
                        (identifier, directory.name, CHAT_HOME, path, "Geral", "collaborative", "{}", now(), now()))
@@ -635,7 +635,7 @@ class WorkspaceOps:
         confirm(payload)
         code = payload.get("code")
         if not isinstance(code, str) or not code.strip() or len(code) > 32000 or "\0" in code:
-            raise ValueError("O bloco de código está vazio ou ultrapassa 32 mil caracteres.")
+            raise ValueError("The code block is empty or exceeds 32 thousand characters.")
         language = payload.get("language")
         if language in {"python", "python3", "py"}:
             executable = sys.executable
@@ -644,18 +644,18 @@ class WorkspaceOps:
         elif language in {"sh", "shell", "zsh", "terminal", "console"}:
             executable = shutil.which("zsh" if language == "zsh" else "sh")
         else:
-            raise ValueError("Escolha um bloco Python ou de terminal.")
+            raise ValueError("Choose a Python or terminal block.")
         if not executable:
-            raise FileNotFoundError("O interpretador não está disponível no Termux.")
+            raise FileNotFoundError("The interpreter is not available on Termux.")
         ws = self.workspace({"workspace": workspace}, write=True)
         self.check_resources(ws)
         cwd = self.resolve(ws, path)
         self.check_file_policy(self.permission_paths(ws), cwd, FILE_LEVELS["edit"], include_descendants=True)
-        return self.spawn(ws, [executable, "-c", code], "run", cwd, title=f"Código · {language}")
+        return self.spawn(ws, [executable, "-c", code], "run", cwd, title=f"Code · {language}")
 
     def workspace_settings(self, data, *, existing=None):
         if not isinstance(data, dict):
-            raise ValueError("Configurações inválidas.")
+            raise ValueError("Invalid settings.")
         useful = dict(existing or {})
         for key, maximum in (("minBattery", 100), ("maxTemperature", 90)):
             if key not in data:
@@ -665,32 +665,32 @@ class WorkspaceOps:
             else:
                 value = data[key]
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= maximum:
-                    raise ValueError("Limite de recursos inválido.")
+                    raise ValueError("Invalid resource limit.")
                 useful[key] = value
         return useful
 
     def create_workspace(self, payload):
-        title = clean_text(payload.get("name"), "Nome")
+        title = clean_text(payload.get("name"), "Name")
         root = payload.get("root") or next(iter(self.roots))
         chosen = payload.get("path", "")
         if not isinstance(chosen, str):
-            raise ValueError("Diretório inválido.")
+            raise ValueError("Invalid directory.")
         if chosen.startswith("/"):
             candidate = Path(chosen)
             grants = sorted(((key, value) for key, value in self.roots.items() if key != CHAT_HOME),
                             key=lambda pair: len(pair[1].parts), reverse=True)
             grant = next(((key, value) for key, value in grants if candidate.is_relative_to(value)), None)
             if grant is None:
-                raise PermissionError("O diretório precisa estar dentro de uma pasta autorizada.")
+                raise PermissionError("The directory must be within an authorized folder.")
             root, location = grant
             chosen = candidate.relative_to(location).as_posix()
         if root not in self.roots or root == CHAT_HOME:
-            raise PermissionError("Pasta raiz sem acesso.")
+            raise PermissionError("Root folder without access.")
         path = "/".join(relative_parts(chosen))
         mode = payload.get("mode", "collaborative")
         kind = payload.get("kind", "Geral")
         if mode not in MODES or kind not in KINDS:
-            raise ValueError("Tipo ou permissão de ambiente inválido.")
+            raise ValueError("Invalid environment type or permission.")
         if mode == "autonomous":
             confirm(payload)
         ws = {"id": uuid4().hex, "root": root, "path": path}
@@ -699,7 +699,7 @@ class WorkspaceOps:
             confirm(payload)
             directory.mkdir(parents=True)
         if not directory.is_dir():
-            raise FileNotFoundError("A pasta do ambiente não existe.")
+            raise FileNotFoundError("The environment folder does not exist.")
         with self.connection() as db:
             db.execute("INSERT INTO workspace VALUES (?,?,?,?,?,?,?,?,?)", (
                 ws["id"], title, root, path, kind, mode, json.dumps(self.workspace_settings(payload.get("settings", {}))), now(), now()))
@@ -708,11 +708,11 @@ class WorkspaceOps:
 
     def update_workspace(self, payload):
         ws = self.workspace(payload)
-        title = clean_text(payload.get("name", ws["name"]), "Nome")
+        title = clean_text(payload.get("name", ws["name"]), "Name")
         mode = payload.get("mode", ws["mode"])
         kind = payload.get("kind", ws["kind"])
         if mode not in MODES or kind not in KINDS:
-            raise ValueError("Tipo ou permissão de ambiente inválido.")
+            raise ValueError("Invalid environment type or permission.")
         if mode != ws["mode"]:
             confirm(payload)
             if mode != "autonomous":
@@ -788,7 +788,7 @@ class WorkspaceOps:
         ws = self.workspace(payload)
         directory = self.resolve(ws, payload.get("path", ""))
         if not directory.is_dir():
-            raise ValueError("Este item não é uma pasta.")
+            raise ValueError("This item is not a folder.")
         limit = bounded_count(payload.get("limit"), 300, 1200)
         favorites = self.favorites(ws)
         if payload.get("glob"):
@@ -823,7 +823,7 @@ class WorkspaceOps:
         path = self.resolve(ws, payload.get("path", ""), allow_root=False)
         with self.lock:
             if not path.is_file():
-                raise ValueError("Selecione um arquivo.")
+                raise ValueError("Select a file.")
             suffix = path.suffix.casefold()
             version = None
             if suffix in {".pdf", ".odt", ".docx"} or (suffix and suffix not in TEXT_TYPES):
@@ -842,9 +842,9 @@ class WorkspaceOps:
                 start = payload.get("start_line", 1)
                 end = payload.get("end_line", start)
                 if type(start) is not int or type(end) is not int or not 1 <= start <= end:
-                    raise ValueError("Informe um intervalo válido de linhas, começando em 1.")
+                    raise ValueError("Enter a valid range of rows, starting at 1.")
                 if text is None:
-                    raise ValueError("Não há texto disponível neste arquivo.")
+                    raise ValueError("There is no text available in this file.")
                 lines = text.splitlines(keepends=True)
                 excerpt = "".join(lines[start - 1:end])
                 result.update(text=excerpt[:150_000], start_line=start, end_line=min(end, len(lines)),
@@ -860,27 +860,27 @@ class WorkspaceOps:
         if not path.exists():
             return ""
         if not path.is_file():
-            raise ValueError("O caminho do editor precisa apontar para um arquivo.")
+            raise ValueError("The editor path must point to a file.")
         content = self.read_editor_bytes(path)
         if len(content) > READ_LIMIT:
-            raise ValueError("O arquivo excede o limite do editor.")
+            raise ValueError("The file exceeds the editor limit.")
         return hashlib.sha256(content).hexdigest()
 
     def check_editor_version(self, path, payload):
         if "expected_version" in payload and payload["expected_version"] != self.editor_version(path):
-            raise ValueError("O arquivo mudou desde que foi aberto. Reabra para revisar a versão atual.")
+            raise ValueError("The file has changed since it was opened. Reopen to review the current version.")
 
     def review_edit(self, payload):
         ws = self.workspace(payload)
         path = self.resolve(ws, payload.get("path", ""), must_exist=False, allow_root=False)
         text = payload.get("text")
         if not isinstance(text, str) or len(text.encode("utf-8")) > READ_LIMIT:
-            raise ValueError("O texto excede o limite do editor.")
+            raise ValueError("Text exceeds editor limit.")
         with self.lock:
             self.check_editor_version(path, payload)
             original = self.extract_text(path, READ_LIMIT) if path.exists() else ""
         if original is None:
-            raise ValueError("O arquivo atual não é editável como texto.")
+            raise ValueError("The current file is not editable as text.")
         old_lines, new_lines = original.splitlines(True), text.splitlines(True)
         if len(old_lines) + len(new_lines) > 4000:
             return {"diff": "", "truncated": True, "changed": original != text}
@@ -892,7 +892,7 @@ class WorkspaceOps:
         path = self.resolve(ws, payload.get("path", ""), allow_root=False)
         limit = 16 * READ_LIMIT
         if not path.is_file() or path.stat().st_size > limit:
-            raise ValueError("Selecione um arquivo de até 16 MiB para abrir ou compartilhar.")
+            raise ValueError("Select a file up to 16 MiB to open or share.")
         return self.attachment_data(path, self.entry(ws, path, self.favorites(ws)))
 
     def attachment_data(self, path, entry):
@@ -900,7 +900,7 @@ class WorkspaceOps:
         with path.open("rb") as stream:
             data = stream.read(limit + 1)
         if len(data) > limit:
-            raise ValueError("O arquivo ultrapassa o limite de abertura de 16 MiB.")
+            raise ValueError("The file exceeds the 16 MiB opening limit.")
         mime = mimetypes.guess_type(entry["name"])[0] or "application/octet-stream"
         if entry["name"].endswith(".apk"):
             mime = "application/vnd.android.package-archive"
@@ -960,16 +960,16 @@ class WorkspaceOps:
         path = self.resolve(ws, payload.get("path", ""), must_exist=False, allow_root=False)
         text = payload.get("text")
         if not isinstance(text, str) or len(text.encode("utf-8")) > READ_LIMIT:
-            raise ValueError("O texto excede o limite do editor.")
+            raise ValueError("Text exceeds editor limit.")
         with self.lock:
             self.check_editor_version(path, payload)
             revision = None
             if path.exists():
                 if not path.is_file():
-                    raise ValueError("O caminho do editor precisa apontar para um arquivo.")
+                    raise ValueError("The editor path must point to a file.")
                 confirm(payload)
                 if path.stat().st_size > READ_LIMIT or self.extract_text(path, READ_LIMIT) is None:
-                    raise ValueError("O arquivo atual não é editável como texto.")
+                    raise ValueError("The current file is not editable as text.")
                 revision = self.revision(ws, path, "edit")
             self.atomic_write(path, text.encode("utf-8"))
             self.event(ws, "files.write", {"path": self.entry(ws, path)["path"], "revision": revision})
@@ -978,17 +978,17 @@ class WorkspaceOps:
     def publish_chat_file(self, ws, operation):
         name = operation["path"]
         if not name or name.startswith(".") or "/" in name:
-            raise ValueError("Use um nome de arquivo visível e simples para salvar direto na Home.")
+            raise ValueError("Use a visible and simple file name to save directly to Home.")
         text = operation.get("text")
         if not isinstance(text, str) or len(text.encode("utf-8")) > READ_LIMIT:
-            raise ValueError("O texto excede o limite do editor.")
+            raise ValueError("Text exceeds editor limit.")
         staged = self.resolve(ws, name, must_exist=False, allow_root=False)
         target = self.chat_output / name
         with self.lock:
             if os.path.lexists(target):
-                raise ValueError("Já existe um item com esse nome na Home. Use outro nome.")
+                raise ValueError("There is already an item with that name in the Home. Use another name.")
             if os.path.lexists(staged):
-                raise ValueError("Já existe um arquivo do chat com esse nome. Use outro nome.")
+                raise ValueError("A chat file with that name already exists. Use another name.")
             self.atomic_write(staged, text.encode("utf-8"))
             try:
                 # Create the temporary file on the destination filesystem for atomic publication.
@@ -1004,8 +1004,8 @@ class WorkspaceOps:
             except OSError as error:
                 staged.unlink(missing_ok=True)
                 if isinstance(error, FileExistsError):
-                    raise ValueError("Já existe um item com esse nome na Home. Use outro nome.") from error
-                raise ValueError("Não foi possível salvar o arquivo na Home do Termux.") from error
+                    raise ValueError("There is already an item with that name in the Home. Use another name.") from error
+                raise ValueError("Unable to save the file in Termux Home.") from error
             entry = self.entry(ws, staged)
             self.event(ws, "files.write", {"path": name, "revision": None})
         return {"entry": entry, "revision": None, "path": str(target)}
@@ -1036,16 +1036,16 @@ class WorkspaceOps:
     def rename(self, payload):
         ws = self.workspace(payload, write=True)
         path = self.resolve(ws, payload.get("path", ""), allow_root=False)
-        name = clean_text(payload.get("name"), "Nome", 255)
+        name = clean_text(payload.get("name"), "Name", 255)
         if len(relative_parts(name)) != 1 or "/" in name:
-            raise ValueError("Escolha somente um nome.")
+            raise ValueError("Choose just one name.")
         relative = path.with_name(name).relative_to(self.resolve(ws)).as_posix()
         return self.move({**payload, "destination": relative})
 
     def check_tree(self, path):
         for base, dirs, files in os.walk(path, followlinks=False):
             if any(not self.visible(Path(base) / name) for name in (*dirs, *files)):
-                raise PermissionError("A pasta contém itens fora do acesso autorizado.")
+                raise PermissionError("The folder contains items outside authorized access.")
 
     def move(self, payload):
         confirm(payload)
@@ -1055,11 +1055,11 @@ class WorkspaceOps:
         if source.is_dir():
             self.check_tree(source)
         if destination == source or destination.is_relative_to(source):
-            raise ValueError("O destino precisa ficar fora do item de origem.")
+            raise ValueError("The destination must be outside the source item.")
         before = self.entry(ws, source)["path"]
         with self.lock:
             if destination.exists():
-                raise FileExistsError("Já existe um item com este nome no destino.")
+                raise FileExistsError("An item with this name already exists in the target.")
             revision = self.revision(ws, source, "move") if source.is_file() else None
             move_without_overwrite(source, destination)
             result = self.entry(ws, destination)
@@ -1097,10 +1097,10 @@ class WorkspaceOps:
         source = self.resolve(ws, payload.get("path", ""), allow_root=False)
         destination = self.resolve(ws, payload.get("destination", ""), must_exist=False, allow_root=False)
         if destination == source or destination.is_relative_to(source):
-            raise ValueError("O destino precisa ficar fora do item de origem.")
+            raise ValueError("The destination must be outside the source item.")
         with self.lock:
             if destination.exists():
-                raise FileExistsError("Já existe um item com este nome no destino.")
+                raise FileExistsError("An item with this name already exists in the target.")
             if source.is_dir():
                 self.check_tree(source)
                 with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".orbita-copy-") as temp:
@@ -1151,11 +1151,11 @@ class WorkspaceOps:
 
     def select_revision(self, ws, identity):
         if not isinstance(identity, str) or not re.fullmatch("[a-f0-9]{32}", identity):
-            raise ValueError("Identificador de versão inválido.")
+            raise ValueError("Invalid version identifier.")
         with self.connection() as db:
             row = db.execute("SELECT * FROM revisions WHERE workspace=? AND id=?", (ws["id"], identity)).fetchone()
         if row is None or not (self.snapshots / identity).exists():
-            raise FileNotFoundError("A versão solicitada não está disponível.")
+            raise FileNotFoundError("The requested version is not available.")
         return row, self.snapshots / identity
 
     def diff_file(self, payload):
@@ -1163,15 +1163,15 @@ class WorkspaceOps:
         row, snapshot = self.select_revision(ws, payload.get("id"))
         path = self.resolve(ws, row["path"], must_exist=False)
         if snapshot.is_dir():
-            raise ValueError("O diff textual precisa de um arquivo.")
+            raise ValueError("The textual diff needs a file.")
         if snapshot.stat().st_size > READ_LIMIT or (path.exists() and path.stat().st_size > READ_LIMIT):
-            raise ValueError("Arquivo muito grande para comparar no editor.")
+            raise ValueError("File too large to compare in the editor.")
         try:
             before = snapshot.read_text(encoding="utf-8").splitlines(keepends=True)
             after = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.is_file() else []
         except UnicodeDecodeError as exc:
-            raise ValueError("A versão não é um arquivo de texto.") from exc
-        return {"diff": "".join(difflib.unified_diff(before, after, fromfile="Versão anterior", tofile="Atual"))[:READ_LIMIT]}
+            raise ValueError("Version is not a text file.") from exc
+        return {"diff": "".join(difflib.unified_diff(before, after, fromfile="Previous version", tofile="Current"))[:READ_LIMIT]}
 
     def trash(self, payload):
         confirm(payload)
@@ -1194,10 +1194,10 @@ class WorkspaceOps:
         path = self.resolve(ws, payload.get("destination", row["path"]), must_exist=False, allow_root=False)
         with self.lock:
             if version.is_dir() and path.exists():
-                raise FileExistsError("Escolha um destino livre para restaurar a pasta.")
+                raise FileExistsError("Choose a free destination to restore the folder.")
             if path.exists():
                 if not path.is_file():
-                    raise ValueError("A versão precisa de um destino de arquivo.")
+                    raise ValueError("The version needs a file target.")
                 self.revision(ws, path, "restore")
             with tempfile.TemporaryDirectory(dir=path.parent, prefix=".orbita-restore-") as temp:
                 staged = Path(temp) / "result"
@@ -1219,7 +1219,7 @@ class WorkspaceOps:
         with self.lock:
             row, version = self.select_revision(ws, payload.get("id"))
             if row["action"] not in {"trash", "restored"}:
-                raise PermissionError("Somente itens da lixeira podem ser excluídos por esta ação.")
+                raise PermissionError("Only trash items can be deleted by this action.")
             if version.is_dir():
                 shutil.rmtree(version)
             else:
@@ -1246,7 +1246,7 @@ class WorkspaceOps:
             return self.search_exact(payload)
         ws = self.workspace(payload)
         directory = self.resolve(ws, payload.get("path", ""))
-        keywords = clean_text(payload.get("query"), "Pesquisa", 500)
+        keywords = clean_text(payload.get("query"), "Search", 500)
         normalized = clean_search(keywords)
         terms = re.findall(r"[a-z0-9]+", normalized)
         relevant = set(word for word in terms if word not in STOP_WORDS and len(word) > 2) or set(terms)
@@ -1276,7 +1276,7 @@ class WorkspaceOps:
         ws = self.workspace(payload)
         root = self.resolve(ws)
         directory = self.resolve(ws, payload.get("path", ""))
-        query = clean_text(payload.get("query"), "Pesquisa", 500)
+        query = clean_text(payload.get("query"), "Search", 500)
         limit = bounded_count(payload.get("limit"), 40, 500)
         use_regex = bool(payload.get("regex"))
         case_insensitive = bool(payload.get("case_insensitive"))
@@ -1291,7 +1291,7 @@ class WorkspaceOps:
         try:
             matcher = re.compile(pattern_text, flags)
         except re.error as exc:
-            raise ValueError(f"Expressão regular inválida: {exc}") from exc
+            raise ValueError(f"Invalid regular expression: {exc}") from exc
         absolute = (directory,) if directory.is_file() else self.walk(directory, skip={"build", "dist", "target", ".next"}, limit=None)
         hits = []
         incomplete = False
@@ -1369,9 +1369,9 @@ class WorkspaceOps:
         ws = self.workspace(payload)
         directory = self.resolve(ws, payload.get("path", ""))
         buckets = {"Documentos": {".pdf", ".doc", ".docx", ".odt", ".txt", ".md", ".csv", ".xlsx"},
-                   "Imagens": {".png", ".jpg", ".jpeg", ".webp", ".heic", ".gif"},
-                   "Vídeos": {".mp4", ".mkv", ".avi", ".mov", ".webm"},
-                   "Áudios": {".mp3", ".aac", ".flac", ".m4a", ".wav", ".ogg"},
+                   "Images": {".png", ".jpg", ".jpeg", ".webp", ".heic", ".gif"},
+                   "Videos": {".mp4", ".mkv", ".avi", ".mov", ".webm"},
+                   "Audios": {".mp3", ".aac", ".flac", ".m4a", ".wav", ".ogg"},
                    "Instaladores": {".apk", ".xapk", ".apks", ".deb"},
                    "Compactados": {".zip", ".rar", ".gz", ".7z", ".tar"}}
         planned = []
@@ -1391,7 +1391,7 @@ class WorkspaceOps:
         ws = self.workspace(payload, write=True)
         selected = payload.get("paths")
         if selected is not None and (not isinstance(selected, list) or not all(isinstance(item, str) for item in selected)):
-            raise ValueError("A seleção precisa ser uma lista de caminhos.")
+            raise ValueError("The selection needs to be a list of paths.")
         completed, skipped = [], []
         for item in self.organize_plan(payload)["moves"]:
             if selected is not None and item["path"] not in selected:
@@ -1438,12 +1438,12 @@ class WorkspaceOps:
             for item in archive.infolist():
                 mode = (item.external_attr >> 16) & 0xFFFF
                 if stat.S_ISLNK(mode):
-                    raise PermissionError("O arquivo compactado contém links.")
+                    raise PermissionError("The compressed file contains links.")
                 yield item.filename, item.file_size, item.is_dir(), item
         else:
             for item in archive:
                 if not item.isdir() and not item.isfile():
-                    raise PermissionError("O arquivo compactado contém itens especiais.")
+                    raise PermissionError("The compressed file contains special items.")
                 yield item.name, item.size, item.isdir(), item
 
     @contextmanager
@@ -1456,7 +1456,7 @@ class WorkspaceOps:
                 with tarfile.open(path, "r:*") as archive:
                     yield archive
         except (BadZipFile, tarfile.TarError) as exc:
-            raise ValueError("Arquivo compactado inválido ou formato não compatível.") from exc
+            raise ValueError("Invalid compressed file or unsupported format.") from exc
 
     def validated_members(self, archive):
         total = 0
@@ -1467,13 +1467,13 @@ class WorkspaceOps:
             if not parts:
                 if directory:
                     continue
-                raise ValueError("O arquivo compactado contém um caminho vazio.")
+                raise ValueError("The compressed file contains an empty path.")
             relative = "/".join(parts)
             total += size
             if total > ARCHIVE_LIMIT or len(items) >= ARCHIVE_MEMBERS:
-                raise ValueError("O arquivo compactado ultrapassa os limites de extração.")
+                raise ValueError("The compressed file exceeds extraction limits.")
             if relative in seen:
-                raise ValueError("O arquivo compactado contém caminhos duplicados.")
+                raise ValueError("The compressed file contains duplicate paths.")
             seen.add(relative)
             items.append((relative, size, directory, record))
         return items
@@ -1493,17 +1493,17 @@ class WorkspaceOps:
         ws = self.workspace(payload, write=True)
         destination = self.resolve(ws, payload.get("destination", ""), must_exist=False, allow_root=False)
         if destination.suffix.casefold() != ".zip":
-            raise ValueError("Escolha um nome com a extensão .zip.")
+            raise ValueError("Choose a name with the .zip extension.")
         paths = payload.get("paths") or ([payload["path"]] if payload.get("path") else None)
         excludes = payload.get("exclude", [])
         if (not isinstance(paths, list) or not paths or len(paths) > 300
                 or not isinstance(excludes, list) or len(excludes) > 100
                 or not all(isinstance(pattern, str) and len(pattern) <= 150 for pattern in excludes)):
-            raise ValueError("Escolha os arquivos que deseja compactar.")
+            raise ValueError("Choose the files you want to compress.")
         base = self.resolve(ws)
         with self.lock:
             if destination.exists():
-                raise FileExistsError("Já existe um arquivo no destino.")
+                raise FileExistsError("A file already exists in the destination.")
             entries = set()
             total = 0
             for selection in paths:
@@ -1515,7 +1515,7 @@ class WorkspaceOps:
                         entries.add(path)
                         total += path.stat().st_size
                     if len(entries) > ARCHIVE_MEMBERS or total > ARCHIVE_LIMIT:
-                        raise ValueError("A seleção ultrapassa os limites de compactação.")
+                        raise ValueError("Selection exceeds compression limits.")
             with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".orbita-archive-") as temp:
                 stage = Path(temp) / "result.zip"
                 with ZipFile(stage, "w", ZIP_DEFLATED) as archive:
@@ -1533,12 +1533,12 @@ class WorkspaceOps:
         selection = payload.get("members")
         if selection is not None and (not isinstance(selection, list) or len(selection) > ARCHIVE_MEMBERS
                                       or not all(isinstance(item, str) for item in selection)):
-            raise ValueError("Seleção de arquivos inválida.")
+            raise ValueError("Invalid file selection.")
         if selection is not None:
             selection = ["/".join(relative_parts(item)) for item in selection]
         with self.lock:
             if destination.exists():
-                raise FileExistsError("Escolha uma pasta de destino nova.")
+                raise FileExistsError("Choose a new destination folder.")
             with self.open_archive(source) as archive, tempfile.TemporaryDirectory(
                     dir=destination.parent, prefix=".orbita-extract-") as temp:
                 stage = Path(temp) / "result"
@@ -1555,11 +1555,11 @@ class WorkspaceOps:
                     result.parent.mkdir(parents=True, exist_ok=True)
                     stream = archive.open(record) if isinstance(archive, ZipFile) else archive.extractfile(record)
                     if stream is None:
-                        raise ValueError("Não foi possível abrir um item do arquivo compactado.")
+                        raise ValueError("Unable to open an item from the compressed file.")
                     with stream, result.open("xb") as file:
                         copied = copy_limited(stream, file, min(remaining, size))
                     if copied != size:
-                        raise ValueError("O tamanho de um item está incorreto.")
+                        raise ValueError("The size of an item is incorrect.")
                     remaining -= copied
                     count += 1
                 move_without_overwrite(stage, destination)
@@ -1586,7 +1586,7 @@ class WorkspaceOps:
         path = self.resolve(ws, payload.get("path", ""), must_exist=False)
         access = payload.get("access")
         if not isinstance(access, str) or access not in FILE_LEVELS:
-            raise ValueError("Nível de acesso da Órbita inválido.")
+            raise ValueError("Invalid Órbita access level.")
         relative = path.relative_to(self.resolve(ws)).as_posix()
         relative = "" if relative == "." else relative
         local_only = payload.get("localOnly") is True
@@ -1617,30 +1617,30 @@ class WorkspaceOps:
         for directory, rule in rules:
             if path.is_relative_to(directory) or include_descendants and directory.is_relative_to(path):
                 if FILE_LEVELS[rule["access"]] < minimum or share and rule["localOnly"]:
-                    raise PermissionError("A pasta restringe esta ação da Órbita.")
+                    raise PermissionError("The folder restricts this action from Órbita.")
 
     def save_rule(self, payload):
         confirm(payload)
         ws = self.workspace(payload, write=True)
         if ws["mode"] != "autonomous":
-            raise PermissionError("Ative a autonomia neste ambiente para automatizar a organização.")
+            raise PermissionError("Enable autonomy in this environment to automate organization.")
         source = self.resolve(ws, payload.get("path", ""))
         destination = self.resolve(ws, payload.get("destination", ""), must_exist=False, allow_root=False)
         if not source.is_dir():
-            raise ValueError("A origem precisa ser uma pasta.")
-        extension = clean_text(payload.get("extension"), "Extensão", 20).lower().lstrip(".")
+            raise ValueError("The source must be a folder.")
+        extension = clean_text(payload.get("extension"), "Extension", 20).lower().lstrip(".")
         if not re.fullmatch(r"[a-z0-9]+", extension) or source == destination:
-            raise ValueError("A extensão ou a pasta de destino é inválida.")
+            raise ValueError("The destination extension or folder is invalid.")
         identity = payload.get("id") or uuid4().hex
         if not isinstance(identity, str) or not re.fullmatch(r"[0-9a-f]{32}", identity):
-            raise ValueError("Regra inválida.")
+            raise ValueError("Invalid rule.")
         path = self.entry(ws, source)["path"]
         out = destination.relative_to(self.resolve(ws)).as_posix()
         enabled = payload.get("enabled", True) is not False
         with self.connection() as db:
             row = db.execute("SELECT workspace FROM rules WHERE id=?", (identity,)).fetchone()
             if row is not None and row["workspace"] != ws["id"]:
-                raise PermissionError("A regra pertence a outro ambiente.")
+                raise PermissionError("The rule belongs to another environment.")
             db.execute("INSERT INTO rules VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
                        "source=excluded.source,extension=excluded.extension,destination=excluded.destination,enabled=excluded.enabled",
                        (identity, ws["id"], path, extension, out, int(enabled)))
@@ -1722,18 +1722,18 @@ class WorkspaceOps:
 
     def process_row(self, identity):
         if not isinstance(identity, str) or not re.fullmatch("[0-9a-f]{32}", identity):
-            raise ValueError("Sessão inválida.")
+            raise ValueError("Invalid session.")
         with self.connection() as db:
             row = db.execute("SELECT * FROM processes WHERE id=?", (identity,)).fetchone()
         if row is None:
-            raise FileNotFoundError("A sessão não foi encontrada.")
+            raise FileNotFoundError("The session was not found.")
         return row
 
     def list_processes(self, payload):
         limit = bounded_count(payload.get("limit"), 30, 150)
         kind = payload.get("kind")
         if kind is not None and kind not in {"terminal", "build", "test", "run", "download"}:
-            raise ValueError("Tipo de processo inválido.")
+            raise ValueError("Invalid process type.")
         filters = []
         args = []
         if payload.get("workspace"):
@@ -1757,16 +1757,16 @@ class WorkspaceOps:
     def build_artifact(self, payload):
         identity = payload.get("id")
         if not isinstance(identity, str) or not re.fullmatch(r"[0-9a-f]{32}", identity):
-            raise ValueError("Artefato inválido.")
+            raise ValueError("Invalid artifact.")
         with self.connection() as db:
             row = db.execute("SELECT * FROM build_artifacts WHERE id=?", (identity,)).fetchone()
         if row is None or not row["saved"]:
-            raise FileNotFoundError("Esse artefato não está no histórico de builds.")
+            raise FileNotFoundError("This artifact is not in the build history.")
         process = self.process_row(row["process"])
         self.workspace({"workspace": process["workspace"]})
         snapshot = self.artifacts / identity
         if not snapshot.is_file():
-            raise FileNotFoundError("O arquivo do histórico não está mais disponível.")
+            raise FileNotFoundError("The history file is no longer available.")
         entry = {"name": row["name"], "path": row["path"], "size": row["size"], "kind": "file"}
         return self.attachment_data(snapshot, entry)
 
@@ -1816,14 +1816,14 @@ class WorkspaceOps:
             return
         battery = self.metrics({"workspace": ws["id"]})["metrics"]["battery"]
         if settings.get("minBattery") and (battery["percent"] is None or battery["percent"] < settings["minBattery"]):
-            raise PermissionError("A bateria atual está abaixo do limite configurado ou está indisponível.")
+            raise PermissionError("The current battery is below the configured threshold or is unavailable.")
         if settings.get("maxTemperature") and (battery["temperature"] is None
                                                 or battery["temperature"] > settings["maxTemperature"]):
-            raise PermissionError("A temperatura atual está acima do limite configurado ou está indisponível.")
+            raise PermissionError("The current temperature is above the configured threshold or is unavailable.")
 
     def spawn(self, ws, args, kind, cwd, *, title=None, port=None, staged=None, destination=None, redact_output=False):
         if not cwd.is_dir():
-            raise ValueError("A sessão precisa de uma pasta de trabalho.")
+            raise ValueError("The session needs a workbook.")
         identity = uuid4().hex
         label = title or Path(args[0]).name
         relative = self.entry(ws, cwd)["path"]
@@ -1841,9 +1841,9 @@ class WorkspaceOps:
         log = self.logs / f"{identity}.log"
         with self.lock:
             if self.closed.is_set():
-                raise ValueError("A ponte está sendo encerrada.")
+                raise ValueError("The bridge is being closed.")
             if len(self.processes) >= 18:
-                raise ValueError("Encerre uma sessão antes de criar outra.")
+                raise ValueError("End a session before creating another.")
             master, slave = pty.openpty()
             try:
                 size = struct.pack("HHHH", 30, 90, 0, 0)
@@ -1944,7 +1944,7 @@ class WorkspaceOps:
                         move_without_overwrite(staged, destination)
                 except OSError:
                     if status == "succeeded":
-                        output.write(b"\r\nNao foi possivel salvar no destino escolhido.\r\n")
+                        output.write(b"\r\nCould not save to the selected destination.\r\n")
                         status = "failed"
                         code = 1
                 finally:
@@ -1953,7 +1953,7 @@ class WorkspaceOps:
                 try:
                     self.collect_build_artifacts(identity, session)
                 except (OSError, sqlite3.Error):
-                    output.write(b"\r\nA compilacao terminou, mas parte do historico de artefatos nao foi salva.\r\n")
+                    output.write(b"\r\nThe build finished, but some artifact history could not be saved.\r\n")
             with self.lock, self.connection() as db:
                 db.execute("UPDATE processes SET status=?,exit_code=?,finished=?,total=? WHERE id=?",
                            (status, code, now(), done_bytes, identity))
@@ -1971,7 +1971,7 @@ class WorkspaceOps:
     def start_terminal(self, payload):
         ws = self.workspace(payload, write=True)
         cwd = self.resolve(ws, payload.get("path", ""))
-        name = clean_text(payload.get("name", "Terminal"), "Nome da sessão")
+        name = clean_text(payload.get("name", "Terminal"), "Session name")
         return self.spawn(ws, [shutil.which("sh") or "/bin/sh", "-i"], "terminal", cwd, title=name)
 
     def start_run(self, payload):
@@ -1984,12 +1984,12 @@ class WorkspaceOps:
             command = clean_text(payload.get("command"), "Comando", 1800)
             args = [shutil.which("sh") or "/bin/sh", "-c", command]
         if not isinstance(args, list) or not args or len(args) > 100:
-            raise ValueError("Informe o comando da aplicação.")
+            raise ValueError("Enter the application command.")
         args = [clean_text(arg, "Argumento", 1600) for arg in args]
         port = payload.get("port")
         if port is not None:
             port = self.port_number(port)
-        return self.spawn(ws, args, "run", cwd, title=clean_text(payload.get("name", "Aplicação"), "Nome"), port=port)
+        return self.spawn(ws, args, "run", cwd, title=clean_text(payload.get("name", "Application"), "Name"), port=port)
 
     def recipe(self, cwd, is_test):
         sh = shutil.which("bash") or shutil.which("sh") or "/bin/sh"
@@ -2013,18 +2013,18 @@ class WorkspaceOps:
             return ["cargo", "test" if is_test else "build"]
         if is_test and ((cwd / "tests").is_dir() or (cwd / "pyproject.toml").is_file()):
             if (cwd / "tests").is_symlink() or (cwd / "pyproject.toml").is_symlink():
-                raise PermissionError("O projeto usa links fora do escopo autorizado.")
+                raise PermissionError("The project uses links outside the authorized scope.")
             return [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
-        raise ValueError("Nenhuma receita de compilação ou testes foi reconhecida nesta pasta.")
+        raise ValueError("No build or test recipes were recognized in this folder.")
 
     def check_recipe(self, cwd, value):
         file = cwd
         for part in relative_parts(value):
             file /= part
             if file.is_symlink():
-                raise PermissionError("A receita não pode apontar para um link simbólico.")
+                raise PermissionError("The recipe cannot point to a symbolic link.")
         if not file.is_file():
-            raise FileNotFoundError("A receita do projeto não está disponível.")
+            raise FileNotFoundError("Project revenue is not available.")
         return file
 
     def start_recipe(self, payload, is_test):
@@ -2044,25 +2044,25 @@ class WorkspaceOps:
     def start_download(self, payload):
         confirm(payload)
         ws = self.workspace(payload, write=True)
-        url = clean_text(payload.get("url"), "Endereço", 2500)
+        url = clean_text(payload.get("url"), "Address", 2500)
         parsed = public_http_url(url)
         location = self.resolve(ws, payload.get("path", ""), must_exist=False)
         if payload.get("destination"):
             destination = self.resolve(ws, payload["destination"], must_exist=False, allow_root=False)
         elif location.is_dir():
-            name = clean_text(PurePosixPath(urlparse.unquote(parsed.path)).name, "Nome do download", 240)
+            name = clean_text(PurePosixPath(urlparse.unquote(parsed.path)).name, "Download name", 240)
             relative = (location / name).relative_to(self.resolve(ws)).as_posix()
             destination = self.resolve(ws, relative, must_exist=False, allow_root=False)
         else:
             destination = self.resolve(ws, payload.get("path", ""), must_exist=False, allow_root=False)
         if destination.exists():
-            raise FileExistsError("Já existe um arquivo no destino.")
+            raise FileExistsError("A file already exists in the destination.")
         if not destination.parent.is_dir():
-            raise FileNotFoundError("A pasta do destino não existe.")
+            raise FileNotFoundError("The destination folder does not exist.")
         maximum = bounded_count(payload.get("maxBytes"), 128 * 1024 * 1024, ARCHIVE_LIMIT)
         checksum = payload.get("sha256", "")
         if not isinstance(checksum, str) or checksum and not re.fullmatch(r"[a-fA-F0-9]{64}", checksum):
-            raise ValueError("O SHA-256 esperado precisa ter 64 dígitos hexadecimais.")
+            raise ValueError("The expected SHA-256 must be 64 hexadecimal digits.")
         staged = destination.parent / f".orbita-download-{uuid4().hex}"
         args = [sys.executable, "-c", DOWNLOAD_SCRIPT, str(Path(__file__).resolve().parent), url, str(staged), str(maximum), checksum]
         return self.spawn(ws, args, "download", destination.parent, title=f"Download · {destination.name}",
@@ -2072,22 +2072,22 @@ class WorkspaceOps:
         identity = self.process_row(payload.get("id"))["id"]
         session = self.processes.get(identity)
         if session is None:
-            raise ValueError("A sessão já terminou.")
+            raise ValueError("The session has already ended.")
         return identity, session
 
     def input_process(self, payload):
         content = payload.get("input", payload.get("text"))
         if not isinstance(content, str) or not content or len(content.encode("utf-8")) > 8192:
-            raise ValueError("A entrada do terminal está vazia ou é longa demais.")
+            raise ValueError("Terminal entry is empty or too long.")
         if payload.get("enter", False) is True:
             content += "\n"
         with self.lock:
             identity, session = self.active(payload)
             if session["kind"] not in {"terminal", "build"}:
-                raise PermissionError("Somente sessões interativas recebem entrada.")
+                raise PermissionError("Only interactive sessions receive entry.")
             self.workspace({"workspace": session["workspace"]["id"]}, write=True)
             if session["master"] is None:
-                raise ValueError("O terminal foi fechado.")
+                raise ValueError("The terminal has been closed.")
             os.write(session["master"], content.encode("utf-8"))
         return {"id": identity}
 
@@ -2097,13 +2097,13 @@ class WorkspaceOps:
         with self.lock:
             identity, session = self.active(payload)
             if session["master"] is None:
-                raise ValueError("O terminal foi fechado.")
+                raise ValueError("The terminal has been closed.")
             fcntl.ioctl(session["master"], termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
         return {"id": identity, "rows": rows, "columns": columns}
 
     def rename_process(self, payload):
         row = self.process_row(payload.get("id"))
-        name = clean_text(payload.get("name"), "Nome da sessão")
+        name = clean_text(payload.get("name"), "Session name")
         ws = self.workspace({"workspace": row["workspace"]}, write=True)
         with self.connection() as db:
             db.execute("UPDATE processes SET title=? WHERE id=?", (name, row["id"]))
@@ -2117,7 +2117,7 @@ class WorkspaceOps:
         try:
             cursor = max(0, min(int(raw), LOG_LIMIT + 128))
         except (ValueError, TypeError) as exc:
-            raise ValueError("Posição de leitura inválida.") from exc
+            raise ValueError("Invalid reading position.") from exc
         if log.is_file():
             with log.open("rb") as stream:
                 stream.seek(cursor)
@@ -2148,7 +2148,7 @@ class WorkspaceOps:
         with self.lock:
             identity, session = self.active(payload)
             if session["kind"] not in types or self.process_row(identity)["status"] != expected:
-                raise ValueError("A operação não está disponível para esta sessão.")
+                raise ValueError("The operation is not available for this session.")
             self.workspace({"workspace": session["workspace"]["id"]}, write=True)
             os.killpg(session["child"].pid, signum)
             with self.connection() as db:
@@ -2202,7 +2202,7 @@ class WorkspaceOps:
     @staticmethod
     def port_number(value):
         if isinstance(value, bool) or not isinstance(value, (int, str)) or not str(value).isdecimal() or not 1024 <= int(value) <= 65535:
-            raise ValueError("A porta local precisa estar entre 1024 e 65535.")
+            raise ValueError("The local port must be between 1024 and 65535.")
         return int(value)
 
     def suggest_run(self, payload):
@@ -2225,13 +2225,13 @@ class WorkspaceOps:
         path = payload.get("path", "/")
         if (not isinstance(path, str) or len(path) > 8192 or path.startswith("//")
                 or "\\" in path or not path.startswith("/") or any(ord(c) < 32 for c in path)):
-            raise ValueError("O caminho da prévia precisa ser local.")
+            raise ValueError("The preview path must be local.")
         return {"url": f"http://127.0.0.1:{port}{path}", "reachable": loopback_ready(port, timeout=1)}
 
     def git(self, cwd, args, timeout=20, accepted=(0,)):
         binary = shutil.which("git")
         if binary is None:
-            raise ValueError("Git não está disponível no Termux.")
+            raise ValueError("Git is not available on Termux.")
         environment = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_LITERAL_PATHSPECS="1")
         for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG_COUNT", "GIT_EXTERNAL_DIFF"):
             environment.pop(key, None)
@@ -2240,10 +2240,10 @@ class WorkspaceOps:
                                      "-c", "core.fsmonitor=false", *args],
                                     capture_output=True, env=environment, timeout=timeout)
         except subprocess.TimeoutExpired as exc:
-            raise ValueError("O Git não respondeu dentro do tempo limite.") from exc
+            raise ValueError("The Git did not respond within the timeout.") from exc
         if result.returncode not in accepted:
             error = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
-            message = error[0] if error else "O comando Git falhou."
+            message = error[0] if error else "The Git command failed."
             # Git can include credentialized remotes or paths in error messages.
             message = re.sub(r"https?://[^\s]+", "[remoto]", message)
             raise ValueError(message[:300])
@@ -2256,19 +2256,19 @@ class WorkspaceOps:
             folder = folder.parent
         repo = Path(os.fsdecode(self.git(folder, ["rev-parse", "--show-toplevel"])).strip())
         if not repo.is_relative_to(base) or repo.is_symlink():
-            raise PermissionError("Autorize a raiz do repositório no Workspace.")
+            raise PermissionError("Authorize the repository root in Workspace.")
         return repo
 
     def git_paths(self, ws, repo, values):
         if not isinstance(values, list) or not values or len(values) > 300:
-            raise ValueError("Selecione os arquivos que entrarão nessa operação do Git.")
+            raise ValueError("Select the files that will be included in this Git operation.")
         permitted = []
         for value in values:
             source = self.resolve(ws, value, must_exist=False, allow_root=False)
             if not source.is_relative_to(repo):
-                raise PermissionError("O caminho não pertence ao repositório.")
+                raise PermissionError("The path does not belong to the repository.")
             if source.is_dir():
-                raise ValueError("Escolha arquivos individuais para esta operação.")
+                raise ValueError("Choose individual files for this operation.")
             permitted.append(source.relative_to(repo).as_posix())
         return list(dict.fromkeys(permitted))
 
@@ -2393,11 +2393,11 @@ class WorkspaceOps:
         value = payload.get("file")
         stage = payload.get("stage")
         if not isinstance(stage, bool):
-            raise ValueError("Informe se o arquivo deve entrar em stage.")
+            raise ValueError("Inform whether the file should be staged.")
         with self.lock:
             change = next((item for item in self.git_changes(ws, repo) if item["path"] == value), None)
             if change is None:
-                raise ValueError("O arquivo não tem alterações pendentes.")
+                raise ValueError("The file has no pending changes.")
             selected = [value]
             if change["original"]:
                 selected.append(change["original"])
@@ -2420,7 +2420,7 @@ class WorkspaceOps:
         repo = self.git_root(ws, payload)
         name = clean_text(payload.get("name"), "Branch", 170)
         if name.startswith("-"):
-            raise ValueError("Nome de branch inválido.")
+            raise ValueError("Invalid branch name.")
         with self.lock:
             self.git(repo, ["check-ref-format", "--branch", name])
             self.git(repo, ["show-ref", "--verify", "--quiet", f"refs/heads/{name}"])
@@ -2432,14 +2432,14 @@ class WorkspaceOps:
         confirm(payload)
         ws = self.workspace(payload, write=True)
         repo = self.git_root(ws, {"path": payload.get("directory", "")})
-        message = clean_text(payload.get("message"), "Mensagem do commit", 500)
+        message = clean_text(payload.get("message"), "commit message", 500)
         paths = self.git_paths(ws, repo, payload.get("paths"))
         with self.lock:
             if payload.get("staged_only") is True:
                 records = self.git(repo, ["diff", "--cached", "--name-only", "--no-renames", "-z"])
                 staged = set(filter(None, map(os.fsdecode, records.split(b"\0"))))
                 if staged != set(paths):
-                    raise ValueError("Os arquivos em stage mudaram. Atualize a lista antes de confirmar o commit.")
+                    raise ValueError("The staged files have changed. Update the list before committing.")
                 self.git(repo, ["commit", "-m", message], timeout=45)
             else:
                 # Keep unrelated staged work out of the commit. Newly added files need
@@ -2465,7 +2465,7 @@ class WorkspaceOps:
         repo = self.git_root(ws, payload)
         name = clean_text(payload.get("name"), "Branch", 170)
         if name.startswith("-"):
-            raise ValueError("Nome de branch inválido.")
+            raise ValueError("Invalid branch name.")
         self.git(repo, ["check-ref-format", "--branch", name])
         if payload.get("checkout") is True:
             self.git(repo, ["switch", "-c", name])
@@ -2481,12 +2481,12 @@ class WorkspaceOps:
         operation = payload.get("operation", "fetch")
         actions = {"fetch": ["fetch", "--all"], "pull": ["pull", "--ff-only"], "push": ["push"]}
         if operation not in actions:
-            raise ValueError("Escolha fetch, pull ou push.")
+            raise ValueError("Choose fetch, pull or push.")
         if operation == "push":
             names = self.git(repo, ["ls-tree", "-rz", "--name-only", "HEAD"]).split(b"\0")
             for name in names:
                 if name and any(blocked_segment(piece) for piece in os.fsdecode(name).split("/")):
-                    raise PermissionError("O commit contém um arquivo fora do acesso compartilhável.")
+                    raise PermissionError("The commit contains a shareable out-of-access file.")
         self.git(repo, actions[operation], timeout=65)
         self.event(ws, "workspace.git.sync", {"operation": operation})
         return self.git_status(payload)
@@ -2496,12 +2496,12 @@ class WorkspaceOps:
         allow_read = {"files.list", "files.read", "files.search"}
         allow_write = {"files.mkdir", "files.write", "files.move", "files.delete", "workspace.build.start", "workspace.test.start"}
         if action not in allow_read | allow_write or not isinstance(payload, dict) or not workspace_id:
-            raise PermissionError("A ação não está disponível para tarefas da Órbita.")
+            raise PermissionError("The action is not available for Órbita tasks.")
         operation = {"workspace": workspace_id}
         ws = self.workspace(operation, write=action in allow_write)
         base = relative_parts(project_path)
         if not self.resolve(ws, "/".join(base)).is_dir():
-            raise ValueError("A tarefa precisa da pasta do projeto.")
+            raise ValueError("The task needs the project folder.")
         policies = self.permission_paths(ws)
         level = {"files.move": "manage", "files.delete": "delete"}.get(action, "edit" if action in allow_write else "read")
         allowed_fields = {
@@ -2519,7 +2519,7 @@ class WorkspaceOps:
         for field in (("path", "destination") if action == "files.move" else ("path",)):
             user_path = relative_parts(operation.get(field, ""))
             if operation.get("filter") in {"favorites"} or (action in {"files.read", "files.mkdir", "files.write", "files.move", "files.delete"} and not user_path):
-                raise ValueError("Indique um arquivo ou pasta do projeto.")
+                raise ValueError("Specify a project file or folder.")
             scoped = "/".join(user_path if base and user_path[:len(base)] == base else base + user_path)
             resolved = self.resolve(ws, scoped, must_exist=False)
             self.check_file_policy(policies, resolved, FILE_LEVELS[level], share=action in allow_read,

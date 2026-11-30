@@ -36,18 +36,18 @@ POST_PREFIX = "/v1/orbita/"
 WORKSPACE_PREFIXES = ("workspace.", "files.", "terminal.", "git.", "build.", "run.", "download.")
 DEFAULT_PORT = int(os.environ.get("ORBITA_PORT", "8766"))
 WORKSPACE_ACTIVITY = {
-    "files.rules.apply": ("files", "Arquivo organizado"),
-    "files.write": ("files", "Arquivo atualizado"),
-    "files.move": ("files", "Arquivo movido"),
-    "files.archive": ("files", "Arquivo compactado"),
-    "files.extract": ("files", "Arquivos extraídos"),
-    "workspace.build.finish": ("workspace", "Build encerrado"),
-    "workspace.test.finish": ("workspace", "Testes encerrados"),
-    "workspace.download.finish": ("files", "Download encerrado"),
+    "files.rules.apply": ("files", "Organized file"),
+    "files.write": ("files", "Updated file"),
+    "files.move": ("files", "File moved"),
+    "files.archive": ("files", "Compressed file"),
+    "files.extract": ("files", "Extracted files"),
+    "workspace.build.finish": ("workspace", "Build finished"),
+    "workspace.test.finish": ("workspace", "Tests finished"),
+    "workspace.download.finish": ("files", "Download finished"),
 }
 PROCESS_OUTCOMES = {
-    "succeeded": "Concluído com sucesso", "failed": "Falhou",
-    "interrupted": "Interrompido", "canceled": "Cancelado",
+    "succeeded": "Successfully completed", "failed": "Failed",
+    "interrupted": "Interrupted", "canceled": "Cancelled",
 }
 
 
@@ -126,7 +126,7 @@ class Bridge:
             return self._status()
         if action == "bridge.restart":
             if not self.on_restart:
-                raise BridgeError(503, "restart_unavailable", "Reinício indisponível neste modo.")
+                raise BridgeError(503, "restart_unavailable", "Restart unavailable in this mode.")
             self.on_restart()
             return {"restarting": True}
         if action.startswith("google."):
@@ -211,9 +211,9 @@ class Bridge:
             return self.store.cron_delete(string(payload, "id", 128, required=True))
         if action.startswith(WORKSPACE_PREFIXES):
             if not self.workspace:
-                raise BridgeError(503, "workspace_unavailable", "Workspace local indisponível.")
+                raise BridgeError(503, "workspace_unavailable", "Local workspace unavailable.")
             return self.workspace.handle(action, payload)
-        raise KeyError("Ação não encontrada.")
+        raise KeyError("Action not found.")
 
     def _submit(self, kind, payload):
         job = self.engine.submit(kind, payload)
@@ -225,7 +225,7 @@ class Bridge:
         job = self.store.job(identifier)
         kind = "chat" if action.startswith("chat.") else "task"
         if job["kind"] != kind:
-            raise KeyError("Execução não encontrada.")
+            raise KeyError("Execution not found.")
         if action == "chat.resume":
             pause_id = string(payload, "pause_id", 128, required=True)
             text = string(payload, "text", 100_000) or ""
@@ -238,7 +238,7 @@ class Bridge:
         elif action == "chat.steer":
             images = self.store.checked_images(payload)
             files = self.store.checked_files(payload)
-            text = string(payload, "text", 100_000, default="Analise as imagens anexadas." if images and not files else None,
+            text = string(payload, "text", 100_000, default="Analyze the attached images." if images and not files else None,
                           required=not (images or files))
             job = self.store.steer_job(identifier, text, images=images, files=files)
             self.engine.wake()
@@ -250,7 +250,7 @@ class Bridge:
 
     def _google(self, action, payload, port):
         if self.google is None:
-            raise BridgeError(503, "google_unavailable", "A conexão Google não está disponível nesta ponte.")
+            raise BridgeError(503, "google_unavailable", "Google connection is not available on this bridge.")
         if action == "google.status":
             return self.google.status()
         if action == "google.failover":
@@ -264,7 +264,7 @@ class Bridge:
             "google.select": self.google.select, "google.disconnect": self.google.disconnect,
         }.get(action)
         if not operation:
-            raise KeyError("Rota Google não encontrada.")
+            raise KeyError("Google route not found.")
         identifier = string(payload, "account_id", 180, required=True)
         if action == "google.select":
             return operation(identifier, string(payload, "model", 180), string(payload, "thinking_level", 24))
@@ -287,7 +287,7 @@ class Bridge:
                 string(payload, "provider_id", 128, required=True),
                 string(payload, "model_id", 240, required=True),
             )
-        raise KeyError("Rota de provedores não encontrada.")
+        raise KeyError("Provider route not found.")
 
     def _models_dev(self, action, payload):
         if action == "models_dev.status":
@@ -325,11 +325,11 @@ class Bridge:
                 ),
                 "status": self.models_dev.status(),
             }
-        raise KeyError("Rota models.dev não encontrada.")
+        raise KeyError("Route models.dev not found.")
 
     def _chat_workspace(self, action, payload):
         if not self.workspace:
-            raise BridgeError(503, "workspace_unavailable", "Workspace local indisponível.")
+            raise BridgeError(503, "workspace_unavailable", "Local workspace unavailable.")
         if action == "chat.folders":
             result = self.workspace.chat_folders(string(payload, "path", 2048) or "", string(payload, "query", 120) or "")
             ignored = {"__pycache__", "node_modules", "build", "dist", "target", "venv", "env", "out", "bin", "obj"}
@@ -349,7 +349,7 @@ class Bridge:
         if action == "chat.focus":
             path = string(payload, "path", 2048) or ""
             if not path and not session_id:
-                raise ValueError("Escolha uma pasta para a conversa.")
+                raise ValueError("Choose a folder for the conversation.")
             folder = self.workspace.focus_chat_folder(path) if path else None
             return {"session": self.store.focus_session(payload, folder)}
         project_id = string(payload, "project_id", 128) or None
@@ -358,11 +358,11 @@ class Bridge:
             project_id = session.get("project_id", project_id)
             project = self.store.project(db, project_id) if project_id else None
         if project and (project["archived"] or project["permissions"]["mode"] == "observer"):
-            raise PermissionError("O projeto não tem permissão para rodar código.")
+            raise PermissionError("The project does not have permission to run code.")
         workspace = session.get("focus_workspace") or (project["root"] if project else next(iter(self.workspace.roots)))
         path = project["path"] if project and not session.get("focus_workspace") else ""
         if not workspace:
-            raise Conflict("Vincule um ambiente ao projeto ou escolha uma pasta para a conversa.")
+            raise Conflict("Link an environment to the project or choose a folder for the conversation.")
         return self.workspace.run_chat_code(workspace, path, payload)
 
     def session_scope(self, db, session):
@@ -376,7 +376,7 @@ class Bridge:
 
     def _memory(self, action, payload):
         if not self.memory:
-            raise BridgeError(503, "memory_unavailable", "A memória da Órbita está indisponível.")
+            raise BridgeError(503, "memory_unavailable", "Órbita memory is unavailable.")
         session_id = string(payload, "session_id", 128)
         scope = None
         if session_id:
@@ -389,16 +389,16 @@ class Bridge:
         if session["type"] != "dev" or not jobs:
             return
         if not self.checkpoints:
-            raise Conflict("A pasta do projeto precisa estar disponível para restaurar a rodada.")
+            raise Conflict("The project folder must be available to restore the round.")
         with self.store.database() as db:
             scope = self.session_scope(db, session)
             records = [self.store.get_job(db, job) for job in jobs]
             if session["project_id"]:
                 project = self.store.project(db, session["project_id"])
                 if project["permissions"]["mode"] == "observer":
-                    raise PermissionError("O projeto está no modo observador.")
+                    raise PermissionError("The project is in observer mode.")
         if not scope:
-            raise Conflict("Selecione a pasta original desta rodada.")
+            raise Conflict("Select the original folder for this round.")
         with self.workspace.connection() as db:
             # Rounds from older bridges kept checkpoint IDs in the tool results.
             for record in records:
@@ -421,7 +421,7 @@ class Bridge:
             job = self.store.get_job(db, identifier)
             session = self.store._session(db, job["session_id"], None, "")
             if session["type"] != "dev" or job["kind"] != "chat":
-                raise Conflict("Escolha uma rodada do Dev.")
+                raise Conflict("Choose a round of the Dev.")
             self.store.assert_idle(db, session["id"])
             self.restore_rounds(session, [identifier])
             self.store.add_event(db, identifier, "round.undone")
@@ -429,7 +429,7 @@ class Bridge:
 
     def _checkpoint(self, action, payload):
         if not self.checkpoints:
-            raise BridgeError(503, "workspace_unavailable", "Workspace local indisponível.")
+            raise BridgeError(503, "workspace_unavailable", "Local workspace unavailable.")
         session_id = string(payload, "session_id", 128, required=True)
         with self.store.database() as db:
             session = self.store._session(db, session_id, None, "")
@@ -444,11 +444,11 @@ class Bridge:
         workspace = session.get("focus_workspace")
         scope = (workspace, "", session_id) if workspace else (project["root"], project["path"], session_id)
         if not scope[0]:
-            raise Conflict("O projeto está sem ambiente vinculado.")
+            raise Conflict("The project has no linked environment.")
         if action == "chat.checkpoints":
             return {"items": self.checkpoints.list(scope)}
         if active or (project and (project["archived"] or project["permissions"]["mode"] == "observer")):
-            raise Conflict("Encerre a execução atual e use um projeto com permissão de edição.")
+            raise Conflict("End the current run and use a project with edit permission.")
         checkpoint = string(payload, "checkpoint_id", 100, required=True)
         with self.workspace.lock:
             supplied = string(payload, "review", 64) if action == "chat.restore.apply" else None
@@ -462,7 +462,7 @@ class Bridge:
                 return {"diff": self.checkpoints.review(plan), "review": review,
                         "paths": list(plan["changes"]), "checkpoints": len(plan["reverses"])}
             if not supplied or not hmac.compare_digest(review, supplied):
-                raise Conflict("Os arquivos mudaram após a revisão. Revise a restauração novamente.")
+                raise Conflict("The files changed after the review. Review the restore again.")
             self.checkpoints.apply(scope, identity(review), plan)
             return {"state": "completed", "checkpoint_id": identity(review)}
 
@@ -560,7 +560,7 @@ class Bridge:
         model_id = string(payload, "model", 240) or (selected or {}).get("model") or getattr(provider, "model", "") or ""
         provider_id = string(payload, "provider_id", 128) or (selected or {}).get("provider_id") or ""
         if not model_id:
-            raise ValueError("Nenhum modelo ativo para ajustar o limite de contexto.")
+            raise ValueError("No active model to adjust the context limit.")
         raw_limit = payload.get("context_limit")
         saved_limit = self.external_providers.set_context_override(provider_id, model_id, raw_limit)
         effective_selected = dict(selected) if isinstance(selected, dict) else {}
@@ -590,7 +590,7 @@ class Bridge:
         scope = string(payload, "scope", 16)
         agent = getattr(self.engine, "agent", None)
         if not agent:
-            raise BridgeError(503, "agent_unavailable", "O agente está indisponível nesta ponte.")
+            raise BridgeError(503, "agent_unavailable", "The agent is unavailable on this bridge.")
         try:
             return agent.compact_session(session_id, scope=scope)
         except ProviderError as exc:
@@ -599,7 +599,7 @@ class Bridge:
     def _voice(self, payload):
         text = string(payload, "text", 7000, required=True)
         if not self.voice_slots.acquire(blocking=False):
-            raise BridgeError(429, "voice_busy", "A voz está gerando outro áudio.")
+            raise BridgeError(429, "voice_busy", "The voice is generating other audio.")
         try:
             identifier = new_id()
             generate_voice(text, self.state / "audio" / (identifier + ".mp3"))
@@ -650,11 +650,11 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
         supplied = self.headers.get("Authorization", "").encode("utf-8")
         if not hmac.compare_digest(supplied, b"Bearer " + self.bridge.secret):
             self.close_connection = True
-            self._error(401, "unauthorized", "Chave de pareamento inválida.")
+            self._error(401, "unauthorized", "Invalid pairing key.")
             return False
         if self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site") == "cross-site":
             self.close_connection = True
-            self._error(403, "forbidden_origin", "A ponte aceita apenas o cliente local.")
+            self._error(403, "forbidden_origin", "The bridge only accepts the local client.")
             return False
         return True
 
@@ -670,10 +670,10 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
         max_bytes = 7 * 1024 * 1024 if path in {POST_PREFIX + name for name in ("files.review", "files.write", "chat", "chat.rewind")} else 1024 * 1024
         if not 1 <= n <= max_bytes:
             self.close_connection = True
-            raise BridgeError(413, "invalid_body_size", "Tamanho do pedido inválido.")
+            raise BridgeError(413, "invalid_body_size", "Invalid order size.")
         payload = json.loads(self.rfile.read(n), parse_constant=_invalid_constant)
         if not isinstance(payload, dict):
-            raise ValueError("O pedido deve ser um objeto JSON.")
+            raise ValueError("The order must be a JSON object.")
         return payload
 
     def do_POST(self):
@@ -682,12 +682,12 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         if not path.startswith(POST_PREFIX):
             self.close_connection = True
-            self._error(404, "not_found", "Rota não encontrada.")
+            self._error(404, "not_found", "Route not found.")
             return
         try:
             action = path[len(POST_PREFIX):]
             if not re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*", action):
-                raise KeyError("Rota não encontrada.")
+                raise KeyError("Route not found.")
             data = self.bridge.dispatch(action, self._payload(), port=self.server.server_port)
             self._write_json(202 if action in {"chat", "chat.rewind", "tasks.create"} else 200, data)
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
@@ -699,11 +699,11 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
         except PermissionError as exc:
             self._error(403, "forbidden", str(exc))
         except (FileNotFoundError, KeyError) as exc:
-            self._error(404, "not_found", str(exc.args[0]) if exc.args else "Não encontrado.")
+            self._error(404, "not_found", str(exc.args[0]) if exc.args else "Not found.")
         except (TypeError, ValueError, RecursionError) as exc:
             self._error(400, "invalid_request", str(exc)[:300])
         except Exception:
-            self._error(500, "internal_error", "A operação local falhou.")
+            self._error(500, "internal_error", "The local operation failed.")
 
     def do_GET(self):
         if self.headers.get("Content-Length") not in (None, "0") or self.headers.get("Transfer-Encoding"):
@@ -726,29 +726,29 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
             return
         match = re.fullmatch(re.escape(POST_PREFIX) + r"audio/([a-f0-9]{32})", path)
         if not match:
-            self._error(404, "not_found", "Rota não encontrada.")
+            self._error(404, "not_found", "Route not found.")
             return
         asset = self.bridge.state / "audio" / (match[1] + ".mp3")
         try:
             with asset.open("rb") as stream:
                 self._send_audio(stream)
         except FileNotFoundError:
-            self._error(404, "not_found", "Áudio indisponível.")
+            self._error(404, "not_found", "Audio unavailable.")
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             self.close_connection = True
 
     def google_browser(self, target):
         if not self.bridge.google or self.headers.get_all("Host") != [f"127.0.0.1:{self.server.server_port}"]:
-            self._error(400, "invalid_oauth_host", "Abra o login a partir do Órbita neste aparelho.")
+            self._error(400, "invalid_oauth_host", "Open login from Órbita on this device.")
             return
         try:
             params = urllib.parse.parse_qs(target.query, max_num_fields=20)
         except ValueError:
-            self._error(400, "invalid_oauth_query", "O retorno do login é inválido.")
+            self._error(400, "invalid_oauth_query", "Login return is invalid.")
             return
         states = params.get("state", [])
         if len(states) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{43}", states[0]):
-            self._error(400, "invalid_oauth_state", "A tentativa de login não é válida.")
+            self._error(400, "invalid_oauth_state", "The login attempt is not valid.")
             return
         state = states[0]
         name = "orbita_google_" + state[:12]
@@ -768,9 +768,9 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
             code = params.get("code", [])
             self.bridge.google.finish_login(state, code[0] if len(code) == 1 else None,
                                             jar[name].value if name in jar else None, self.server.server_port)
-            message, status = "Conta conectada. Volte ao Órbita para carregar os modelos e as cotas.", 200
+            message, status = "Account connected. Return to Órbita to load models and quotas.", 200
         except (BridgeError, CookieError):
-            message, status = "O login não foi concluído. Volte ao Órbita para conferir o resultado.", 400
+            message, status = "Login was not completed. Return to Órbita to check the result.", 400
         body = message.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -788,7 +788,7 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
         params = urllib.parse.parse_qs(target.query, max_num_fields=10)
         job_id = (params.get("id") or [""])[0].strip()
         if not job_id:
-            self._error(400, "invalid_request", "Informe o id da execução.")
+            self._error(400, "invalid_request", "Enter the execution id.")
             return
         try:
             after = max(0, int((params.get("after") or ["0"])[0]))
@@ -797,7 +797,7 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
         try:
             self.bridge.store.job(job_id)
         except KeyError:
-            self._error(404, "not_found", "Execução não encontrada.")
+            self._error(404, "not_found", "Execution not found.")
             return
         self.close_connection = True
         self.send_response(200)
@@ -860,7 +860,7 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
 
 
 def _invalid_constant(value):
-    raise ValueError(f"Valor numérico inválido: {value}")
+    raise ValueError(f"Invalid numeric value: {value}")
 
 
 def _roots(arguments):
@@ -869,15 +869,15 @@ def _roots(arguments):
     if configured:
         declared = json.loads(configured)
         if not isinstance(declared, dict) or not all(isinstance(v, str) for v in declared.values()):
-            raise ValueError("ORBITA_WORKSPACE_ROOTS deve conter identificadores e caminhos.")
+            raise ValueError("ORBITA_WORKSPACE_ROOTS must contain identifiers and paths.")
         arguments = [f"{key}={path}" for key, path in declared.items()] + arguments
     for entry in arguments:
         name, sep, path = entry.partition("=")
         if not sep or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", name):
-            raise ValueError("Use --root nome=/caminho/da/pasta.")
+            raise ValueError("Use --root name=/path/to/folder.")
         location = Path(path).expanduser().resolve(strict=True)
         if not location.is_dir():
-            raise ValueError("A raiz do Workspace deve ser uma pasta.")
+            raise ValueError("The Workspace root must be a folder.")
         result[name] = location
     return result
 
@@ -890,13 +890,13 @@ def main():
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--root", action="append", default=[])
     parser.add_argument("--google-oauth-client", default=os.environ.get("ORBITA_GOOGLE_OAUTH_CLIENT"),
-                        help="Arquivo privado do cliente OAuth Google. A ponte também aceita "
+                        help="OAuth Google client private file. The bridge also accepts "
                              "ORBITA_GOOGLE_CLIENT_ID e ORBITA_GOOGLE_CLIENT_SECRET.")
     parser.add_argument("--export-pairing", type=Path)
     args = parser.parse_args()
     try:
         if not 1024 <= args.port <= 65535:
-            raise ValueError("Porta local inválida.")
+            raise ValueError("Invalid local port.")
         state = Path(args.state).expanduser().resolve()
         state.mkdir(parents=True, mode=0o700, exist_ok=True)
         os.chmod(state, 0o700)
@@ -906,7 +906,7 @@ def main():
             atomic_private_write(output, json.dumps({
                 "url": f"http://127.0.0.1:{args.port}", "token": token, "api_version": VERSION,
             }) + "\n", overwrite=False)
-            print("Arquivo de pareamento criado no caminho solicitado.", flush=True)
+            print("Pairing file created at the requested path.", flush=True)
             return
         restart_requested = threading.Event()
         lock = os.open(state / "bridge.lock", os.O_NOFOLLOW | os.O_CREAT | os.O_RDWR, 0o600)
@@ -914,14 +914,14 @@ def main():
             try:
                 fcntl.flock(lockfile, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
-                raise ValueError("A ponte já está ativa para este perfil.") from exc
+                raise ValueError("The bridge is already active for this profile.") from exc
             from workspace_ops import WorkspaceOps
             google = GoogleAccounts(state, server_oauth_config(args.google_oauth_client))
             workspace = WorkspaceOps(state / "workspace", roots=_roots(args.root), chat_output=Path.home())
             provider = GoogleIDEProvider(google)
             mcp = json.loads(os.environ.get("ORBITA_MCP_SERVERS", "{}"))
             if not isinstance(mcp, dict):
-                raise ValueError("ORBITA_MCP_SERVERS deve ser um objeto JSON.")
+                raise ValueError("ORBITA_MCP_SERVERS must be a JSON object.")
             memory = OrbitMemory(state, servers=mcp)
             models_dev = ModelsDevCatalog(state)
             models_dev.ensure_background_sync()
@@ -946,7 +946,7 @@ def main():
                 signal.signal(signal.SIGINT, stop)
                 bridge.start()
                 try:
-                    print(f"Órbita em http://127.0.0.1:{args.port} · API {VERSION}", flush=True)
+                    print(f"Órbita at http://127.0.0.1:{args.port} · API {VERSION}", flush=True)
                     server.serve_forever(poll_interval=0.5)
                 finally:
                     bridge.close()

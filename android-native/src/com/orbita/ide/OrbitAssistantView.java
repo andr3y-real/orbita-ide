@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.app.Activity;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -245,7 +247,7 @@ public final class OrbitAssistantView {
     LinearLayout top(String title, String caption, boolean spark, Runnable back, Runnable search, Runnable settings) {
         LinearLayout row = ui.row();
         row.setPadding(ui.dp(7), ui.dp(1), ui.dp(7), 0);
-        ui.add(row, ui.iconButton("back", "Voltar", 16, back), 40, 43);
+        ui.add(row, ui.iconButton("back", localized(R.string.back), 16, back), 40, 43);
         if (spark) {
             ui.add(row, ui.icon("ai", 16, ACCENT), 25, 36);
             ui.gap(row, 4);
@@ -257,8 +259,8 @@ public final class OrbitAssistantView {
             ui.add(heading, ui.text(caption, 10, MUTED), MATCH, WRAP);
         }
         ui.flex(row, heading);
-        if (search != null) ui.add(row, ui.iconButton("search", "Pesquisar", 17, search), 39, 43);
-        if (settings != null) ui.add(row, ui.iconButton("dots", "Mais opções", 18, settings), 35, 43);
+        if (search != null) ui.add(row, ui.iconButton("search", localized(R.string.ui_search), 17, search), 39, 43);
+        if (settings != null) ui.add(row, ui.iconButton("dots", localized(R.string.more_options), 18, settings), 35, 43);
         return row;
     }
 
@@ -300,7 +302,7 @@ public final class OrbitAssistantView {
             if (currentChat != null) currentChat.updateStatus();
         }, error -> {
             gettingOverview = false;
-            overviewError = error == null ? "O servidor está indisponível." : error;
+            overviewError = error == null ? localized(R.string.the_server_is_unavailable) : error;
             lastOverview = System.currentTimeMillis();
             drawHome();
             if (currentChat != null) currentChat.updateStatus();
@@ -308,9 +310,9 @@ public final class OrbitAssistantView {
     }
 
     String status() {
-        if (!overviewError.isEmpty()) return "Indisponível";
-        if (overview == null) return "Conectando";
-        return overview.optBoolean("online") ? "Online" : "Indisponível";
+        if (!overviewError.isEmpty()) return localized(R.string.unavailable);
+        if (overview == null) return localized(R.string.ui_connecting_2);
+        return overview.optBoolean("online") ? "Online" : localized(R.string.unavailable);
     }
 
     int statusColor() { return MUTED; }
@@ -339,7 +341,7 @@ public final class OrbitAssistantView {
         ui.single(homeStatusText);
         ui.flex(header, homeStatusText);
         if (active) {
-            homeActionBtn = ui.title("Parar", 11);
+            homeActionBtn = ui.title(localized(R.string.stop), 11);
             homeActionBtn.setGravity(Gravity.CENTER);
             homeActionBtn.setTextColor(0xffd0d4d8);
             ui.padding(homeActionBtn, 12, 0);
@@ -348,8 +350,8 @@ public final class OrbitAssistantView {
             ui.add(header, homeActionBtn, WRAP, 26);
         } else {
             homeActionBtn = null;
-            ui.add(header, ui.iconButton("dots_h", "Opções da Órbita", 17,
-                    () -> ui.choose("Órbita IDE", new String[]{"Conta e modelo", "Configurações"},
+            ui.add(header, ui.iconButton("dots_h", localized(R.string.orbita_options), 17,
+                    () -> ui.choose("Órbita IDE", new String[]{localized(R.string.account_and_model), localized(R.string.settings)},
                             index -> host.navigate(index == 0 ? "accounts" : "assistant.settings"))), 31, 28);
         }
         ui.add(homeCard, header, MATCH, 30);
@@ -392,7 +394,7 @@ public final class OrbitAssistantView {
 
         ui.add(homeCard, new View(activity), 1, 10);
         LinearLayout buttons = ui.row();
-        String[] labels = {"Chat", "Voz", "Dev"};
+        String[] labels = {"Chat", localized(R.string.ui_voice), "Dev"};
         String[] glyphs = {"message", "mic", "code"};
         String[] routes = {"chat", "voice", "dev"};
         for (int i = 0; i < labels.length; i++) {
@@ -429,15 +431,15 @@ public final class OrbitAssistantView {
             JSONObject latest = executionEvents.isEmpty() ? null : executionEvents.get(executionEvents.size() - 1);
             String state = chatProgress == null ? "" : chatProgress.optString("state");
             String title;
-            if (cancelRequested) title = "Interrompendo execução…";
-            else if ("waiting_for_approval".equals(state)) title = "Aguardando sua aprovação";
+            if (cancelRequested) title = localized(R.string.interrupting_execution);
+            else if ("waiting_for_approval".equals(state)) title = localized(R.string.waiting_for_your_approval);
             else {
                 String activeTodo = activeTodoForm();
                 if (!activeTodo.isEmpty()) title = activeTodo;
                 else if (latest != null) title = executionLabel(latest);
-                else if (chatProgress != null && chatProgress.optBoolean("searching")) title = "Pesquisando na web…";
-                else if (chatProgress != null && chatProgress.optBoolean("generating_image")) title = "Gerando imagem…";
-                else title = "Processando resposta…";
+                else if (chatProgress != null && chatProgress.optBoolean("searching")) title = localized(R.string.searching_the_web);
+                else if (chatProgress != null && chatProgress.optBoolean("generating_image")) title = localized(R.string.generating_image);
+                else title = localized(R.string.processing_response);
             }
             homeStepTitle.setText(title);
         }
@@ -445,7 +447,7 @@ public final class OrbitAssistantView {
             int done = 0;
             for (JSONObject ev : executionEvents) if (executionStepCompleted(ev)) done++;
             String where = !focusPath.isEmpty() ? focusPath : (!focusWorkspace.isEmpty() ? focusWorkspace : "~/orbita");
-            String steps = done == 1 ? "1 etapa concluída" : done + " etapas concluídas";
+            String steps = done == 1 ? localized(R.string.message_1_stage_completed) : done + localized(R.string.steps_completed);
             homeStepSubtitle.setText(where + " · " + steps);
         }
     }
@@ -456,7 +458,7 @@ public final class OrbitAssistantView {
         updateHomeDynamic();
         if (!pendingChatId.isEmpty()) {
             request("chat.cancel", json("id", pendingChatId), answer -> {
-                if (answer.optBoolean("cancelled")) toast("Execução interrompida.");
+                if (answer.optBoolean("cancelled")) toast(localized(R.string.execution_interrupted));
             }, error -> {
                 cancelRequested = false;
                 updateHomeDynamic();
@@ -652,7 +654,7 @@ public final class OrbitAssistantView {
                         Message failed = executionAnchor;
                         retryChat = () -> retryStored(failed);
                         chatError = latest.isNull("error") || latest.optString("error").isEmpty()
-                                ? "Não foi possível obter a resposta." : latest.optString("error");
+                                ? localized(R.string.unable_to_get_response) : latest.optString("error");
                     }
                     if (currentChat != null) currentChat.render(false);
                 }, error -> { });
@@ -667,31 +669,31 @@ public final class OrbitAssistantView {
     }
 
     void chatAccessSettings() {
-        String[] labels = {"Só conversa", "Pedir aprovação", "Automático"};
+        String[] labels = {localized(R.string.just_talk), localized(R.string.request_approval), localized(R.string.automatic)};
         String[] modes = {"off", "manual", "automatic"};
         String current = prefs.getString("chatAccess", "off");
         for (int i = 0; i < labels.length; i++) if (current.equals(modes[i])) labels[i] += "  ✓";
-        ui.choose("Acesso do chat aos arquivos", labels, new String[]{"message", "check", "ai"}, index -> {
+        ui.choose(localized(R.string.chat_access_to_files), labels, new String[]{"message", "check", "ai"}, index -> {
             Runnable save = () -> {
                 prefs.edit().putString("chatAccess", modes[index]).apply();
-                toast("Acesso do chat atualizado.");
+                toast(localized(R.string.updated_chat_access));
             };
             if (index == 0) save.run();
-            else ui.confirm(index == 1 ? "Pedir aprovação" : "Execução automática",
-                    "Vincule um projeto e autorize o envio de resultados ao modelo nas permissões do projeto. "
-                            + "A conta e o modelo escolhidos recebem apenas os dados autorizados. Edições, builds e testes exigem aprovação.",
-                    "Ativar", save);
+            else ui.confirm(index == 1 ? localized(R.string.request_approval) : localized(R.string.automatic_execution),
+                    localized(R.string.link_a_project_and_authorize_sending_results)
+                            + localized(R.string.the_chosen_account_and_model_receive_only),
+                    localized(R.string.enable), save);
         });
     }
 
     void openMemorySettings() {
         if (devMode && !activeSession.isEmpty()) {
             String session = activeSession;
-            ui.choose("Memória (Órbita Memory)", new String[]{"Pessoal", "Pasta do projeto"}, index -> {
-                if (index == 0) memory.open("", "Memória pessoal", null);
-                else memory.open(session, "Memória do projeto", null);
+            ui.choose(localized(R.string.memory_orbita_memory), new String[]{localized(R.string.ui_personal), localized(R.string.project_folder)}, index -> {
+                if (index == 0) memory.open("", localized(R.string.personal_memory), null);
+                else memory.open(session, localized(R.string.project_memory), null);
             });
-        } else memory.open("", "Memória pessoal", null);
+        } else memory.open("", localized(R.string.personal_memory), null);
     }
 
     void attachPreview(android.graphics.Bitmap bitmap) {
@@ -712,12 +714,12 @@ public final class OrbitAssistantView {
         if (message.trim().isEmpty() && attachments.isEmpty() && files.isEmpty()
                 && (anchor == null || !anchor.hasFiles())) return;
         if (devMode && focusWorkspace.isEmpty() && projectWorkspace.isEmpty()) {
-            toast("Escolha a pasta do projeto antes de enviar.");
+            toast(localized(R.string.choose_the_project_folder_before_uploading));
             return;
         }
         long now = System.currentTimeMillis() / 1000L;
         String submitted = message.trim().isEmpty() && !attachments.isEmpty() && files.isEmpty()
-                ? "Analise as imagens anexadas." : message.trim();
+                ? localized(R.string.analyze_the_attached_images) : message.trim();
         Message user = new Message(submitted, true, now, "");
         user.localImages.addAll(attachments);
         user.localFiles.addAll(files);
@@ -893,8 +895,8 @@ public final class OrbitAssistantView {
                     if (response.text.isEmpty() && (response.remoteImages == null || response.remoteImages.length() == 0))
                         messages.remove(response);
                     chatCancelled = isCancelledChat(result);
-                    if (chatCancelled && finalText.isEmpty()) chatError = "Solicitação interrompida.";
-                    if ("rejected".equals(result.optString("state"))) chatError = "A operação local foi recusada.";
+                    if (chatCancelled && finalText.isEmpty()) chatError = localized(R.string.request_interrupted);
+                    if ("rejected".equals(result.optString("state"))) chatError = localized(R.string.the_local_operation_was_refused);
                     sending = false;
                     pendingResponse = null;
                     chatProgress = null;
@@ -924,7 +926,7 @@ public final class OrbitAssistantView {
                     chatProgress = null;
                     pendingChatId = "";
                     drawHome();
-                    chatError = error == null || error.trim().isEmpty() ? "Não foi possível obter a resposta." : error;
+                    chatError = error == null || error.trim().isEmpty() ? localized(R.string.unable_to_get_response) : error;
                     if (currentChat != null) currentChat.finishResponse(response);
                 });
             }
@@ -967,7 +969,7 @@ public final class OrbitAssistantView {
         messages.removeAll(discarded);
         if (devMode && currentChat != null) {
             currentChat.dev.refreshFilesAndGit();
-            toast("Arquivos restaurados para este ponto");
+            toast(localized(R.string.files_restored_to_this_point));
         }
         if (currentChat != null) currentChat.shell.postDelayed(() -> {
             if (generation == chatGeneration && sending) currentChat.render();
@@ -1083,49 +1085,49 @@ public final class OrbitAssistantView {
         boolean done = detail.optString("state").equals("completed");
         String verb;
         switch (detail.optString("name")) {
-            case "delete_file": verb = done ? "Apagou" : "Apagando"; break;
-            case "memory_recall": verb = done ? "Consultou a memória" : "Consultando a memória"; break;
-            case "memory_store": verb = done ? "Guardou uma memória" : "Guardando memória"; break;
-            case "mcp_tools": verb = done ? "Listou ferramentas MCP" : "Listando ferramentas MCP"; break;
-            case "mcp_call": verb = done ? "Usou ferramenta MCP" : "Chamando ferramenta MCP"; break;
-            case "termux_ls": verb = done ? "Listou pasta" : "Listando pasta"; break;
-            case "termux_read": verb = done ? "Leu arquivo" : "Lendo arquivo"; break;
-            case "termux_find": verb = done ? "Procurou no Termux" : "Procurando no Termux"; break;
-            case "termux_shell": verb = done ? "Executou no Termux" : "Executando no Termux"; break;
-            case "create_file": verb = done ? "Criou" : "Criando"; break;
-            case "write_file": verb = done ? "Gravou" : "Gravando"; break;
+            case "delete_file": verb = done ? localized(R.string.ui_deleted) : localized(R.string.ui_deleting); break;
+            case "memory_recall": verb = done ? localized(R.string.checked_your_memory) : localized(R.string.querying_memory); break;
+            case "memory_store": verb = done ? localized(R.string.saved_a_memory) : localized(R.string.saving_memory); break;
+            case "mcp_tools": verb = done ? localized(R.string.listed_tools_mcp) : localized(R.string.listing_mcp_tools); break;
+            case "mcp_call": verb = done ? localized(R.string.ui_used_mcp_tool) : localized(R.string.ui_calling_mcp_tool); break;
+            case "termux_ls": verb = done ? localized(R.string.listed_folder) : localized(R.string.listing_folder); break;
+            case "termux_read": verb = done ? localized(R.string.read_file) : localized(R.string.reading_file); break;
+            case "termux_find": verb = done ? localized(R.string.ui_searched_termux) : localized(R.string.ui_searching_termux); break;
+            case "termux_shell": verb = done ? localized(R.string.ui_ran_in_termux) : localized(R.string.ui_running_in_termux); break;
+            case "create_file": verb = done ? localized(R.string.ui_created) : localized(R.string.ui_creating); break;
+            case "write_file": verb = done ? localized(R.string.ui_wrote) : localized(R.string.ui_writing); break;
             case "edit_file":
-            case "edit_files": verb = done ? "Editou" : "Editando"; break;
-            case "read_file": verb = done ? "Leu" : "Lendo"; break;
-            case "list_files": verb = done ? "Listou" : "Listando"; break;
-            case "search_web": verb = done ? "Pesquisou na web" : "Pesquisando na web"; break;
-            case "web_fetch": verb = done ? "Leu página" : "Lendo página"; break;
-            case "todo_write": verb = done ? "Atualizou plano" : "Atualizando plano"; break;
-            case "cron_create": verb = done ? "Agendou tarefa" : "Agendando tarefa"; break;
-            case "cron_list": verb = done ? "Listou agendamentos" : "Listando agendamentos"; break;
-            case "cron_delete": verb = done ? "Removeu agendamento" : "Removendo agendamento"; break;
-            case "push_notification": verb = done ? "Enviou notificação" : "Enviando notificação"; break;
-            case "enter_worktree": verb = done ? "Entrou no worktree" : "Criando worktree"; break;
-            case "exit_worktree": verb = done ? "Encerrou worktree" : "Encerrando worktree"; break;
-            case "generate_image": verb = done ? "Gerou imagem" : "Gerando imagem"; break;
-            case "search_files": verb = done ? "Buscou" : "Buscando"; break;
-            case "run_terminal": verb = done ? "Executou" : "Executando"; break;
-            case "run_build": verb = done ? "Compilou" : "Compilando"; break;
-            case "run_tests": verb = done ? "Rodou os testes" : "Rodando os testes"; break;
-            case "git_commit": verb = done ? "Fez commit" : "Fazendo commit"; break;
-            case "git_status": verb = done ? "Consultou o Git" : "Consultando o Git"; break;
-            case "git_diff": verb = done ? "Leu o diff" : "Lendo o diff"; break;
-            case "git_log": verb = done ? "Leu o histórico Git" : "Lendo o histórico Git"; break;
-            case "git_branches": verb = done ? "Listou branches" : "Listando branches"; break;
-            case "git_branch": verb = done ? "Criou a branch" : "Criando a branch"; break;
-            case "git_switch": verb = done ? "Trocou de branch" : "Trocando de branch"; break;
-            case "restore_checkpoint": verb = done ? "Restaurou o ponto" : "Restaurando o ponto"; break;
-            case "list_checkpoints": verb = done ? "Listou os pontos" : "Listando os pontos"; break;
-            case "invoke_subagent": verb = done ? "Delegou tarefa" : "Delegando tarefa"; break;
-            case "ask_user": verb = done ? "Recebeu a decisão" : "Solicitando decisão"; break;
+            case "edit_files": verb = done ? localized(R.string.ui_edited) : localized(R.string.ui_editing); break;
+            case "read_file": verb = done ? localized(R.string.ui_read) : localized(R.string.ui_reading); break;
+            case "list_files": verb = done ? localized(R.string.ui_listed) : localized(R.string.ui_listing); break;
+            case "search_web": verb = done ? localized(R.string.searched_the_web) : localized(R.string.searching_the_web_2); break;
+            case "web_fetch": verb = done ? localized(R.string.read_page) : localized(R.string.reading_page); break;
+            case "todo_write": verb = done ? localized(R.string.ui_updated_plan) : localized(R.string.ui_updating_plan); break;
+            case "cron_create": verb = done ? localized(R.string.scheduled_task) : localized(R.string.scheduling_task); break;
+            case "cron_list": verb = done ? localized(R.string.ui_listed_schedules) : localized(R.string.ui_listing_schedules); break;
+            case "cron_delete": verb = done ? localized(R.string.ui_removed_schedule) : localized(R.string.ui_removing_schedule); break;
+            case "push_notification": verb = done ? localized(R.string.sent_notification) : localized(R.string.sending_notification); break;
+            case "enter_worktree": verb = done ? localized(R.string.ui_entered_worktree) : localized(R.string.ui_creating_worktree); break;
+            case "exit_worktree": verb = done ? localized(R.string.ui_closed_worktree) : localized(R.string.ui_closing_worktree); break;
+            case "generate_image": verb = done ? localized(R.string.generated_image) : localized(R.string.generating_image_2); break;
+            case "search_files": verb = done ? localized(R.string.ui_searched) : localized(R.string.ui_searching); break;
+            case "run_terminal": verb = done ? localized(R.string.ui_ran) : localized(R.string.ui_running); break;
+            case "run_build": verb = done ? localized(R.string.ui_built) : localized(R.string.ui_building); break;
+            case "run_tests": verb = done ? localized(R.string.ui_ran_tests) : localized(R.string.ui_running_tests); break;
+            case "git_commit": verb = done ? localized(R.string.ui_committed) : localized(R.string.ui_committing); break;
+            case "git_status": verb = done ? localized(R.string.ui_checked_git_status) : localized(R.string.ui_checking_git_status); break;
+            case "git_diff": verb = done ? localized(R.string.ui_read_diff) : localized(R.string.ui_reading_diff); break;
+            case "git_log": verb = done ? localized(R.string.read_the_history_git) : localized(R.string.reading_history_git); break;
+            case "git_branches": verb = done ? localized(R.string.ui_listed_branches) : localized(R.string.ui_listing_branches); break;
+            case "git_branch": verb = done ? localized(R.string.ui_created_branch) : localized(R.string.ui_creating_branch); break;
+            case "git_switch": verb = done ? localized(R.string.switched_branches) : localized(R.string.switching_branches); break;
+            case "restore_checkpoint": verb = done ? localized(R.string.ui_restored_checkpoint) : localized(R.string.ui_restoring_checkpoint); break;
+            case "list_checkpoints": verb = done ? localized(R.string.ui_listed_checkpoints) : localized(R.string.ui_listing_checkpoints); break;
+            case "invoke_subagent": verb = done ? localized(R.string.delegate_task) : localized(R.string.delegating_task); break;
+            case "ask_user": verb = done ? localized(R.string.received_the_decision) : localized(R.string.requesting_decision); break;
             default: verb = detail.optString("name").replace('_', ' ');
         }
-        if (!done && !detail.optString("state").equals("running")) verb = "Não concluído · " + verb;
+        if (!done && !detail.optString("state").equals("running")) verb = localized(R.string.not_completed) + verb;
         return verb + (target.isEmpty() ? "" : " " + target);
     }
 
@@ -1134,17 +1136,17 @@ public final class OrbitAssistantView {
         if (detail != null) return toolLabel(detail);
         String name = event.optString("text");
         switch (event.optString("type")) {
-            case "tool.started": return "Usando ferramenta · " + name;
-            case "tool.completed": return "Ferramenta finalizada · " + name;
-            case "subagent.paused": return "Subagente pausado por cota · " + name;
-            case "subagent.start": return "Subagente iniciado · " + name;
-            case "subagent.complete": return "Subagente concluído · " + name;
-            case "subagent.failed": return "Subagente falhou · " + name;
-            case "subagent.cancelled": return "Subagente interrompido · " + name;
-            case "approval.auto": return "Aprovado automaticamente · " + operationName(name);
-            case "workspace.started": return "Executando no Workspace · " + name;
-            case "workspace.completed": return "Etapa concluída · " + name;
-            case "workspace.failed": return "Etapa interrompida · " + name;
+            case "tool.started": return localized(R.string.ui_using_tool) + name;
+            case "tool.completed": return localized(R.string.ui_tool_finished) + name;
+            case "subagent.paused": return localized(R.string.subagent_paused_by_quota) + name;
+            case "subagent.start": return localized(R.string.ui_subagent_started) + name;
+            case "subagent.complete": return localized(R.string.subagent_completed) + name;
+            case "subagent.failed": return localized(R.string.ui_subagent_failed) + name;
+            case "subagent.cancelled": return localized(R.string.interrupted_subagent) + name;
+            case "approval.auto": return localized(R.string.ui_automatically_approved) + operationName(name);
+            case "workspace.started": return localized(R.string.ui_running_in_workspace) + name;
+            case "workspace.completed": return localized(R.string.step_completed) + name;
+            case "workspace.failed": return localized(R.string.ui_step_interrupted) + name;
             case "workspace":
                 int divider = name.indexOf(" · ");
                 if (divider < 0) return name;
@@ -1158,24 +1160,24 @@ public final class OrbitAssistantView {
         if (detail != null) return detail.optString("state").equals("completed");
         String type = event.optString("type");
         return type.endsWith("completed") || type.endsWith("complete")
-                || event.optString("text").startsWith("Concluído · ");
+                || event.optString("text").startsWith(localized(R.string.completed));
     }
 
     private static String operationName(String action) {
         switch (action) {
-            case "files.list": return "Listar arquivos";
-            case "files.read": return "Ler arquivo";
-            case "files.search": return "Buscar conteúdo";
-            case "files.mkdir": return "Criar pasta";
-            case "files.write": return "Gravar arquivo";
-            case "files.move": return "Mover arquivo";
-            case "workspace.build.start": return "Compilar projeto";
-            case "workspace.test.start": return "Rodar testes";
-            case "files.edit.batch": return "Editar arquivos em lote";
-            case "files.restore.checkpoint": return "Restaurar ponto";
-            case "workspace.terminal.run": return "Rodar no terminal";
-            case "workspace.git.commit": return "Criar commit";
-            case "workspace.git.branch": return "Criar branch";
+            case "files.list": return localized(R.string.list_files);
+            case "files.read": return localized(R.string.read_file_2);
+            case "files.search": return localized(R.string.search_content);
+            case "files.mkdir": return localized(R.string.create_folder);
+            case "files.write": return localized(R.string.write_file);
+            case "files.move": return localized(R.string.move_file);
+            case "workspace.build.start": return localized(R.string.compile_project);
+            case "workspace.test.start": return localized(R.string.ui_run_tests_2);
+            case "files.edit.batch": return localized(R.string.edit_batch_files);
+            case "files.restore.checkpoint": return localized(R.string.ui_restore_checkpoint);
+            case "workspace.terminal.run": return localized(R.string.run_in_terminal);
+            case "workspace.git.commit": return localized(R.string.create_commit);
+            case "workspace.git.branch": return localized(R.string.create_branch);
             default: return action;
         }
     }
@@ -1202,7 +1204,7 @@ public final class OrbitAssistantView {
             if (generation != chatGeneration || development != devMode) return;
             JSONArray sessions = array(response, "items");
             if (sessions.length() == 0) {
-                toast(scoped ? "Nenhuma conversa nesta pasta." : "Nenhuma conversa anterior.");
+                toast(scoped ? localized(R.string.no_conversations_in_this_folder) : localized(R.string.no_previous_conversations));
                 return;
             }
             ArrayList<JSONObject> options = new ArrayList<>();
@@ -1212,12 +1214,12 @@ public final class OrbitAssistantView {
                 if (session == null) continue;
                 options.add(session);
                 String path = session.optString("folderPath");
-                String folder = path.isEmpty() ? session.optString("project_title", "Projeto")
+                String folder = path.isEmpty() ? session.optString("project_title", localized(R.string.project))
                         : path.substring(path.lastIndexOf('/') + 1);
-                labels.add((development && !scoped ? folder + " · " : "") + session.optString("title", "Conversa")
+                labels.add((development && !scoped ? folder + " · " : "") + session.optString("title", localized(R.string.conversation))
                         + " · " + ui.ago(session.optLong("updated_at")));
             }
-            ui.choose(scoped ? "Conversas desta pasta" : "Conversas", labels.toArray(new String[0]), i -> {
+            ui.choose(scoped ? localized(R.string.conversations_in_this_folder) : localized(R.string.conversations), labels.toArray(new String[0]), i -> {
                 if (generation != chatGeneration || development != devMode) return;
                 JSONObject session = options.get(i);
                 String project = session.isNull("project_id") ? "" : session.optString("project_id");
@@ -1235,14 +1237,14 @@ public final class OrbitAssistantView {
         final LinearLayout frame = columnOver(shell);
         final ScrollView scroll = ui.scroll();
         final LinearLayout feed = ui.column();
-        final EditText draft = ui.field("Perguntar à Órbita...", "", true);
+        final EditText draft = ui.field(localized(R.string.ask_orbita), "", true);
         final TextView statusText = ui.text("", 11, MUTED);
         final FrameLayout sendControl = new FrameLayout(activity);
         final LinearLayout approvals = ui.column();
         final LinearLayout execution = ui.column();
         final TextView executionHeadline = ui.title("", 12);
         private OrbitSubagentSheet subagentSheet;
-        final TextView subagentButton = ui.button("Subagentes", this::showSubagents);
+        final TextView subagentButton = ui.button(localized(R.string.ui_subagents), this::showSubagents);
         final android.widget.ProgressBar executionSpinner = new android.widget.ProgressBar(activity);
         final LinearLayout todoBox = ui.column();
         final LinearLayout executionLog = ui.column();
@@ -1258,12 +1260,12 @@ public final class OrbitAssistantView {
         String rulesSession = "";
         boolean rulesActive;
         int accountNoticeGeneration;
-        final TextView modelButton = ui.text("Modelo  ⌄", 11, MUTED);
+        final TextView modelButton = ui.text(localized(R.string.model), 11, MUTED);
         final TextView contextPill = ui.text("0 / 128k · 0%", 10, MUTED);
         String chatModelLabel = "";
         String devModelLabel = "";
-        final TextView folderButton = ui.pill("Pasta  ⌄", "folder", false, this::recentFolders);
-        final TextView runButton = ui.pill("Rodar", "play", true, this::runProject);
+        final TextView folderButton = ui.pill(localized(R.string.folder), "folder", false, this::recentFolders);
+        final TextView runButton = ui.pill(localized(R.string.ui_run_2), "play", true, this::runProject);
         final ImageView jump = ui.icon("down", 19, TEXT);
         final LinearLayout thinking = ui.row();
         final OrbitAssistantViewVisual.OrbitDotsView thinkingDots = new OrbitAssistantViewVisual.OrbitDotsView(activity);
@@ -1273,7 +1275,7 @@ public final class OrbitAssistantView {
         final TextView webButton = ui.pill("Web", "search", false, this::toggleWeb);
         boolean jumpVisible;
         Message animatedMessage;
-        final ImageView mic = ui.iconButton("mic", "Ditar mensagem", 18, this::dictation);
+        final ImageView mic = ui.iconButton("mic", localized(R.string.dictate_message), 18, this::dictation);
         final FrameLayout modeToggle = new FrameLayout(activity);
         final View modeSelection = new View(activity);
         final TextView[] modes = new TextView[2];
@@ -1293,7 +1295,7 @@ public final class OrbitAssistantView {
 
         ChatScreen(String initial) {
             dev = new OrbitAssistantDev(OrbitAssistantView.this, this::recentFolders, this::askFile, () -> chooseModelFor("dev"),
-                    this::openContextSheet, running -> runButton.setText(running ? "Ver prévia" : "Rodar"));
+                    this::openContextSheet, running -> runButton.setText(running ? localized(R.string.see_preview) : localized(R.string.ui_run_2)));
             LinearLayout top = ui.row();
             ui.padding(top, 14, 0);
             ui.add(top, ui.title("Órbita", 24), WRAP, WRAP);
@@ -1301,7 +1303,7 @@ public final class OrbitAssistantView {
             statusText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             statusText.setOnClickListener(view -> reconnect.run());
             ui.flex(top, statusText);
-            ui.add(top, ui.iconButton("dots_h", "Opções da conversa", 20, this::menu), 35, 39);
+            ui.add(top, ui.iconButton("dots_h", localized(R.string.conversation_options), 20, this::menu), 35, 39);
             ui.add(frame, top, MATCH, 48);
             accountNotice.setBackground(ui.background(SURFACE, 16, BORDER));
             ui.padding(accountNotice, 12, 6);
@@ -1315,20 +1317,20 @@ public final class OrbitAssistantView {
             ui.gap(toolbar, 9);
             View spacer = new View(activity);
             ui.flex(chatActions, spacer);
-            ui.add(chatActions, square("clock", "Conversas anteriores", OrbitAssistantView.this::sessionList), 34, 32);
+            ui.add(chatActions, square("clock", localized(R.string.previous_conversations), OrbitAssistantView.this::sessionList), 34, 32);
             ui.gap(chatActions, 8);
-            ui.add(chatActions, square("edit", "Nova conversa", this::newConversation), 34, 32);
+            ui.add(chatActions, square("edit", localized(R.string.new_conversation), this::newConversation), 34, 32);
             ui.flex(toolbar, chatActions);
             ui.flex(devActions, folderButton);
             ui.gap(devActions, 5);
-            ui.add(devActions, square("clock", "Conversas desta pasta", OrbitAssistantView.this::sessionList), 30, 32);
+            ui.add(devActions, square("clock", localized(R.string.conversations_in_this_folder), OrbitAssistantView.this::sessionList), 30, 32);
             ui.gap(devActions, 4);
-            ui.add(devActions, square("edit", "Nova conversa nesta pasta", this::newConversation), 30, 32);
+            ui.add(devActions, square("edit", localized(R.string.new_conversation_in_this_folder), this::newConversation), 30, 32);
             ui.gap(devActions, 5);
             ui.add(devActions, runButton, WRAP, 30);
             ui.flex(toolbar, devActions);
             ui.add(frame, toolbar, MATCH, 43);
-            buildSelector(tabs, tabSelection, tabLabels, new String[]{"Agente", "Arquivos", "Terminal", "Git"},
+            buildSelector(tabs, tabSelection, tabLabels, new String[]{localized(R.string.ui_agent), localized(R.string.files_2), "Terminal", "Git"},
                     index -> setTab(index, true), false);
             ui.add(frame, tabs, MATCH, 40);
             frame.addView(ui.line(), new LinearLayout.LayoutParams(MATCH, 1));
@@ -1341,7 +1343,7 @@ public final class OrbitAssistantView {
                     Gravity.BOTTOM | Gravity.RIGHT);
             jumpLayout.bottomMargin = ui.dp(10);
             jumpLayout.rightMargin = ui.dp(13);
-            jump.setContentDescription("Ir para o fim");
+            jump.setContentDescription(localized(R.string.go_to_the_end));
             ui.materialAction(jump, 50, this::scrollToEnd);
             timeline.addView(jump, jumpLayout);
             jump.setVisibility(View.GONE);
@@ -1375,7 +1377,7 @@ public final class OrbitAssistantView {
             contextPill.setGravity(Gravity.CENTER);
             contextPill.setFontFeatureSettings("tnum");
             ui.single(contextPill);
-            contextPill.setContentDescription("Contexto e consumo de tokens");
+            contextPill.setContentDescription(localized(R.string.context_and_token_consumption));
             contextPill.setOnClickListener(v -> {
                 v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
                 openContextSheet();
@@ -1399,8 +1401,8 @@ public final class OrbitAssistantView {
             ui.padding(attachmentRow, 12, 3);
             ui.add(conversation, attachmentStrip, MATCH, WRAP);
             ui.padding(editBar, 13, 0);
-            ui.flex(editBar, ui.text("Editando mensagem", 11, MUTED));
-            ui.add(editBar, ui.pill("Cancelar", "close", false, () -> {
+            ui.flex(editBar, ui.text(localized(R.string.editing_message), 11, MUTED));
+            ui.add(editBar, ui.pill(localized(R.string.cancel), "close", false, () -> {
                 editingMessage = null;
                 draft.setText("");
                 updateComposer();
@@ -1563,7 +1565,7 @@ public final class OrbitAssistantView {
 
         private void askFile(String name, String question, String content, long size) {
             if (sending || loadingChat || focusChanging) {
-                toast("Aguarde a resposta atual.");
+                toast(localized(R.string.wait_for_the_current_response));
                 return;
             }
             JSONObject file = json("name", name, "size", size, "content", content);
@@ -1574,7 +1576,7 @@ public final class OrbitAssistantView {
                 return;
             }
             if (fileAttachments().size() >= 4) {
-                toast("Anexe até quatro arquivos.");
+                toast(localized(R.string.attach_up_to_four_files));
                 return;
             }
             fileAttachments().add(file);
@@ -1642,7 +1644,7 @@ public final class OrbitAssistantView {
             boolean enabled = prefs.getBoolean("webSearch", false);
             webButton.setBackground(ui.ripple(enabled ? 0xff343434 : ITEM, 8, BORDER));
             webButton.setSelected(enabled);
-            webButton.setContentDescription(enabled ? "Pesquisa na web ativada" : "Pesquisa na web desativada");
+            webButton.setContentDescription(enabled ? localized(R.string.web_search_enabled) : localized(R.string.web_search_disabled));
         }
 
         private void updateThinking() {
@@ -1656,10 +1658,10 @@ public final class OrbitAssistantView {
             if (!visible) return;
             if (!wasVisible) ui.reveal(thinking, 6, 0);
             thinkingDots.setVisibility(sending && !cancelRequested ? View.VISIBLE : View.GONE);
-            thinkingLabel.setText(cancelRequested ? "Parando…"
-                    : generatingImage ? "Gerando imagem…"
-                    : searching ? "Pesquisando na web..."
-                    : "Pensando...");
+            thinkingLabel.setText(cancelRequested ? localized(R.string.ui_stopping)
+                    : generatingImage ? localized(R.string.generating_image)
+                    : searching ? localized(R.string.searching_the_web_3)
+                    : localized(R.string.thinking));
             if (searching || generatingImage) {
                 if (thinkingIcon.getVisibility() != View.VISIBLE) {
                     thinkingIcon.setVisibility(View.VISIBLE);
@@ -1716,7 +1718,7 @@ public final class OrbitAssistantView {
         }
 
         private String formatModelChip(String label) {
-            if (label == null || label.isEmpty()) return "Modelo  ⌄";
+            if (label == null || label.isEmpty()) return localized(R.string.model);
             return label + "  ⌄";
         }
 
@@ -1724,7 +1726,7 @@ public final class OrbitAssistantView {
             String label = devMode ? devModelLabel : chatModelLabel;
             String caption = formatModelChip(label);
             modelButton.setText(caption);
-            String prefix = devMode ? "Trocar modelo do Dev" : "Trocar modelo do Chat";
+            String prefix = devMode ? localized(R.string.change_dev_model) : localized(R.string.change_chat_model);
             modelButton.setContentDescription(label == null || label.isEmpty() ? prefix : prefix + " · " + label);
         }
 
@@ -1753,9 +1755,9 @@ public final class OrbitAssistantView {
                     }
                 }, error -> { });
             }
-            String caption = path.isEmpty() ? (workspace.isEmpty() ? "Pasta" : workspace) : "~/" + path;
-            folderButton.setText(rulesActive && devMode ? "ORBITA.md ativo · " + caption + "  ⌄" : caption + "  ⌄");
-            folderButton.setContentDescription(path.isEmpty() ? "Escolher pasta da conversa" : "Pasta da conversa · ~/" + path);
+            String caption = path.isEmpty() ? (workspace.isEmpty() ? localized(R.string.folder_2) : workspace) : "~/" + path;
+            folderButton.setText(rulesActive && devMode ? localized(R.string.active_orbita_md) + caption + "  ⌄" : caption + "  ⌄");
+            folderButton.setContentDescription(path.isEmpty() ? localized(R.string.choose_conversation_folder) : localized(R.string.conversation_folder) + path);
             if (devMode) {
                 dev.scope(workspace, focusWorkspace.isEmpty() ? projectPath : "");
                 if (tab > 0) setTab(tab, false);
@@ -1764,7 +1766,7 @@ public final class OrbitAssistantView {
 
         private void folderPicker(String initial) {
             if (sending || loadingChat || focusChanging) {
-                toast("Aguarde a resposta para trocar de pasta.");
+                toast(localized(R.string.wait_for_the_response_to_change_folders));
                 return;
             }
             long generation = chatGeneration;
@@ -1805,25 +1807,25 @@ public final class OrbitAssistantView {
 
         View plus() {
             ImageView plus = ui.icon("plus", 17, TEXT);
-            plus.setContentDescription("Adicionar à conversa");
+            plus.setContentDescription(localized(R.string.add_to_conversation));
             ui.clickable(plus, 0, 16, 0, () -> {
                 ArrayList<String> labels = new ArrayList<>();
                 ArrayList<String> icons = new ArrayList<>();
                 ArrayList<Runnable> actions = new ArrayList<>();
-                menuItem(labels, icons, actions, "Galeria", "image", () -> images.gallery(imageCallback()));
-                menuItem(labels, icons, actions, "Câmera", "camera", () -> images.camera(imageCallback()));
-                menuItem(labels, icons, actions, "Colar imagem", "clipboard", () -> images.paste(imageCallback()));
-                if (devMode) menuItem(labels, icons, actions, "Anexar arquivo", "file", () -> {
+                menuItem(labels, icons, actions, localized(R.string.ui_gallery), "image", () -> images.gallery(imageCallback()));
+                menuItem(labels, icons, actions, localized(R.string.camera), "camera", () -> images.camera(imageCallback()));
+                menuItem(labels, icons, actions, localized(R.string.paste_image), "clipboard", () -> images.paste(imageCallback()));
+                if (devMode) menuItem(labels, icons, actions, localized(R.string.attach_file), "file", () -> {
                     setTab(1, true);
                     dev.attachFile();
                 });
-                menuItem(labels, icons, actions, "Nova conversa", "edit", this::newConversation);
-                menuItem(labels, icons, actions, "Conversas anteriores", "clock", OrbitAssistantView.this::sessionList);
+                menuItem(labels, icons, actions, localized(R.string.new_conversation), "edit", this::newConversation);
+                menuItem(labels, icons, actions, localized(R.string.previous_conversations), "clock", OrbitAssistantView.this::sessionList);
                 if (devMode) {
-                    menuItem(labels, icons, actions, "Pasta do projeto", "folder", this::recentFolders);
-                    menuItem(labels, icons, actions, "Rodar projeto", "play", this::runProject);
+                    menuItem(labels, icons, actions, localized(R.string.project_folder), "folder", this::recentFolders);
+                    menuItem(labels, icons, actions, localized(R.string.run_project), "play", this::runProject);
                 }
-                ui.choose("Adicionar à conversa", labels.toArray(new String[0]), icons.toArray(new String[0]),
+                ui.choose(localized(R.string.add_to_conversation), labels.toArray(new String[0]), icons.toArray(new String[0]),
                         index -> actions.get(index).run());
             });
             ui.tactile(plus);
@@ -1846,7 +1848,7 @@ public final class OrbitAssistantView {
                 // Selecting the first Dev folder can replace an empty draft while encoding a preview.
                 String target = generation == chatGeneration ? currentDraftKey : selected;
                 ArrayList<OrbitAssistantImages.Item> list = attachmentDrafts.computeIfAbsent(target, key -> new ArrayList<>());
-                if (list.size() >= 4) { toast("Anexe até quatro imagens."); return; }
+                if (list.size() >= 4) { toast(localized(R.string.attach_up_to_four_images)); return; }
                 list.add(item);
                 if (target.equals(currentDraftKey)) {
                     rebuildAttachments(item);
@@ -1868,7 +1870,7 @@ public final class OrbitAssistantView {
             ui.add(chip, label, WRAP, WRAP);
             ui.gap(chip, 6);
             ui.add(chip, ui.text(size, 10, MUTED), WRAP, WRAP);
-            if (remove != null) ui.add(chip, ui.iconButton("close", "Remover " + name, 12, remove), 28, 38);
+            if (remove != null) ui.add(chip, ui.iconButton("close", localized(R.string.remove) + name, 12, remove), 28, 38);
             return chip;
         }
 
@@ -1890,13 +1892,13 @@ public final class OrbitAssistantView {
                 card.setBackground(ui.background(SURFACE, 11, BORDER));
                 card.setClipToOutline(true);
                 ImageView photo = new ImageView(activity);
-                photo.setContentDescription("Prévia da imagem anexada");
+                photo.setContentDescription(localized(R.string.preview_of_attached_image));
                 photo.setImageBitmap(item.thumbnail);
                 photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 photo.setOnClickListener(view -> images.load(item, image -> images.show(view, image)));
                 card.addView(photo, new FrameLayout.LayoutParams(MATCH, MATCH));
                 ImageView clear = ui.icon("close", 12, TEXT);
-                clear.setContentDescription("Remover imagem");
+                clear.setContentDescription(localized(R.string.remove_image));
                 ui.materialAction(clear, 24, () -> {
                     items.remove(item);
                     ui.expand(attachmentRow);
@@ -1920,22 +1922,22 @@ public final class OrbitAssistantView {
             ArrayList<String> labels = new ArrayList<>();
             ArrayList<String> icons = new ArrayList<>();
             ArrayList<Runnable> actions = new ArrayList<>();
-            menuItem(labels, icons, actions, "Pesquisar nesta conversa", "search", this::searchScope);
-            menuItem(labels, icons, actions, "Conversas anteriores", "clock", OrbitAssistantView.this::sessionList);
-            menuItem(labels, icons, actions, "Nova conversa", "edit", this::newConversation);
-            menuItem(labels, icons, actions, "Mensagens salvas", "star", this::savedMessages);
-            menuItem(labels, icons, actions, "Copiar conversa", "copy", () -> exportChat(false));
-            menuItem(labels, icons, actions, "Compartilhar conversa", "share", () -> exportChat(true));
-            if (host.voicePlaying()) menuItem(labels, icons, actions, "Parar áudio", "stop", host::stopVoice);
-            menuItem(labels, icons, actions, "Aparência", "text", this::readingSettings);
+            menuItem(labels, icons, actions, localized(R.string.search_this_conversation), "search", this::searchScope);
+            menuItem(labels, icons, actions, localized(R.string.previous_conversations), "clock", OrbitAssistantView.this::sessionList);
+            menuItem(labels, icons, actions, localized(R.string.new_conversation), "edit", this::newConversation);
+            menuItem(labels, icons, actions, localized(R.string.saved_messages), "star", this::savedMessages);
+            menuItem(labels, icons, actions, localized(R.string.copy_conversation), "copy", () -> exportChat(false));
+            menuItem(labels, icons, actions, localized(R.string.share_conversation), "share", () -> exportChat(true));
+            if (host.voicePlaying()) menuItem(labels, icons, actions, localized(R.string.stop_audio), "stop", host::stopVoice);
+            menuItem(labels, icons, actions, localized(R.string.appearance), "text", this::readingSettings);
             if (devMode) {
-                menuItem(labels, icons, actions, "Pasta do projeto", "folder", this::recentFolders);
-                menuItem(labels, icons, actions, "Rodar projeto", "play", this::runProject);
-                menuItem(labels, icons, actions, "Pontos de restauração", "clock", OrbitAssistantView.this::showCheckpoints);
+                menuItem(labels, icons, actions, localized(R.string.project_folder), "folder", this::recentFolders);
+                menuItem(labels, icons, actions, localized(R.string.run_project), "play", this::runProject);
+                menuItem(labels, icons, actions, localized(R.string.restore_points), "clock", OrbitAssistantView.this::showCheckpoints);
             }
-            menuItem(labels, icons, actions, "Conta e modelo", "ai", () -> host.navigate("accounts"));
-            menuItem(labels, icons, actions, "Projetos", "folder", () -> host.navigate("projects"));
-            menuItem(labels, icons, actions, "Configurações", "settings", () -> host.navigate("assistant.settings"));
+            menuItem(labels, icons, actions, localized(R.string.account_and_model), "ai", () -> host.navigate("accounts"));
+            menuItem(labels, icons, actions, localized(R.string.projects), "folder", () -> host.navigate("projects"));
+            menuItem(labels, icons, actions, localized(R.string.settings), "settings", () -> host.navigate("assistant.settings"));
             ui.choose("Órbita", labels.toArray(new String[0]), icons.toArray(new String[0]), i -> actions.get(i).run());
         }
 
@@ -1947,12 +1949,12 @@ public final class OrbitAssistantView {
         }
 
         private void searchScope() {
-            ui.choose("Buscar mensagens de", new String[]{"Todos", "Você", "Órbita"},
+            ui.choose(localized(R.string.search_messages_from), new String[]{localized(R.string.ui_all), localized(R.string.you), "Órbita"},
                     selected -> searchMessages(selected));
         }
 
         private void searchMessages(int scope) {
-            ui.ask("Pesquisar na conversa", "Palavra ou trecho", lastSearch, false, query -> {
+            ui.ask(localized(R.string.search_the_conversation), localized(R.string.word_or_excerpt), lastSearch, false, query -> {
                 lastSearch = query;
                 ArrayList<Message> matches = new ArrayList<>();
                 ArrayList<String> labels = new ArrayList<>();
@@ -1966,15 +1968,15 @@ public final class OrbitAssistantView {
                     int start = Math.max(0, match.start() - 24);
                     int end = Math.min(message.text.length(), match.end() + 55);
                     String excerpt = message.text.substring(start, end).replace('\n', ' ');
-                    labels.add((message.mine ? "Você" : "Órbita") + " · " + ui.day(message.at) + "\n"
+                    labels.add((message.mine ? localized(R.string.you) : "Órbita") + " · " + ui.day(message.at) + "\n"
                             + (start > 0 ? "…" : "") + excerpt + (end < message.text.length() ? "…" : ""));
                     matches.add(message);
                 }
                 if (matches.isEmpty()) {
-                    ui.detail("Pesquisar na conversa", "Nenhuma mensagem encontrada para “" + query + "”.");
+                    ui.detail(localized(R.string.search_the_conversation), localized(R.string.no_messages_found_for) + query + "”.");
                     return;
                 }
-                ui.choose("Resultados da busca", labels.toArray(new String[0]), index -> jumpTo(matches.get(index)));
+                ui.choose(localized(R.string.search_results), labels.toArray(new String[0]), index -> jumpTo(matches.get(index)));
             });
         }
 
@@ -1989,13 +1991,13 @@ public final class OrbitAssistantView {
         }
 
         private void readingSettings() {
-            ui.choose("Aparência do chat", new String[]{"Tamanho do texto",
-                    prefs.getBoolean("chatTimestamps", true) ? "Ocultar horários" : "Exibir horários"}, index -> {
+            ui.choose(localized(R.string.chat_appearance), new String[]{localized(R.string.text_size),
+                    prefs.getBoolean("chatTimestamps", true) ? localized(R.string.hide_schedules) : localized(R.string.view_schedules)}, index -> {
                 if (index == 1) {
                     prefs.edit().putBoolean("chatTimestamps", !prefs.getBoolean("chatTimestamps", true)).apply();
                     render(nearEnd());
                 } else {
-                    ui.choose("Tamanho do texto", new String[]{"Compacto", "Padrão", "Ampliado"}, size -> {
+                    ui.choose(localized(R.string.text_size), new String[]{localized(R.string.ui_compact), localized(R.string.action_default), localized(R.string.ui_expanded)}, size -> {
                         prefs.edit().putInt("chatTextSize", new int[]{13, 15, 18}[size]).apply();
                         render(nearEnd());
                     });
@@ -2007,11 +2009,11 @@ public final class OrbitAssistantView {
             android.content.ClipboardManager clipboard = activity.getSystemService(android.content.ClipboardManager.class);
             if (clipboard == null) return;
             if (value.length() > 240000) {
-                toast("O texto é grande demais. Copie mensagens individuais.");
+                toast(localized(R.string.the_text_is_too_big_copy_individual));
                 return;
             }
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, value));
-            if (android.os.Build.VERSION.SDK_INT < 33) toast("Copiado.");
+            if (android.os.Build.VERSION.SDK_INT < 33) toast(localized(R.string.ui_copied));
         }
 
         private void exportChat(boolean share) {
@@ -2019,23 +2021,23 @@ public final class OrbitAssistantView {
             for (Message message : messages) {
                 if (message.text.isEmpty() || message == pendingResponse) continue;
                 if (transcript.length() > 0) transcript.append("\n\n");
-                transcript.append(message.mine ? "Você" : "Órbita").append("\n").append(message.text);
+                transcript.append(message.mine ? localized(R.string.you) : "Órbita").append("\n").append(message.text);
             }
             if (transcript.length() == 0) {
-                toast("A conversa está vazia.");
+                toast(localized(R.string.the_conversation_is_empty));
             } else if (share) {
                 if (transcript.length() > 240000) {
-                    toast("A conversa é grande demais. Compartilhe um trecho copiado.");
+                    toast(localized(R.string.the_conversation_is_too_big_share_a));
                     return;
                 }
                 android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_SEND)
                         .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, transcript.toString());
                 try {
-                    activity.startActivity(android.content.Intent.createChooser(intent, "Compartilhar conversa"));
+                    activity.startActivity(android.content.Intent.createChooser(intent, localized(R.string.share_conversation)));
                 } catch (android.content.ActivityNotFoundException error) {
-                    toast("Nenhum aplicativo disponível para compartilhar.");
+                    toast(localized(R.string.no_apps_available_to_share));
                 }
-            } else copyText("Conversa com a Órbita", transcript.toString());
+            } else copyText(localized(R.string.chat_with_orbita), transcript.toString());
         }
 
         private java.util.Set<String> pinned() {
@@ -2050,11 +2052,11 @@ public final class OrbitAssistantView {
                 if (!keys.contains(message.id)) continue;
                 items.add(message);
                 String text = message.text.replace('\n', ' ');
-                labels.add((message.mine ? "Você" : "Órbita") + "\n"
+                labels.add((message.mine ? localized(R.string.you) : "Órbita") + "\n"
                         + (text.length() > 125 ? text.substring(0, 125) + "…" : text));
             }
-            if (items.isEmpty()) ui.detail("Mensagens salvas", "Salve uma mensagem pelo menu ao lado dela.");
-            else ui.choose("Mensagens salvas", labels.toArray(new String[0]), i -> jumpTo(items.get(i)));
+            if (items.isEmpty()) ui.detail(localized(R.string.saved_messages), localized(R.string.save_a_message_from_the_menu_next));
+            else ui.choose(localized(R.string.saved_messages), labels.toArray(new String[0]), i -> jumpTo(items.get(i)));
         }
 
         private void messageMenu(Message message) {
@@ -2062,27 +2064,27 @@ public final class OrbitAssistantView {
             ArrayList<String> labels = new ArrayList<>();
             ArrayList<String> icons = new ArrayList<>();
             ArrayList<Runnable> actions = new ArrayList<>();
-            menuItem(labels, icons, actions, "Copiar mensagem", "copy", () -> copyText("Mensagem da Órbita", message.text));
-            menuItem(labels, icons, actions, "Citar no rascunho", "message", () -> {
+            menuItem(labels, icons, actions, localized(R.string.copy_message), "copy", () -> copyText(localized(R.string.message_from_orbita), message.text));
+            menuItem(labels, icons, actions, localized(R.string.ui_quote_in_draft), "message", () -> {
                 if (draft.length() > 0) draft.append("\n\n");
                 draft.append("> " + message.text.replace("\n", "\n> ") + "\n\n");
                 focusDraft();
             });
             if (message.mine && !message.id.isEmpty())
-                menuItem(labels, icons, actions, "Editar mensagem", "edit", () -> editMessage(message));
+                menuItem(labels, icons, actions, localized(R.string.edit_message), "edit", () -> editMessage(message));
             if (!message.mine) {
-                menuItem(labels, icons, actions, "Ouvir resposta", "speaker", () -> host.play(message.text));
+                menuItem(labels, icons, actions, localized(R.string.listen_to_answer), "speaker", () -> host.play(message.text));
                 if (original(message) != null)
-                    menuItem(labels, icons, actions, "Regenerar resposta", "regenerate", () -> regenerate(message, null));
+                    menuItem(labels, icons, actions, localized(R.string.regenerate_response), "regenerate", () -> regenerate(message, null));
             }
-            if (!message.id.isEmpty()) menuItem(labels, icons, actions, saved ? "Remover dos salvos" : "Salvar mensagem", "star", () -> {
+            if (!message.id.isEmpty()) menuItem(labels, icons, actions, saved ? localized(R.string.remove_from_saved) : localized(R.string.save_message), "star", () -> {
                 java.util.Set<String> keys = new java.util.LinkedHashSet<>(pinned());
                 if (saved) keys.remove(message.id);
                 else keys.add(message.id);
                 prefs.edit().putStringSet("pins:" + draftKey(), keys).apply();
                 render(nearEnd());
             });
-            ui.choose("Mensagem", labels.toArray(new String[0]), icons.toArray(new String[0]), i -> actions.get(i).run());
+            ui.choose(localized(R.string.message), labels.toArray(new String[0]), icons.toArray(new String[0]), i -> actions.get(i).run());
         }
 
         private Message original(Message answer) {
@@ -2093,7 +2095,7 @@ public final class OrbitAssistantView {
         }
 
         private void editMessage(Message message) {
-            if (sending || loadingChat || focusChanging) { toast("Aguarde a execução atual."); return; }
+            if (sending || loadingChat || focusChanging) { toast(localized(R.string.wait_for_the_current_execution)); return; }
             editingMessage = message;
             draft.setText(message.text);
             updateComposer();
@@ -2113,9 +2115,9 @@ public final class OrbitAssistantView {
         private void confirmRewind(Message anchor, String input, java.util.List<OrbitAssistantImages.Item> selected) {
             long generation = chatGeneration;
             String detail = devMode
-                    ? "As alterações de arquivos registradas nesta rodada e nas seguintes serão restauradas. As mensagens posteriores sairão da conversa."
-                    : "As mensagens posteriores serão removidas desta conversa, e a Órbita responderá a partir daqui.";
-            ui.confirm("Voltar a esta mensagem", detail, "Continuar", () -> {
+                    ? localized(R.string.file_changes_recorded_in_this_and_subsequent)
+                    : localized(R.string.subsequent_messages_will_be_removed_from_this);
+            ui.confirm(localized(R.string.return_to_this_message), detail, localized(R.string.continue_action), () -> {
                 if (generation != chatGeneration || !messages.contains(anchor) || sending) return;
                 editingMessage = null;
                 draft.setText("");
@@ -2137,7 +2139,7 @@ public final class OrbitAssistantView {
         private void undo(Message message, View button, View icon) {
             if (sending || loadingChat || message.id.length() <= 2 || !message.canUndo) return;
             long generation = chatGeneration;
-            ui.confirm("Desfazer rodada", "Restaurar os arquivos alterados nesta rodada?", "Desfazer", () -> {
+            ui.confirm(localized(R.string.undo_round), localized(R.string.restore_files_changed_this_round), localized(R.string.undo), () -> {
                 if (generation != chatGeneration || sending) return;
                 button.setEnabled(false);
                 request("chat.round.undo", json("id", message.id.substring(0, message.id.length() - 2)), result -> {
@@ -2145,7 +2147,7 @@ public final class OrbitAssistantView {
                     message.canUndo = false;
                     dev.refreshFilesAndGit();
                     button.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-                    toast("Alterações revertidas");
+                    toast(localized(R.string.changes_reverted));
                     if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
                         icon.animate().rotation(-360).setDuration(240).withEndAction(() -> {
                             if (generation == chatGeneration) render(nearEnd());
@@ -2207,7 +2209,7 @@ public final class OrbitAssistantView {
                 JSONObject item = currentTodos.optJSONObject(i);
                 if (item != null && "completed".equals(item.optString("status"))) done++;
             }
-            TextView cap = ui.title("Plano de execução · " + done + "/" + total, 11);
+            TextView cap = ui.title(localized(R.string.execution_plan) + done + "/" + total, 11);
             cap.setTextColor(MUTED);
             ui.add(todoBox, cap, MATCH, WRAP);
             ui.gap(todoBox, 5);
@@ -2253,15 +2255,15 @@ public final class OrbitAssistantView {
             executionSpinner.setVisibility(sending && !waiting ? View.VISIBLE : View.GONE);
             JSONObject latest = executionEvents.isEmpty() ? null : executionEvents.get(executionEvents.size() - 1);
             String result;
-            if (sending && cancelRequested) result = "Parando…";
-            else if (sending && paused) result = "Pausada por cota";
-            else if (sending) result = waiting ? "Aguardando decisão" : latest == null ? "Em andamento" : executionLabel(latest);
-            else if (chatCancelled) result = "Interrompido";
-            else result = chatError.isEmpty() ? "✓ Concluído" : "Encerrado";
+            if (sending && cancelRequested) result = localized(R.string.ui_stopping);
+            else if (sending && paused) result = localized(R.string.paused_by_quota);
+            else if (sending) result = waiting ? localized(R.string.awaiting_decision) : latest == null ? localized(R.string.in_progress) : executionLabel(latest);
+            else if (chatCancelled) result = localized(R.string.interrupted);
+            else result = chatError.isEmpty() ? localized(R.string.completed_2) : localized(R.string.ui_ended);
             int count = 0;
             for (JSONObject event : executionEvents) if (event.optString("type").startsWith("tool.")) count++;
             ui.single(executionHeadline);
-            executionHeadline.setText(result + (count > 0 ? " · " + count + (count == 1 ? " ação" : " ações") : ""));
+            executionHeadline.setText(result + (count > 0 ? " · " + count + (count == 1 ? localized(R.string.action) : localized(R.string.actions)) : ""));
             executionViewport.getLayoutParams().height = ui.dp(Math.min(220, Math.max(30, executionEvents.size() * 31)));
             executionViewport.setVisibility(executionExpanded ? View.VISIBLE : View.GONE);
             subagentButton.setVisibility(subagents.length() > 0 ? View.VISIBLE : View.GONE);
@@ -2270,8 +2272,8 @@ public final class OrbitAssistantView {
                 JSONObject agent = subagents.optJSONObject(i);
                 if (agent != null && OrbitSubagentSheet.isActive(agent)) activeAgents++;
             }
-            String agentCount = "Subagentes · " + subagents.length();
-            if (activeAgents > 0) agentCount += " · " + activeAgents + (activeAgents == 1 ? " ativo" : " ativos");
+            String agentCount = localized(R.string.ui_subagents_2) + subagents.length();
+            if (activeAgents > 0) agentCount += " · " + activeAgents + (activeAgents == 1 ? localized(R.string.active) : " ativos");
             subagentButton.setText(agentCount);
             float rotation = executionExpanded ? 180f : 0f;
             if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
@@ -2298,7 +2300,7 @@ public final class OrbitAssistantView {
                 if (!job.equals(subagentJobId)) return;
                 subagents = latest;
                 drawExecution();
-            }, value -> copyText("Resultado do subagente", value));
+            }, value -> copyText(localized(R.string.subagent_result), value));
         }
 
         void updateStatus() {
@@ -2310,8 +2312,8 @@ public final class OrbitAssistantView {
             updateStatus();
             String phase = chatProgress == null ? "" : chatProgress.optString("state");
             if (sending && !cancelRequested && phase.equals("paused_quota")) {
-                ui.add(approvals, ui.text("Cota esgotada. A execução está pausada.", 12, OrbitAssistantViewVisual.MUTED), MATCH, WRAP);
-                TextView resume = ui.pill("Retomar execução", "play", true, () -> resumePaused(false));
+                ui.add(approvals, ui.text(localized(R.string.quota_exhausted_execution_is_paused), 12, OrbitAssistantViewVisual.MUTED), MATCH, WRAP);
+                TextView resume = ui.pill(localized(R.string.resume_execution), "play", true, () -> resumePaused(false));
                 resume.setEnabled(!chatProgress.optString("pause_id").equals(requestedPause));
                 ui.add(approvals, resume, WRAP, 36);
             } else if (sending && !cancelRequested && (phase.equals("waiting_for_approval") || phase.equals("unknown"))) {
@@ -2323,7 +2325,7 @@ public final class OrbitAssistantView {
                 if (devMode && control != null && !control.optString("diff").isEmpty()) {
                     showInlineReview(control);
                 } else {
-                    TextView reviewBtn = ui.pill(phase.equals("unknown") ? "Revisar execução incerta" : "Revisar decisão pendente",
+                    TextView reviewBtn = ui.pill(phase.equals("unknown") ? localized(R.string.review_uncertain_execution) : localized(R.string.review_pending_decision),
                             "check", false, () -> presentApproval("chat", chatProgress, this::acceptControl));
                     ui.add(approvals, reviewBtn, WRAP, 36);
                     ui.popIn(reviewBtn, 0);
@@ -2334,14 +2336,14 @@ public final class OrbitAssistantView {
             if (terminal != null && !terminal.optString("id").isEmpty() && devMode) {
                 JSONObject selected = terminal;
                 ui.gap(approvals, 7);
-                ui.add(approvals, ui.pill("Abrir saída", "terminal", false,
+                ui.add(approvals, ui.pill(localized(R.string.open_exit), "terminal", false,
                         () -> openTerminal(selected)), WRAP, 34);
             }
         }
 
         private void showAccountSwitch(String position) {
             int version = ++accountNoticeGeneration;
-            accountNotice.setText("Conta alternada automaticamente · Conta " + position);
+            accountNotice.setText(localized(R.string.account_switched_automatically_account) + position);
             accountNotice.setVisibility(View.VISIBLE);
             accountNotice.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
             ui.reveal(accountNotice, -9, 0);
@@ -2363,7 +2365,7 @@ public final class OrbitAssistantView {
 
         private void showInlineReview(JSONObject control) {
             LinearLayout card = ui.boxed(10);
-            ui.add(card, ui.title("Revisar alterações", 14), MATCH, 25);
+            ui.add(card, ui.title(localized(R.string.review_changes), 14), MATCH, 25);
             JSONArray steps = array(control, "steps");
             for (int i = 0; i < steps.length(); i++) {
                 JSONObject step = steps.optJSONObject(i);
@@ -2379,8 +2381,8 @@ public final class OrbitAssistantView {
             ui.add(card, dev.diffView(control.optString("diff"), 160), MATCH, WRAP);
             ui.gap(card, 8);
             LinearLayout buttons = ui.row();
-            TextView reject = ui.pill("Recusar", null, false, () -> decideInline(control, false, buttons));
-            TextView approve = ui.pill("Aprovar", null, true, () -> decideInline(control, true, buttons));
+            TextView reject = ui.pill(localized(R.string.ui_decline), null, false, () -> decideInline(control, false, buttons));
+            TextView approve = ui.pill(localized(R.string.ui_approve), null, true, () -> decideInline(control, true, buttons));
             buttons.addView(reject, new LinearLayout.LayoutParams(0, ui.dp(35), 1));
             ui.gap(buttons, 8);
             buttons.addView(approve, new LinearLayout.LayoutParams(0, ui.dp(35), 1));
@@ -2404,11 +2406,11 @@ public final class OrbitAssistantView {
             String trimmed = message.trim();
             if ((trimmed.isEmpty() && attachments().isEmpty() && fileAttachments().isEmpty()) || sending || loadingChat || focusChanging) return;
             if (trimmed.codePointCount(0, trimmed.length()) > 40000) {
-                draft.setError("Use até 40.000 caracteres por mensagem.");
+                draft.setError(localized(R.string.use_up_to_40_000_characters_per));
                 return;
             }
             if (devMode && focusWorkspace.isEmpty() && projectWorkspace.isEmpty()) {
-                toast("Escolha a pasta do projeto antes de enviar.");
+                toast(localized(R.string.choose_the_project_folder_before_uploading));
                 return;
             }
             ArrayList<OrbitAssistantImages.Item> selected = new ArrayList<>(attachments());
@@ -2434,7 +2436,7 @@ public final class OrbitAssistantView {
             host.dictate(text -> activity.runOnUiThread(() -> {
                 if (activity.isDestroyed() || currentChat != this || generation != chatGeneration) return;
                 if (text == null || text.trim().isEmpty()) {
-                    toast("Nenhum ditado recebido.");
+                    toast(localized(R.string.no_dictation_received));
                     return;
                 }
                 String separator = draft.length() == 0 ? "" : " ";
@@ -2451,7 +2453,7 @@ public final class OrbitAssistantView {
             boolean ready = !loadingChat && !focusChanging
                     && (canSteer || (sending ? !pendingChatId.isEmpty() && !cancelRequested : hasDraft));
             mic.setVisibility(devMode ? View.GONE : View.VISIBLE);
-            draft.setHint(devMode ? "Pedir uma mudança..." : "Perguntar à Órbita...");
+            draft.setHint(devMode ? localized(R.string.ask_for_a_change) : localized(R.string.ask_orbita));
             if (!glyph.equals(composerGlyph) || ready != composerReady) {
                 boolean animate = !composerGlyph.isEmpty() && !glyph.equals(composerGlyph);
                 composerGlyph = glyph;
@@ -2517,7 +2519,7 @@ public final class OrbitAssistantView {
             ArrayList<JSONObject> fileDraft = fileAttachments();
             ArrayList<JSONObject> files = new ArrayList<>(fileDraft);
             if (rawText.isEmpty() && selected.isEmpty() && files.isEmpty()) return;
-            String text = rawText.isEmpty() && files.isEmpty() ? "Analise as imagens anexadas." : rawText;
+            String text = rawText.isEmpty() && files.isEmpty() ? localized(R.string.analyze_the_attached_images) : rawText;
             String id = pendingChatId;
             long generation = chatGeneration;
             draft.setText("");
@@ -2547,7 +2549,7 @@ public final class OrbitAssistantView {
             if (!files.isEmpty()) put(payload, "files", new JSONArray(files));
             request("chat.steer", payload, answer -> {
                 if (!id.equals(pendingChatId)) return;
-                toast("Instrução enviada para a Órbita!");
+                toast(localized(R.string.instruction_sent_to_orbita));
             }, error -> {
                 fileDraft.addAll(files);
                 messages.remove(steered);
@@ -2606,7 +2608,7 @@ public final class OrbitAssistantView {
             if (execution.getParent() instanceof ViewGroup) ((ViewGroup) execution.getParent()).removeView(execution);
             feed.removeAllViews();
             if (messages.isEmpty()) {
-                if (loadingChat) dayMarker("Carregando conversa…");
+                if (loadingChat) dayMarker(localized(R.string.loading_conversation));
 
             } else {
                 String previous = "";
@@ -2629,13 +2631,13 @@ public final class OrbitAssistantView {
                 ui.add(feed, error, MATCH, WRAP);
                 if (retryChat != null) {
                     ui.gap(feed, 6);
-                    ui.add(feed, ui.button("Tentar novamente", () -> {
+                    ui.add(feed, ui.button(localized(R.string.try_again), () -> {
                         if (!sending && retryChat != null) retryChat.run();
                     }), MATCH, 42);
                 }
                 if (retryChat == null && !sending && !activeSession.isEmpty() && messages.isEmpty()) {
                     ui.gap(feed, 5);
-                    ui.add(feed, ui.button("Tentar novamente", () -> readHistory(true)), MATCH, 42);
+                    ui.add(feed, ui.button(localized(R.string.try_again), () -> readHistory(true)), MATCH, 42);
                 }
             }
             rebuildAttachments(null);
@@ -2685,7 +2687,7 @@ public final class OrbitAssistantView {
                     photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
                     photo.setBackground(ui.background(SURFACE, 10, BORDER));
                     photo.setClipToOutline(true);
-                    photo.setContentDescription("Ampliar imagem " + (column + 1));
+                    photo.setContentDescription(localized(R.string.enlarge_image) + (column + 1));
                     final String id;
                     if (local) {
                         OrbitAssistantImages.Item item = message.localImages.get(column);
@@ -2725,7 +2727,7 @@ public final class OrbitAssistantView {
                 }
                 if (ids.length() > 0) {
                     String session = devMode ? activeSession : "";
-                    TextView marker = ui.pill(saved ? "Memória atualizada" : "Memória consultada", "memory", false,
+                    TextView marker = ui.pill(saved ? localized(R.string.upgraded_memory) : localized(R.string.memory_consulted), "memory", false,
                             () -> memory.open(session, "Órbita Memory", ids));
                     ui.add(row, marker, WRAP, 28);
                     if (pulseMemory == message || animatedMessage == message)
@@ -2736,7 +2738,7 @@ public final class OrbitAssistantView {
                 LinearLayout action = ui.row();
                 ImageView marker = ui.icon("undo", 14, TEXT);
                 ui.add(action, marker, 22, 27);
-                TextView label = ui.text("Desfazer rodada", 11, TEXT);
+                TextView label = ui.text(localized(R.string.undo_round), 11, TEXT);
                 ui.add(action, label, WRAP, 27);
                 ui.padding(action, 5, 0);
                 ui.materialAction(action, 8, () -> undo(message, action, marker));
@@ -2759,7 +2761,7 @@ public final class OrbitAssistantView {
                 ui.gap(header, 9);
                 LinearLayout name = ui.column();
                 ui.add(name, ui.title("Órbita", 13), MATCH, WRAP);
-                ui.add(name, ui.text(devMode ? "Agente · Desenvolvimento" : "Assistente pessoal", 10, MUTED), MATCH, WRAP);
+                ui.add(name, ui.text(devMode ? localized(R.string.ui_agent_development) : localized(R.string.ui_personal_assistant), 10, MUTED), MATCH, WRAP);
                 ui.flex(header, name);
                 if (prefs.getBoolean("chatTimestamps", true)) ui.add(header, clock(message, false), WRAP, WRAP);
                 ui.add(row, header, MATCH, 33);
@@ -2793,23 +2795,23 @@ public final class OrbitAssistantView {
                 LinearLayout details = ui.row();
                 if (prefs.getBoolean("chatTimestamps", true))
                     ui.add(details, clock(message, !message.id.isEmpty()), WRAP, WRAP);
-                if (!message.id.isEmpty()) ui.add(details, ui.iconButton("dots_h", "Opções da mensagem enviada", 14,
+                if (!message.id.isEmpty()) ui.add(details, ui.iconButton("dots_h", localized(R.string.sent_message_options), 14,
                         () -> messageMenu(message)), 29, 27);
                 ui.add(row, details, WRAP, WRAP);
             }
             if (message != pendingResponse && !message.text.isEmpty()) {
                 if (!message.mine) {
                     LinearLayout actions = ui.row();
-                    ui.add(actions, ui.iconButton("speaker", "Ouvir", 16, () -> host.play(message.text)), 34, 30);
-                    ui.add(actions, ui.iconButton("copy", "Copiar", 15, () -> copyText("Resposta da Órbita", message.text)), 34, 30);
+                    ui.add(actions, ui.iconButton("speaker", localized(R.string.ui_listen), 16, () -> host.play(message.text)), 34, 30);
+                    ui.add(actions, ui.iconButton("copy", localized(R.string.copy), 15, () -> copyText(localized(R.string.response_from_orbita), message.text)), 34, 30);
                     if (original(message) != null) {
                         ImageView regenerate = ui.icon("regenerate", 15, TEXT);
-                        regenerate.setContentDescription("Regenerar resposta");
+                        regenerate.setContentDescription(localized(R.string.regenerate_response));
                         ui.clickable(regenerate, 0, 12, 0, () -> regenerate(message, regenerate));
                         ui.tactile(regenerate);
                         ui.add(actions, regenerate, 34, 30);
                     }
-                    ui.add(actions, ui.iconButton("dots_h", "Opções da mensagem", 15, () -> messageMenu(message)), 34, 30);
+                    ui.add(actions, ui.iconButton("dots_h", localized(R.string.message_options), 15, () -> messageMenu(message)), 34, 30);
                     if (pinned().contains(message.id)) ui.add(actions, ui.icon("star", 12, MUTED), 20, 30);
                     ui.add(row, actions, MATCH, 30);
                     messageExtras(row, message);
@@ -2853,7 +2855,7 @@ public final class OrbitAssistantView {
             if (queries != null && queries.length() > 0) {
                 ArrayList<String> terms = new ArrayList<>();
                 for (int i = 0; i < queries.length(); i++) terms.add(queries.optString(i));
-                TextView termsLabel = ui.text("Consultas · " + android.text.TextUtils.join(" · ", terms), 10, MUTED);
+                TextView termsLabel = ui.text(localized(R.string.ui_queries) + android.text.TextUtils.join(" · ", terms), 10, MUTED);
                 termsLabel.setMaxLines(3);
                 termsLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 ui.padding(termsLabel, 6, 3);
@@ -2864,7 +2866,7 @@ public final class OrbitAssistantView {
             ui.add(details, shelf, MATCH, WRAP);
             ImageView arrow = ui.icon("down", 12, MUTED);
             LinearLayout toggle = ui.row();
-            ui.add(toggle, ui.title("Fontes · " + sources.length(), 11), WRAP, WRAP);
+            ui.add(toggle, ui.title(localized(R.string.ui_sources) + sources.length(), 11), WRAP, WRAP);
             ui.add(toggle, arrow, 23, 24);
             ui.padding(toggle, 8, 0);
             details.setVisibility(expandedSources.contains(message.id) ? View.VISIBLE : View.GONE);
@@ -2920,7 +2922,7 @@ public final class OrbitAssistantView {
             try {
                 activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, url));
             } catch (android.content.ActivityNotFoundException error) {
-                toast("Nenhum navegador disponível.");
+                toast(localized(R.string.no_browser_available));
             }
         }
 
@@ -3038,16 +3040,16 @@ public final class OrbitAssistantView {
             ui.gap(bubble, 6);
             bubble.addView(card, new LinearLayout.LayoutParams(width, WRAP));
             LinearLayout header = ui.row();
-            TextView tag = ui.title(language.isEmpty() ? "Código" : language, 11);
+            TextView tag = ui.title(language.isEmpty() ? localized(R.string.code) : language, 11);
             tag.setSingleLine();
             tag.setTextColor(MUTED);
             tag.setTypeface(Typeface.MONOSPACE);
             tag.setEllipsize(TextUtils.TruncateAt.END);
             ui.flex(header, tag);
-            ui.add(header, ui.iconButton("copy", "Copiar código", 15, () -> copyText("Código", code)), 38, 37);
+            ui.add(header, ui.iconButton("copy", localized(R.string.copy_code), 15, () -> copyText(localized(R.string.code), code)), 38, 37);
             if (devMode && code.length() <= 32000 && java.util.Arrays.asList("python", "python3", "py", "bash", "sh",
                     "shell", "zsh", "terminal", "console").contains(language)) {
-                ui.add(header, ui.button("Rodar", () -> runCode(language, code)), WRAP, WRAP);
+                ui.add(header, ui.button(localized(R.string.ui_run_2), () -> runCode(language, code)), WRAP, WRAP);
             }
             ui.add(card, header, MATCH, WRAP);
             HorizontalScrollView codeScroll = new HorizontalScrollView(activity);
@@ -3068,8 +3070,8 @@ public final class OrbitAssistantView {
             addChatIdentity(input);
             long generation = chatGeneration;
             String folder = focusPath;
-            ui.confirm("Rodar no Termux", folder.isEmpty() ? "Use o diretório de trabalho desta conversa."
-                    : "Pasta de trabalho: ~/" + folder, "Rodar", () -> {
+            ui.confirm(localized(R.string.ui_run_in_termux), folder.isEmpty() ? localized(R.string.use_the_working_directory_from_this_conversation)
+                    : localized(R.string.working_folder) + folder, localized(R.string.ui_run_2), () -> {
                 if (generation != chatGeneration || focusChanging || !folder.equals(focusPath)) return;
                 request("chat.code.run", input, result -> {
                     JSONObject process = object(result, "process");
@@ -3143,7 +3145,7 @@ public final class OrbitAssistantView {
     void presentApproval(String kind, JSONObject job, Consumer<JSONObject> next) {
         String id = job.optString("id");
         if (job.optString("state").equals("unknown")) {
-            ui.confirm("Execução incerta", "Encerrar acompanhamento sem repetir o pedido?", "Encerrar",
+            ui.confirm(localized(R.string.uncertain_execution), localized(R.string.end_follow_up_without_repeating_the_order), localized(R.string.ui_end_2),
                     () -> request(kind + ".cancel", json("id", id), next));
             return;
         }
@@ -3159,22 +3161,22 @@ public final class OrbitAssistantView {
                     JSONObject item = controls.optJSONObject(i);
                     if (item == null) continue;
                     options.add(item);
-                    labels.add(item.optString("title", "Decisão " + (i + 1)));
+                    labels.add(item.optString("title", localized(R.string.decision) + (i + 1)));
                 }
-                if (options.isEmpty()) toast("A ponte ainda não informou os detalhes da decisão.");
-                else ui.choose("Decisões pendentes", labels.toArray(new String[0]),
+                if (options.isEmpty()) toast(localized(R.string.the_bridge_has_not_yet_provided_details));
+                else ui.choose(localized(R.string.pending_decisions), labels.toArray(new String[0]),
                         i -> presentControl(kind, id, options.get(i), next));
             }
         } else if (payload instanceof JSONObject) {
             presentControl(kind, id, (JSONObject) payload, next);
         } else {
-            toast("A ponte ainda não informou os detalhes da decisão.");
+            toast(localized(R.string.the_bridge_has_not_yet_provided_details));
         }
     }
 
     private void showCheckpoints() {
         if (activeSession.isEmpty()) {
-            toast("Abra uma conversa com alterações.");
+            toast(localized(R.string.open_a_conversation_with_changes));
             return;
         }
         String session = activeSession;
@@ -3188,25 +3190,25 @@ public final class OrbitAssistantView {
                 JSONArray paths = item.optJSONArray("paths");
                 int count = paths == null ? 0 : paths.length();
                 points.add(item);
-                labels.add(ui.ago(item.optLong("created_at")) + " · " + count + " arquivo(s)"
+                labels.add(ui.ago(item.optLong("created_at")) + " · " + count + localized(R.string.file_s)
                         + (count == 0 ? "" : "\n" + paths.optString(0)));
             }
             if (points.isEmpty()) {
-                toast("Nenhum ponto de restauração nesta conversa.");
+                toast(localized(R.string.no_restore_points_in_this_conversation));
                 return;
             }
-            ui.choose("Pontos da conversa", labels.toArray(new String[0]), index -> {
+            ui.choose(localized(R.string.conversation_points), labels.toArray(new String[0]), index -> {
                 if (!activeSession.equals(session)) return;
                 JSONObject input = json("session_id", session, "checkpoint_id", points.get(index).optString("id"));
                 request("chat.restore.preview", input, review -> {
                     if (!activeSession.equals(session)) return;
                     OrbitAssistantSheet.Builder sheet = new OrbitAssistantSheet.Builder(ui)
-                            .setTitle("Restaurar arquivos")
-                            .setMessage("Voltar os arquivos para antes do ponto escolhido? O histórico da conversa será preservado.")
-                            .setNegativeButton("Cancelar", null)
-                            .setPositiveButton("Restaurar", (dialog, which) -> request("chat.restore.apply",
+                            .setTitle(localized(R.string.restore_files))
+                            .setMessage(localized(R.string.return_the_files_to_before_the_chosen))
+                            .setNegativeButton(localized(R.string.cancel), null)
+                            .setPositiveButton(localized(R.string.ui_restore), (dialog, which) -> request("chat.restore.apply",
                                     put(input, "review", review.optString("review")),
-                                    restored -> toast("Arquivos restaurados.")));
+                                    restored -> toast(localized(R.string.files_restored))));
                     addDiff(sheet, review.optString("diff"));
                     sheet.show();
                 });
@@ -3235,13 +3237,13 @@ public final class OrbitAssistantView {
         String type = control.optString("type", control.optString("kind"));
         String subagent = control.optString("subagent");
         if (!question.isEmpty() || type.contains("clarif")) {
-            ui.ask(subagent.isEmpty() ? "Pergunta da Órbita" : subagent, question.isEmpty() ? "Sua resposta" : question, "", true,
+            ui.ask(subagent.isEmpty() ? localized(R.string.question_from_orbita) : subagent, question.isEmpty() ? localized(R.string.your_answer) : question, "", true,
                     answer -> request(kind + ".approve", put(input, "answer", answer), next));
             return;
         }
         JSONArray steps = control.optJSONArray("steps");
         StringBuilder description = new StringBuilder(control.optString("description",
-                control.optString("command", control.optString("prompt", "Permitir esta ação uma vez?"))));
+                control.optString("command", control.optString("prompt", localized(R.string.allow_this_action_once)))));
         if (steps != null) for (int i = 0; i < steps.length(); i++) {
             JSONObject step = steps.optJSONObject(i);
             if (step != null) {
@@ -3255,12 +3257,12 @@ public final class OrbitAssistantView {
             }
         }
         OrbitAssistantSheet.Builder sheet = new OrbitAssistantSheet.Builder(ui)
-                .setTitle(subagent.isEmpty() ? "Autorizar ação da Órbita" : "Autorizar · " + subagent)
-                .setMessage(description).setNeutralButton("Agora não", null);
+                .setTitle(subagent.isEmpty() ? localized(R.string.authorize_orbita_action) : localized(R.string.ui_approve_2) + subagent)
+                .setMessage(description).setNeutralButton(localized(R.string.not_now), null);
         addDiff(sheet, control.optString("diff"));
         sheet
-                .setNegativeButton("Recusar", (dialog, which) -> request(kind + ".reject", input, next))
-                .setPositiveButton("Autorizar", (dialog, which) -> request(kind + ".approve", input, next)).show();
+                .setNegativeButton(localized(R.string.ui_decline), (dialog, which) -> request(kind + ".reject", input, next))
+                .setPositiveButton(localized(R.string.ui_approve_3), (dialog, which) -> request(kind + ".approve", input, next)).show();
     }
 
     private static class Message {

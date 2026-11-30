@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
@@ -138,9 +140,9 @@ final class OrbitContextSheet {
         scroll.addView(content);
 
         sheet = new OrbitAssistantSheet.Builder(ui)
-                .setTitle("Contexto e Tokens")
+                .setTitle(localized(R.string.context_and_tokens))
                 .setView(scroll)
-                .setNegativeButton("Fechar", null)
+                .setNegativeButton(localized(R.string.close), null)
                 .show();
 
         render();
@@ -168,7 +170,7 @@ final class OrbitContextSheet {
 
         JSONObject data = usage == null ? new JSONObject() : usage;
         String model = data.optString("model", "");
-        if (model.isEmpty()) model = fallbackModel.isEmpty() ? "Modelo ativo" : fallbackModel;
+        if (model.isEmpty()) model = fallbackModel.isEmpty() ? localized(R.string.active_model) : fallbackModel;
         if (model.contains("/")) model = model.substring(model.lastIndexOf('/') + 1);
         boolean estimated = data.optBoolean("estimated", false);
         long ctxTokens = Math.max(0, data.optLong("context_tokens", 0));
@@ -184,7 +186,7 @@ final class OrbitContextSheet {
         ui.add(badges, modelBadge, WRAP, WRAP);
         ui.gap(badges, 6);
 
-        String precisionLabel = ctxTokens == 0 ? "Sem turnos" : (estimated ? "Estimada (~)" : "Exata (API)");
+        String precisionLabel = ctxTokens == 0 ? localized(R.string.no_shifts) : (estimated ? localized(R.string.ui_estimated) : localized(R.string.ui_reported_api));
         TextView precisionBadge = ui.text(precisionLabel, 11, estimated ? AMBER_TEXT : MUTED);
         ui.padding(precisionBadge, 9, 4);
         precisionBadge.setBackground(ui.background(estimated ? AMBER_BG : SURFACE, 8, estimated ? AMBER_BORDER : BORDER));
@@ -200,7 +202,7 @@ final class OrbitContextSheet {
         windowTop.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout windowTitleRow = ui.row();
         windowTitleRow.setGravity(Gravity.CENTER_VERTICAL);
-        ui.add(windowTitleRow, ui.title("Janela de contexto", 13), WRAP, WRAP);
+        ui.add(windowTitleRow, ui.title(localized(R.string.context_window), 13), WRAP, WRAP);
         if (!sourceLabel.isEmpty()) {
             ui.gap(windowTitleRow, 6);
             boolean isManual = "manual".equals(limitSource);
@@ -215,7 +217,7 @@ final class OrbitContextSheet {
         pctLabel.setTextColor(pctColor);
         ui.add(windowTop, pctLabel, WRAP, WRAP);
         ui.gap(windowTop, 8);
-        TextView adjustBtn = ui.text(editingLimit ? "Fechar" : "Ajustar", 11, ACCENT);
+        TextView adjustBtn = ui.text(editingLimit ? localized(R.string.close) : localized(R.string.ui_adjust), 11, ACCENT);
         ui.padding(adjustBtn, 8, 3);
         ui.clickable(adjustBtn, ITEM, 7, BORDER, () -> {
             editingLimit = !editingLimit;
@@ -255,10 +257,10 @@ final class OrbitContextSheet {
             long outLimit = modelMeta.optLong("output_limit", 0);
             double sessCost = modelMeta.optDouble("session_cost_usd", -1);
             StringBuilder metaLine = new StringBuilder();
-            if (outLimit > 0) metaLine.append("Máx. saída: ").append(formatCompactTokens(outLimit));
+            if (outLimit > 0) metaLine.append(localized(R.string.max_output)).append(formatCompactTokens(outLimit));
             if (sessCost > 0.0) {
                 if (metaLine.length() > 0) metaLine.append(" · ");
-                metaLine.append(String.format(Locale.US, "Custo est.: $%.4f", sessCost));
+                metaLine.append(String.format(Locale.US, localized(R.string.estimated_cost_4f), sessCost));
             }
             if (metaLine.length() > 0) {
                 ui.gap(windowCard, 4);
@@ -269,10 +271,10 @@ final class OrbitContextSheet {
         }
         if (editingLimit) {
             ui.gap(windowCard, 10);
-            ui.add(windowCard, ui.text("Limite manual para este modelo (ex: 256k, 1M, 200000)", 11, MUTED), MATCH, WRAP);
+            ui.add(windowCard, ui.text(localized(R.string.manual_limit_for_this_model_ex_256k), 11, MUTED), MATCH, WRAP);
             ui.gap(windowCard, 4);
             String prefill = "manual".equals(limitSource) ? Long.toString(ctxLimit) : "";
-            limitInput = ui.field("Automático (vazio = detectar)", prefill, false);
+            limitInput = ui.field(localized(R.string.automatic_empty_detect), prefill, false);
             ui.add(windowCard, limitInput, MATCH, WRAP);
             if (!limitError.isEmpty()) {
                 ui.gap(windowCard, 6);
@@ -284,16 +286,16 @@ final class OrbitContextSheet {
                 savingRow.setGravity(Gravity.CENTER_VERTICAL);
                 ui.add(savingRow, new OrbitDotsView(ui.activity), WRAP, WRAP);
                 ui.gap(savingRow, 8);
-                ui.add(savingRow, ui.text("Salvando limite…", 12, MUTED), WRAP, WRAP);
+                ui.add(savingRow, ui.text(localized(R.string.saving_limit), 12, MUTED), WRAP, WRAP);
                 ui.add(windowCard, savingRow, MATCH, WRAP);
             } else {
                 LinearLayout limitActions = ui.row();
-                ui.flex(limitActions, ui.pill("Salvar limite", "check", true, () -> {
+                ui.flex(limitActions, ui.pill(localized(R.string.save_limit), "check", true, () -> {
                     String raw = limitInput == null ? "" : limitInput.getText().toString().trim();
                     saveContextLimit(raw, data);
                 }));
                 ui.gap(limitActions, 8);
-                ui.add(limitActions, ui.pill("Automático", "refresh", false, () -> saveContextLimit("", data)), WRAP, 36);
+                ui.add(limitActions, ui.pill(localized(R.string.automatic), "refresh", false, () -> saveContextLimit("", data)), WRAP, 36);
                 ui.add(windowCard, limitActions, MATCH, WRAP);
             }
         }
@@ -304,15 +306,15 @@ final class OrbitContextSheet {
         JSONObject lastTurn = data.optJSONObject("last_turn");
         if (lastTurn == null) lastTurn = new JSONObject();
         LinearLayout lastCard = ui.boxed(12);
-        ui.add(lastCard, ui.title("Último turno", 13), MATCH, WRAP);
+        ui.add(lastCard, ui.title(localized(R.string.last_turn), 13), MATCH, WRAP);
         ui.gap(lastCard, 6);
-        addMetricRow(lastCard, "Entrada (Input)", lastTurn.optLong("input", 0), estimated);
-        addMetricRow(lastCard, "Saída (Output)", lastTurn.optLong("output", 0), estimated);
+        addMetricRow(lastCard, localized(R.string.input), lastTurn.optLong("input", 0), estimated);
+        addMetricRow(lastCard, localized(R.string.output), lastTurn.optLong("output", 0), estimated);
         long lastThinking = lastTurn.optLong("thinking", 0);
-        if (lastThinking > 0) addMetricRow(lastCard, "Raciocínio (Thinking)", lastThinking, false);
+        if (lastThinking > 0) addMetricRow(lastCard, localized(R.string.reasoning_2), lastThinking, false);
         long lastCached = lastTurn.optLong("cached", 0);
-        if (lastCached > 0) addMetricRow(lastCard, "Cache (Prompt Cache)", lastCached, false);
-        addMetricRow(lastCard, "Total do turno", lastTurn.optLong("total", 0), estimated);
+        if (lastCached > 0) addMetricRow(lastCard, localized(R.string.ui_prompt_cache), lastCached, false);
+        addMetricRow(lastCard, localized(R.string.shift_total), lastTurn.optLong("total", 0), estimated);
         ui.add(content, lastCard, MATCH, WRAP);
         ui.gap(content, 10);
 
@@ -321,19 +323,19 @@ final class OrbitContextSheet {
         if (session == null) session = new JSONObject();
         LinearLayout sessionCard = ui.boxed(12);
         LinearLayout sessionHead = ui.row();
-        ui.flex(sessionHead, ui.title("Total da sessão", 13));
+        ui.flex(sessionHead, ui.title(localized(R.string.session_total), 13));
         long turns = session.optLong("turns", 0);
         TextView turnsBadge = ui.text(turns == 1 ? "1 turno" : turns + " turnos", 11, MUTED);
         ui.add(sessionHead, turnsBadge, WRAP, WRAP);
         ui.add(sessionCard, sessionHead, MATCH, WRAP);
         ui.gap(sessionCard, 6);
-        addMetricRow(sessionCard, "Entrada acumulada", session.optLong("total_input", 0), false);
-        addMetricRow(sessionCard, "Saída acumulada", session.optLong("total_output", 0), false);
+        addMetricRow(sessionCard, localized(R.string.accumulated_entry), session.optLong("total_input", 0), false);
+        addMetricRow(sessionCard, localized(R.string.accumulated_output), session.optLong("total_output", 0), false);
         long totalThinking = session.optLong("total_thinking", 0);
-        if (totalThinking > 0) addMetricRow(sessionCard, "Raciocínio acumulado", totalThinking, false);
+        if (totalThinking > 0) addMetricRow(sessionCard, localized(R.string.accumulated_reasoning), totalThinking, false);
         long totalCached = session.optLong("total_cached", 0);
-        if (totalCached > 0) addMetricRow(sessionCard, "Cache acumulado", totalCached, false);
-        addMetricRow(sessionCard, "Total acumulado", session.optLong("total_tokens", 0), false);
+        if (totalCached > 0) addMetricRow(sessionCard, localized(R.string.ui_total_cached), totalCached, false);
+        addMetricRow(sessionCard, localized(R.string.ui_running_total), session.optLong("total_tokens", 0), false);
         ui.add(content, sessionCard, MATCH, WRAP);
         ui.gap(content, 12);
 
@@ -365,14 +367,14 @@ final class OrbitContextSheet {
             ui.add(loading, new OrbitDotsView(ui.activity), WRAP, WRAP);
             ui.gap(loading, 10);
             ShimmerLabel label = new ShimmerLabel(ui.activity);
-            label.setText("Compactando contexto…");
+            label.setText(localized(R.string.compressing_context));
             ui.add(loading, label, WRAP, WRAP);
             ui.add(content, loading, MATCH, WRAP);
         } else {
             boolean canCompact = !sessionId.isEmpty() && !busy;
-            TextView compactBtn = ui.pill("Compactar contexto", "layers", canCompact, () -> {
+            TextView compactBtn = ui.pill(localized(R.string.compress_context), "layers", canCompact, () -> {
                 if (!canCompact) {
-                    onToast.accept(busy ? "Aguarde a resposta atual terminar." : "Envie uma mensagem antes de compactar.");
+                    onToast.accept(busy ? localized(R.string.wait_for_the_current_response_to_finish) : localized(R.string.send_a_message_before_zipping));
                     return;
                 }
                 triggerCompact();
@@ -410,7 +412,7 @@ final class OrbitContextSheet {
             compacting = false;
             long before = result.optLong("before_tokens", 0);
             long after = result.optLong("after_tokens", 0);
-            compactFeedback = "Contexto compactado: " + formatCompactTokens(before) + " → " + formatCompactTokens(after) + " tokens";
+            compactFeedback = localized(R.string.compressed_context) + formatCompactTokens(before) + " → " + formatCompactTokens(after) + " tokens";
             JSONObject updated = result.optJSONObject("usage");
             if (updated != null) {
                 usage = updated;
@@ -421,7 +423,7 @@ final class OrbitContextSheet {
         }, error -> {
             if (sheet == null || !sheet.isShowing()) return;
             compacting = false;
-            compactError = error == null || error.trim().isEmpty() ? "Não foi possível compactar o contexto." : error;
+            compactError = error == null || error.trim().isEmpty() ? localized(R.string.unable_to_compress_context) : error;
             render();
         });
     }
@@ -431,10 +433,10 @@ final class OrbitContextSheet {
         switch (source) {
             case "manual": return "Manual";
             case "api": return "API";
-            case "provider": return "Provedor";
+            case "provider": return localized(R.string.provider);
             case "models_dev": return "models.dev";
-            case "known": return "Modelo";
-            case "default": return "Padrão";
+            case "known": return localized(R.string.model_2);
+            case "default": return localized(R.string.action_default);
             default: return "";
         }
     }
@@ -470,7 +472,7 @@ final class OrbitContextSheet {
         }, error -> {
             if (sheet == null || !sheet.isShowing()) return;
             savingLimit = false;
-            limitError = error == null || error.trim().isEmpty() ? "Não foi possível salvar o limite." : error;
+            limitError = error == null || error.trim().isEmpty() ? localized(R.string.unable_to_save_limit) : error;
             render();
         });
     }

@@ -110,7 +110,7 @@ class AgentControlsTest(unittest.TestCase):
 
         def conflict(history, tools):
             output = json.loads(history[-1]["output"])
-            self.assertIn("mudou", output["error"])
+            self.assertIn("changed", output["error"])
             return final("O arquivo mudou. Abra a versão atual para revisar.")
 
         fixture, job = self.fixture([

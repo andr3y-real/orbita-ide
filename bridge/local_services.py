@@ -20,7 +20,7 @@ def secret_file(path, fallback=None):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if fallback is not None:
         if not re.fullmatch(r"[A-Za-z0-9_.~-]{32,160}", fallback):
-            raise ValueError("A chave local deve ter pelo menos 32 caracteres seguros.")
+            raise ValueError("The local key must be at least 32 secure characters.")
         return fallback
     try:
         handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -33,7 +33,7 @@ def secret_file(path, fallback=None):
     with os.fdopen(descriptor, "r", encoding="ascii") as stream:
         value = stream.read(200).strip()
     if not re.fullmatch(r"[A-Za-z0-9_.~-]{32,160}", value):
-        raise ValueError("Arquivo de credencial local inválido.")
+        raise ValueError("Invalid local credential file.")
     os.chmod(path, 0o600)
     return value
 
@@ -66,7 +66,7 @@ def generate_voice(text, destination):
     configured = os.environ.get("ORBITA_VOICE_SCRIPT")
     voice_script = Path(configured).expanduser() if configured else None
     if voice_script is None or not voice_script.is_file():
-        raise FileNotFoundError("O sintetizador de voz local está indisponível. Configure ORBITA_VOICE_SCRIPT.")
+        raise FileNotFoundError("The local speech synthesizer is unavailable. Configure ORBITA_VOICE_SCRIPT.")
     destination.parent.mkdir(mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix="voz-") as temp:
         directory = Path(temp)
@@ -80,8 +80,8 @@ def generate_voice(text, destination):
                 timeout=120, check=True,
             )
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-            raise BridgeError(502, "voice_failed", "O sintetizador de voz não conseguiu gerar o áudio.") from error
+            raise BridgeError(502, "voice_failed", "The speech synthesizer was unable to generate audio.") from error
         if not audio.is_file() or not 0 < audio.stat().st_size <= (12 * 1024 * 1024):
-            raise BridgeError(502, "voice_invalid", "O sintetizador de voz retornou áudio inválido.")
+            raise BridgeError(502, "voice_invalid", "The speech synthesizer returned invalid audio.")
         os.chmod(audio, 0o600)
         os.replace(audio, destination)

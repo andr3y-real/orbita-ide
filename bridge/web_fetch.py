@@ -55,22 +55,22 @@ class _TextExtractor(HTMLParser):
 def _validate_public_url(raw_url):
     parsed = urlparse(str(raw_url or "").strip())
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError("Informe uma URL http:// ou https:// válida.")
+        raise ValueError("Enter a valid http:// or https:// URL.")
     host = parsed.hostname.strip().lower()
     if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
-        raise ValueError("Endereços locais ou privados não são permitidos no web_fetch.")
+        raise ValueError("Local or private addresses are not allowed in web_fetch.")
     try:
         infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
-        raise ValueError(f"Não foi possível resolver o host {host}: {exc}") from exc
+        raise ValueError(f"Unable to resolve host {host}: {exc}") from exc
     if not infos:
-        raise ValueError(f"Host sem endereço resolvível: {host}")
+        raise ValueError(f"Host without resolvable address: {host}")
     for info in infos:
         addr_text = info[4][0].split("%")[0]
         ip = ipaddress.ip_address(addr_text)
         if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast
                 or ip.is_reserved or ip.is_unspecified):
-            raise ValueError(f"Endereço privado ou restrito bloqueado: {addr_text}")
+            raise ValueError(f"Private or restricted address blocked: {addr_text}")
     return parsed.geturl()
 
 
@@ -106,7 +106,7 @@ def web_fetch(url, *, offset=0, timeout=20):
             charset = response.headers.get_content_charset() or "utf-8"
             raw = response.read(MAX_FETCH_BYTES + 1)
     except (HTTPError, URLError, TimeoutError, OSError) as exc:
-        raise ValueError(f"Falha ao acessar a URL: {exc}") from exc
+        raise ValueError(f"Failed to access URL: {exc}") from exc
     if len(raw) > MAX_FETCH_BYTES:
         raw = raw[:MAX_FETCH_BYTES]
     text = raw.decode(charset, errors="replace")

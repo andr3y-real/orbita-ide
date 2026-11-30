@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
@@ -41,13 +43,13 @@ final class OrbitBridgeRecovery {
             Bundle result = intent.getBundleExtra("result");
             if (result == null) return;
             String error = result.getString("errmsg", "");
-            String reason = "O comando de recuperação terminou antes de a ponte responder.";
+            String reason = localized(R.string.the_recovery_command_ended_before_the_bridge);
             boolean needsActivation = error.contains("allow-external-apps");
             if (needsActivation) {
-                reason = "O Termux ainda precisa autorizar comandos de outros apps. "
-                        + "Toque em Ativar automático e cole o comando no Termux uma vez.";
+                reason = localized(R.string.termux_still_needs_to_authorize_commands_from)
+                        + localized(R.string.tap_auto_enable_and_paste_the_command);
             } else if (result.getInt("err", -1) != -1 || result.getInt("exitCode", 0) != 0) {
-                reason = "O Termux não conseguiu executar o comando de recuperação.";
+                reason = localized(R.string.termux_was_unable_to_execute_the_recovery);
             }
             // A bridge started in parallel may already be online.
             restartFailure = reason;
@@ -127,7 +129,7 @@ final class OrbitBridgeRecovery {
                     prompted = false;
                     dismiss();
                     if (recovered) {
-                        activity.toast("Ponte online. Você já pode continuar.");
+                        activity.toast(localized(R.string.bridge_online_you_can_now_continue));
                     }
                     if (recovered || wasOffline) onRecovered.run();
                     break;
@@ -145,7 +147,7 @@ final class OrbitBridgeRecovery {
                             return;
                         }
                         clearRestart();
-                        fallback("A ponte ainda não respondeu. Você pode religá-la no Termux.");
+                        fallback(localized(R.string.the_bridge_still_hasn_t_responded_you));
                     } else if (!prompted && ++failedProbes >= 2) {
                         prompted = true;
                         askToRestart();
@@ -159,7 +161,7 @@ final class OrbitBridgeRecovery {
                     if (restartDeadline != 0) {
                         clearRestart();
                         dismiss();
-                        activity.toast("A ponte respondeu, mas a conexão salva precisa ser conferida.");
+                        activity.toast(localized(R.string.the_bridge_responded_but_the_saved_connection));
                     }
                     break;
             }
@@ -171,16 +173,16 @@ final class OrbitBridgeRecovery {
         dismiss();
         dialog = new OrbitAssistantSheet.Builder(ui)
                 .setOnboardingStyle(true)
-                .setTitle("A ponte caiu")
-                .setMessage("Quer religar a ponte no Termux para continuar na Órbita?")
-                .setNegativeButton("Agora não", null)
-                .setPositiveButton("Sim, religar", (d, which) -> askPermissionOrRestart())
+                .setTitle(localized(R.string.the_bridge_fell))
+                .setMessage(localized(R.string.do_you_want_to_reconnect_the_bridge))
+                .setNegativeButton(localized(R.string.not_now), null)
+                .setPositiveButton(localized(R.string.restart_bridge), (d, which) -> askPermissionOrRestart())
                 .show();
     }
 
     private void askPermissionOrRestart() {
         if (activity.getPackageManager().getLaunchIntentForPackage(TERMUX) == null) {
-            activity.toast("Termux não encontrado neste aparelho.");
+            activity.toast(localized(R.string.termux_not_found_on_this_device));
             return;
         }
         if (activity.checkSelfPermission(PERMISSION) != PackageManager.PERMISSION_GRANTED) {
@@ -195,7 +197,7 @@ final class OrbitBridgeRecovery {
             if (resumed) restart();
             else permissionGrantedOnResume = true;
         } else {
-            fallback("A permissão do Android ficou pendente. Você ainda pode religar a ponte pelo Termux.");
+            fallback(localized(R.string.android_permission_was_pending_you_can_still));
         }
     }
 
@@ -218,23 +220,23 @@ final class OrbitBridgeRecovery {
         try {
             if (activity.startService(command) == null) {
                 clearRestart();
-                fallback("O Android não encontrou o serviço de comandos do Termux.");
+                fallback(localized(R.string.android_could_not_find_termux_command_service));
                 return;
             }
         } catch (SecurityException | IllegalStateException error) {
             clearRestart();
-            fallback("O Android não liberou o comando automático no Termux.");
+            fallback(localized(R.string.android_did_not_release_the_automatic_command));
             return;
         }
 
         dismiss();
         dialog = new OrbitAssistantSheet.Builder(ui)
                 .setOnboardingStyle(true)
-                .setTitle("Religando a ponte…")
-                .setMessage("A Órbita vai continuar assim que a conexão for confirmada.")
+                .setTitle(localized(R.string.reconnecting_the_bridge))
+                .setMessage(localized(R.string.orbita_will_continue_once_the_connection_is))
                 .setView(new OrbitAssistantViewVisual.OrbitDotsView(activity))
-                .setNeutralButton("Abrir Termux", (d, which) -> openTermux(false))
-                .setNegativeButton("Fechar", null)
+                .setNeutralButton(localized(R.string.open_termux), (d, which) -> openTermux(false))
+                .setNegativeButton(localized(R.string.close), null)
                 .show();
         checkSoon();
     }
@@ -247,16 +249,16 @@ final class OrbitBridgeRecovery {
         dismiss();
         OrbitAssistantSheet.Builder sheet = new OrbitAssistantSheet.Builder(ui)
                 .setOnboardingStyle(true)
-                .setTitle(needsActivation ? "Ativar recuperação no Termux" : "Religar no Termux")
-                .setNegativeButton("Fechar", null);
+                .setTitle(needsActivation ? localized(R.string.enable_recovery_on_termux) : localized(R.string.reconnect_to_termux))
+                .setNegativeButton(localized(R.string.close), null);
         if (needsActivation) {
             sheet.setMessage(reason)
-                    .setPositiveButton("Ativar automático", (d, which) -> openTermux(true));
+                    .setPositiveButton(localized(R.string.enable_automatic_recovery), (d, which) -> openTermux(true));
         } else {
-            sheet.setMessage(reason + "\n\nAbra o Termux e cole o comando que a Órbita vai copiar. "
-                            + "A opção Ativar automático também habilita a integração de comandos no Termux.")
-                    .setNeutralButton("Ativar automático", (d, which) -> openTermux(true))
-                    .setPositiveButton("Abrir Termux", (d, which) -> openTermux(false));
+            sheet.setMessage(reason + localized(R.string.n_nopen_termux_and_paste_the_command)
+                            + localized(R.string.the_enable_automatic_option_also_enables_command))
+                    .setNeutralButton(localized(R.string.enable_automatic_recovery), (d, which) -> openTermux(true))
+                    .setPositiveButton(localized(R.string.open_termux), (d, which) -> openTermux(false));
         }
         dialog = sheet.show();
     }
@@ -264,18 +266,18 @@ final class OrbitBridgeRecovery {
     private void openTermux(boolean enable) {
         Intent launch = activity.getPackageManager().getLaunchIntentForPackage(TERMUX);
         if (launch == null) {
-            activity.toast("Termux não encontrado neste aparelho.");
+            activity.toast(localized(R.string.termux_not_found_on_this_device));
             return;
         }
         ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
-        clipboard.setPrimaryClip(ClipData.newPlainText("Religar ponte Órbita", COMMAND + (enable ? " --allow-app" : "")));
+        clipboard.setPrimaryClip(ClipData.newPlainText(localized(R.string.restart_orbita_bridge), COMMAND + (enable ? " --allow-app" : "")));
         try {
             activity.startActivity(launch);
             clearRestart();
             manualRecovery = true;
-            activity.toast("Comando copiado. Cole no Termux e volte à Órbita.");
+            activity.toast(localized(R.string.command_copied_paste_in_termux_and_return));
         } catch (SecurityException | android.content.ActivityNotFoundException error) {
-            activity.toast("O Android não conseguiu abrir o Termux.");
+            activity.toast(localized(R.string.android_was_unable_to_open_termux));
         }
     }
 

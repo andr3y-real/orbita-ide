@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.graphics.Color;
 import android.os.Handler;
 import android.os.Looper;
@@ -75,12 +77,12 @@ final class OrbitFolderPicker {
         ui.add(searchBox, ui.icon("search", 16, MUTED), 22, 22);
         ui.gap(searchBox, 8);
 
-        searchInput = ui.field("Pesquisar pasta…", "", false);
+        searchInput = ui.field(localized(R.string.search_folder), "", false);
         searchInput.setBackgroundColor(Color.TRANSPARENT);
         searchInput.setPadding(0, ui.dp(8), 0, ui.dp(8));
         ui.flex(searchBox, searchInput);
 
-        clearSearch = ui.iconButton("close", "Limpar pesquisa", 15, () -> {
+        clearSearch = ui.iconButton("close", localized(R.string.clear_search), 15, () -> {
             searchInput.setText("");
             searchInput.requestFocus();
         });
@@ -113,9 +115,9 @@ final class OrbitFolderPicker {
         root.addView(scroll, scrollParams);
 
         sheet = new OrbitAssistantSheet.Builder(ui)
-                .setTitle("Pasta da conversa")
+                .setTitle(localized(R.string.conversation_folder_2))
                 .setView(root)
-                .setPositiveButton("Fechar", null)
+                .setPositiveButton(localized(R.string.close), null)
                 .show();
 
         searchInput.addTextChangedListener(new TextWatcher() {
@@ -174,12 +176,12 @@ final class OrbitFolderPicker {
         if (!currentPath.isEmpty()) {
             int slash = currentPath.lastIndexOf('/');
             String parent = slash >= 0 ? currentPath.substring(0, slash) : "";
-            ui.add(actionBar, ui.pill("Voltar", "back", false, () -> navigateTo(parent)), WRAP, 36);
+            ui.add(actionBar, ui.pill(localized(R.string.back), "back", false, () -> navigateTo(parent)), WRAP, 36);
             ui.gap(actionBar, 6);
-            ui.add(actionBar, ui.pill("Usar esta pasta", "check", true, () -> onSelect.accept(sheet, currentPath)), WRAP, 36);
+            ui.add(actionBar, ui.pill(localized(R.string.use_this_folder), "check", true, () -> onSelect.accept(sheet, currentPath)), WRAP, 36);
             ui.gap(actionBar, 6);
         }
-        ui.add(actionBar, ui.pill("Nova pasta", "folder_add", false, this::promptCreateFolder), WRAP, 36);
+        ui.add(actionBar, ui.pill(localized(R.string.new_folder), "folder_add", false, this::promptCreateFolder), WRAP, 36);
     }
 
     private void addCrumb(String label, String targetPath, boolean active) {
@@ -208,10 +210,10 @@ final class OrbitFolderPicker {
 
     private void promptCreateFolder() {
         String location = currentPath.isEmpty() ? "~/" : "~/" + currentPath;
-        ui.ask("Nova pasta", "Nome da pasta em " + location, "", false, rawName -> {
+        ui.ask(localized(R.string.new_folder), localized(R.string.folder_name_in) + location, "", false, rawName -> {
             String name = rawName == null ? "" : rawName.trim();
             if (name.isEmpty()) {
-                onToast.accept("Digite um nome para a pasta.");
+                onToast.accept(localized(R.string.enter_a_name_for_the_folder));
                 return;
             }
             JSONObject payload = new JSONObject();
@@ -222,7 +224,7 @@ final class OrbitFolderPicker {
             requester.request("chat.folder.create", payload, result -> {
                 if (sheet == null || !sheet.isShowing()) return;
                 String createdPath = result.optString("path");
-                onToast.accept("Pasta criada: ~/" + createdPath);
+                onToast.accept(localized(R.string.folder_created) + createdPath);
                 navigateTo(createdPath);
             }, onToast);
         });
@@ -256,7 +258,7 @@ final class OrbitFolderPicker {
     private void load(String path, String query) {
         if (sheet == null || !sheet.isShowing()) return;
         final int seq = ++requestSeq;
-        showLoading(query.isEmpty() ? "Abrindo ~/" + path + "…" : "Pesquisando \"" + query + "\"…");
+        showLoading(query.isEmpty() ? localized(R.string.ui_opening) + path + "…" : localized(R.string.ui_searching_2) + query + "\"…");
 
         JSONObject payload = new JSONObject();
         try {
@@ -270,23 +272,23 @@ final class OrbitFolderPicker {
             int animIndex = 0;
 
             if (path.isEmpty() && query.isEmpty() && !recentPaths.isEmpty()) {
-                TextView recHeader = ui.text("Recentes", 11, MUTED);
+                TextView recHeader = ui.text(localized(R.string.ui_recent), 11, MUTED);
                 ui.padding(recHeader, 2, 4);
                 ui.add(list, recHeader, MATCH, WRAP);
                 for (String recent : recentPaths) {
                     if (recent == null || recent.isEmpty()) continue;
                     LinearLayout row = ui.row();
-                    ui.flex(row, ui.tile("clock", "~/" + recent, "Toque para usar agora", "", ACCENT,
+                    ui.flex(row, ui.tile("clock", "~/" + recent, localized(R.string.tap_to_use_now), "", ACCENT,
                             () -> onSelect.accept(sheet, recent)));
                     ui.gap(row, 6);
-                    ImageView openBtn = ui.iconButton("folder", "Abrir ~/" + recent, 17, () -> navigateTo(recent));
+                    ImageView openBtn = ui.iconButton("folder", localized(R.string.open_2) + recent, 17, () -> navigateTo(recent));
                     openBtn.setBackground(ui.ripple(ITEM, 10, BORDER));
                     ui.add(row, openBtn, 44, 48);
                     ui.add(list, row, MATCH, WRAP);
                     ui.gap(list, 6);
                     ui.popIn(row, Math.min(animIndex++ * 24, 160));
                 }
-                TextView dirHeader = ui.text("Pastas", 11, MUTED);
+                TextView dirHeader = ui.text(localized(R.string.folders), 11, MUTED);
                 ui.padding(dirHeader, 2, 6);
                 ui.add(list, dirHeader, MATCH, WRAP);
             }
@@ -302,7 +304,7 @@ final class OrbitFolderPicker {
                 View row = folderRow("folder", name, detail,
                         () -> navigateTo(childPath),
                         () -> onSelect.accept(sheet, childPath),
-                        "Selecionar " + name);
+                        localized(R.string.select) + name);
                 ui.add(list, row, MATCH, WRAP);
                 ui.gap(list, 6);
                 ui.popIn(row, Math.min(animIndex++ * 22, 180));
@@ -314,15 +316,15 @@ final class OrbitFolderPicker {
                 ui.add(empty, ui.icon(query.isEmpty() ? "folder" : "search", 24, MUTED), 32, 32);
                 ui.gap(empty, 8);
                 TextView msg = ui.text(query.isEmpty()
-                        ? "Nenhuma subpasta aqui ainda."
-                        : "Nenhuma pasta encontrada para \"" + query + "\".", 13, MUTED);
+                        ? localized(R.string.no_subfolders_here_yet)
+                        : localized(R.string.no_folders_found_for) + query + "\".", 13, MUTED);
                 msg.setGravity(Gravity.CENTER);
                 ui.add(empty, msg, MATCH, WRAP);
                 ui.gap(empty, 10);
                 if (query.isEmpty()) {
-                    ui.add(empty, ui.pill("Criar pasta aqui", "folder_add", true, this::promptCreateFolder), WRAP, 36);
+                    ui.add(empty, ui.pill(localized(R.string.create_folder_here), "folder_add", true, this::promptCreateFolder), WRAP, 36);
                 } else {
-                    ui.add(empty, ui.pill("Limpar busca", "close", false, () -> searchInput.setText("")), WRAP, 36);
+                    ui.add(empty, ui.pill(localized(R.string.clear_search_2), "close", false, () -> searchInput.setText("")), WRAP, 36);
                 }
                 ui.add(list, empty, MATCH, WRAP);
                 ui.popIn(empty, 0);
@@ -335,7 +337,7 @@ final class OrbitFolderPicker {
             ui.add(errBox, ui.text(error, 13, MUTED), MATCH, WRAP);
             if (!path.isEmpty()) {
                 ui.gap(errBox, 10);
-                ui.add(errBox, ui.button("Abrir pasta pessoal", () -> navigateTo("")), MATCH, WRAP);
+                ui.add(errBox, ui.button(localized(R.string.open_personal_folder), () -> navigateTo("")), MATCH, WRAP);
             }
             ui.add(list, errBox, MATCH, WRAP);
             ui.popIn(errBox, 0);

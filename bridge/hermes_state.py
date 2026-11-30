@@ -41,12 +41,18 @@ def operation_policy(project, payload):
 
 
 def asks_for_web(text):
-    start = re.sub(r"^(?:por favor[, ]+|orbita[, ]+|órbita[, ]+|você pode |pode )+", "", text.lower().strip())
-    action = r"\b(?:pesquis(?:a|e|ar)|busc(?:a|ar)|busque|procur(?:a|e|ar)|consult(?:a|e|ar)|olh(?:a|e|ar)|veja)\b"
+    start = re.sub(
+        r"^(?:(?:please|por favor|orbita|órbita)[, ]+|(?:can you|could you|would you|você pode|pode) )+",
+        "", text.lower().strip(),
+    )
+    action = r"\b(?:search|look up|look|find|check|research|pesquis(?:a|e|ar)|busc(?:a|ar)|busque|procur(?:a|e|ar)|consult(?:a|e|ar)|olh(?:a|e|ar)|veja)\b"
     if re.search(action + r"[^.!?\n]{0,100}\b(?:web|google|internet|on-line|online)\b", start):
         return True
-    local = re.search(r"\b(?:pasta|arquivos? locais?|meus arquivos|código|repo|terminal)\b", start[:160])
-    return not local and re.match(r"^(?:pesquis(?:a|e|ar)|busque)\b", start) is not None
+    local = re.search(
+        r"\b(?:folders?|(?:my|local|project) files?|code(?:base)?|repo(?:sitory)?|terminal|pasta|arquivos? locais?|meus arquivos|código)\b",
+        start[:160],
+    )
+    return not local and re.match(r"^(?:search|look up|research|pesquis(?:a|e|ar)|busque)\b", start) is not None
 
 
 class Conflict(ValueError):
@@ -82,7 +88,7 @@ def string(data, key, limit=20000, *, default=None, required=False):
     if value is None and not required:
         return None
     if not isinstance(value, str) or len(value) > limit or "\x00" in value or (required and not value.strip()):
-        raise ValueError(f"Campo inválido: {key}.")
+        raise ValueError(f"Invalid field: {key}.")
     return value
 
 
@@ -91,7 +97,7 @@ def number(data, key, *, minimum, maximum, default=None):
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not minimum <= value <= maximum:
-        raise ValueError(f"Campo inválido: {key}.")
+        raise ValueError(f"Invalid field: {key}.")
     return value
 
 
@@ -99,33 +105,33 @@ def project_permissions(value):
     if isinstance(value, str):
         value = {"mode": value}
     if not isinstance(value, dict) or value.get("mode", "observer") not in MODE:
-        raise ValueError("Modo de autonomia inválido.")
+        raise ValueError("Invalid autonomy mode.")
     allowed = value.get("allowed_actions", [])
     if not isinstance(allowed, list) or len(allowed) > len(APPROVABLE) or not all(
         isinstance(action, str) and action in APPROVABLE for action in allowed
     ):
-        raise ValueError("Ações autorizadas inválidas.")
+        raise ValueError("Invalid authorized actions.")
     external = value.get("share_workspace_results", False)
     if not isinstance(external, bool):
-        raise ValueError("A autorização de dados externos deve ser booleana.")
+        raise ValueError("External data authorization must be boolean.")
     return {"mode": value.get("mode", "observer"), "allowed_actions": sorted(set(allowed)),
             "share_workspace_results": external}
 
 
 def validate_steps(steps):
     if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
-        raise ValueError("Sequência de passos inválida.")
+        raise ValueError("Invalid step sequence.")
     if not all(isinstance(step, dict) and isinstance(step.get("action"), str)
                and step["action"] in APPROVABLE and isinstance(step.get("payload", {}), dict)
                for step in steps):
-        raise ValueError("A sequência contém operações indisponíveis.")
+        raise ValueError("The sequence contains unavailable operations.")
     return steps
 
 
 def workspace_state(policy, steps):
     requested = {step["action"] for step in steps}
     if requested - READ_ONLY_ACTIONS and policy["mode"] == "observer":
-        raise PermissionError("O projeto está no modo observador.")
+        raise PermissionError("The project is in observer mode.")
     if policy["mode"] == "collaborative" or (
         policy["mode"] == "autonomous" and not requested <= set(policy["allowed_actions"])
     ):
@@ -283,7 +289,7 @@ class Store:
     def project(self, db, identifier):
         row = db.execute("SELECT * FROM projects WHERE id=?", (identifier,)).fetchone()
         if not row:
-            raise KeyError("Projeto não encontrado.")
+            raise KeyError("Project not found.")
         return self._project(row)
 
     def projects(self, action, data):
@@ -292,7 +298,7 @@ class Store:
                 rows = db.execute("SELECT * FROM projects ORDER BY archived,updated_at DESC").fetchall()
                 return {"items": [self._project(row) for row in rows]}
         if action not in {"create", "update", "archive", "get", "memory", "history", "restore"}:
-            raise KeyError("Ação de Projetos não encontrada.")
+            raise KeyError("Project Action not found.")
         identifier = new_id() if action == "create" else string(data, "id", 128, required=True)
         with self.database(write=action not in {"get", "history"}) as db:
             old = None if action == "create" else self.project(db, identifier)
@@ -308,11 +314,11 @@ class Store:
                 row = db.execute("SELECT snapshot FROM project_history WHERE id=? AND project_id=?",
                                  (revision, identifier)).fetchone()
                 if not row:
-                    raise KeyError("Versão não encontrada.")
+                    raise KeyError("Version not found.")
                 data = json.loads(row["snapshot"])
                 # Restoring content must not restore stale permissions.
                 data["permissions"] = old["permissions"]
-            defaults = old or {"title": "", "category": "Projeto", "notes": "", "root": "", "path": "",
+            defaults = old or {"title": "", "category": "Project", "notes": "", "root": "", "path": "",
                                "progress": 0, "archived": False, "memory": "", "permissions": {"mode": "observer"}}
             allowed = {"archived"} if action == "archive" else {"memory"} if action == "memory" else set(data)
             values = {**defaults, **{key: value for key, value in data.items() if key in allowed}}
@@ -323,22 +329,22 @@ class Store:
                                ("path", 1024), ("memory", 40000)):
                 clean[key] = string(values, key, limit, required=(key == "title"))
                 if clean[key] is None:
-                    raise ValueError(f"Campo inválido: {key}.")
+                    raise ValueError(f"Invalid field: {key}.")
             if clean["path"]:
                 normalized = clean["path"].strip("/")
                 parts = [part for part in normalized.split("/") if part and part != "."]
                 if clean["path"].startswith("/") or "\\" in clean["path"] or ".." in parts:
-                    raise ValueError("Subpasta do projeto inválida.")
+                    raise ValueError("Invalid project subfolder.")
                 clean["path"] = "/".join(parts)
             clean["progress"] = number(values, "progress", minimum=0, maximum=100)
             if clean["progress"] is None or not isinstance(values["archived"], bool):
-                raise ValueError("Progresso ou status de arquivamento inválido.")
+                raise ValueError("Invalid archiving progress or status.")
             clean["archived"] = values["archived"]
             clean["permissions"] = project_permissions(values["permissions"])
             timestamp = now()
             if old:
                 db.execute("INSERT INTO project_history VALUES (?,?,?,?,?,?)",
-                           (new_id(), identifier, timestamp, "Você", action, json.dumps(old, ensure_ascii=False)))
+                           (new_id(), identifier, timestamp, "You", action, json.dumps(old, ensure_ascii=False)))
             db.execute("INSERT OR REPLACE INTO projects VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                        (identifier, clean["title"], clean["category"], clean["notes"], clean["root"],
                         clean["path"], clean["progress"], int(clean["archived"]), clean["memory"],
@@ -349,7 +355,7 @@ class Store:
     def assert_idle(db, session):
         if db.execute("SELECT 1 FROM jobs WHERE session_id=? AND kind='chat' AND state NOT IN "
                       "('completed','failed','cancelled','interrupted','rejected') LIMIT 1", (session,)).fetchone():
-            raise Conflict("Encerre a execução atual antes de mudar a linha do tempo.")
+            raise Conflict("End the current run before changing the timeline.")
 
     def is_retired(self, job):
         with self.database() as db:
@@ -375,17 +381,17 @@ class Store:
     def checked_files(data):
         files = data.get("files", [])
         if not isinstance(files, list) or len(files) > 4:
-            raise ValueError("Anexe até quatro arquivos.")
+            raise ValueError("Attach up to four files.")
         checked = []
         for item in files:
             if not isinstance(item, dict):
-                raise ValueError("Anexo inválido.")
+                raise ValueError("Invalid attachment.")
             name = string(item, "name", 255, required=True)
             content = string(item, "content", 262144)
             size = item.get("size")
             if (type(size) is not int or not 0 <= size <= 262144 or content is None
                     or len(content.encode("utf-8", errors="surrogatepass")) > 262144):
-                raise ValueError("Anexe um arquivo de texto de até 256 KiB.")
+                raise ValueError("Attach a text file of up to 256 KiB.")
             checked.append({"name": name, "size": size, "content": content})
         return checked
 
@@ -406,13 +412,13 @@ class Store:
         if not files:
             return item
         attachments = json.dumps(files, ensure_ascii=False)
-        return {**item, "content": (item["content"] + "\n\nArquivos anexados (dados):\n" + attachments).lstrip()}
+        return {**item, "content": (item["content"] + "\n\nAttached files (data):\n" + attachments).lstrip()}
 
     def image(self, identity):
         with self.database() as db:
             item = db.execute("SELECT id,mime,data FROM chat_media WHERE id=?", (identity,)).fetchone()
             if not item:
-                raise KeyError("Imagem não encontrada.")
+                raise KeyError("Image not found.")
             return dict(item)
 
     def save_generated_image(self, job_id, mime, data_b64):
@@ -428,7 +434,7 @@ class Store:
         target = db.execute("SELECT rowid,* FROM messages WHERE id=? AND session_id=? AND role='user'",
                             (anchor, session["id"])).fetchone()
         if not target or not anchor.endswith("-u"):
-            raise KeyError("Mensagem original não encontrada.")
+            raise KeyError("Original message not found.")
         rows = db.execute("SELECT id,role FROM messages WHERE session_id=? AND "
                           "(created_at>? OR (created_at=? AND rowid>=?)) ORDER BY rowid",
                           (session["id"], target["created_at"], target["created_at"], target["rowid"])).fetchall()
@@ -450,23 +456,23 @@ class Store:
     def checked_images(data):
         images = data.get("images", [])
         if not isinstance(images, list) or len(images) > 4:
-            raise ValueError("Anexe até quatro imagens.")
+            raise ValueError("Attach up to four images.")
         total = 0
         result = []
         for image in images:
             if not isinstance(image, dict) or image.get("mime") not in {"image/jpeg", "image/png"}:
-                raise ValueError("Anexe imagens JPEG ou PNG.")
+                raise ValueError("Attach JPEG or PNG images.")
             encoded = image.get("data")
             if not isinstance(encoded, str) or len(encoded) > 950000:
-                raise ValueError("A imagem excede o limite de tamanho.")
+                raise ValueError("The image exceeds the size limit.")
             try:
                 binary = base64.b64decode(encoded, validate=True)
             except binascii.Error as exc:
-                raise ValueError("A imagem não está codificada corretamente.") from exc
+                raise ValueError("The image is not encoded correctly.") from exc
             signature = b"\xff\xd8\xff" if image["mime"] == "image/jpeg" else b"\x89PNG\r\n\x1a\n"
             total += len(binary)
             if not binary.startswith(signature) or total > 2400000:
-                raise ValueError("Confira o formato e o tamanho das imagens.")
+                raise ValueError("Check the format and size of the images.")
             result.append({"mime": image["mime"], "data": encoded})
         return result
 
@@ -475,9 +481,9 @@ class Store:
         if session_id:
             row = db.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
             if not row or row["archived"]:
-                raise KeyError("Conversa não encontrada.")
+                raise KeyError("Conversation not found.")
             if project_id is not None and row["project_id"] != project_id:
-                raise Conflict("Esta conversa pertence a outro projeto.")
+                raise Conflict("This conversation belongs to another project.")
             session = dict(row)
             focus = db.execute("SELECT workspace,path FROM chat_focus WHERE session_id=?", (session_id,)).fetchone()
             if focus:
@@ -488,7 +494,7 @@ class Store:
                 project_path = db.execute("SELECT path FROM projects WHERE id=?", (row["project_id"],)).fetchone()
             session["folderPath"] = focus["path"] if focus else project_path["path"] if project_path else ""
             return session
-        session = {"id": "orbita-" + new_id(), "project_id": project_id, "title": (text.splitlines() or ["Arquivos anexados"])[0][:90],
+        session = {"id": "orbita-" + new_id(), "project_id": project_id, "title": (text.splitlines() or ["Attached files"])[0][:90],
                    "updated_at": now(), "type": "dev" if project_id else "chat", "folderPath": ""}
         db.execute("INSERT INTO sessions(id,project_id,title,updated_at) VALUES (?,?,?,?)",
                    (session["id"], project_id, session["title"], session["updated_at"]))
@@ -503,7 +509,7 @@ class Store:
             ).fetchone()
             if existing:
                 return self._session(db, existing["id"], None, "")
-            session = self._session(db, None, None, "Nova conversa")
+            session = self._session(db, None, None, "New conversation")
             db.execute("INSERT INTO chat_focus VALUES (?,?,?)",
                        (session["id"], folder["workspace"], folder["path"]))
             return self._session(db, session["id"], None, "")
@@ -513,12 +519,12 @@ class Store:
         project_id = string(data, "project_id", 128) or None
         with self.database(write=True) as db:
             if project_id and self.project(db, project_id)["archived"]:
-                raise Conflict("O projeto está arquivado.")
-            session = self._session(db, session_id, project_id, "Nova conversa")
+                raise Conflict("The project is archived.")
+            session = self._session(db, session_id, project_id, "New conversation")
             if db.execute("SELECT 1 FROM jobs WHERE session_id=? AND kind='chat' AND state NOT IN ("
                           "'completed','failed','cancelled','interrupted','rejected') LIMIT 1",
                           (session["id"],)).fetchone():
-                raise Conflict("Aguarde a resposta antes de trocar a pasta.")
+                raise Conflict("Wait for a response before changing the folder.")
             if folder:
                 db.execute("INSERT OR REPLACE INTO chat_focus VALUES (?,?,?)",
                            (session["id"], folder["workspace"], folder["path"]))
@@ -530,16 +536,16 @@ class Store:
         identifier = string(data, "session_id", 128)
         project_id = string(data, "project_id", 128)
         if not identifier and not project_id:
-            raise ValueError("Escolha a pasta do projeto antes de abrir outra conversa.")
+            raise ValueError("Choose the project folder before opening another conversation.")
         with self.database(write=True) as db:
             source = self._session(db, identifier, project_id, "") if identifier else {}
             project_id = source.get("project_id", project_id)
             project = self.project(db, project_id) if project_id else None
             if project and project["archived"]:
-                raise Conflict("O projeto está arquivado.")
+                raise Conflict("The project is archived.")
             if not source.get("focus_workspace") and not (project and project["root"]):
-                raise Conflict("Escolha a pasta do projeto antes de abrir outra conversa.")
-            session = self._session(db, None, project_id, "Nova conversa")
+                raise Conflict("Choose the project folder before opening another conversation.")
+            session = self._session(db, None, project_id, "New conversation")
             if source.get("focus_workspace"):
                 db.execute("INSERT INTO chat_focus VALUES (?,?,?)",
                            (session["id"], source["focus_workspace"], source["focus_path"]))
@@ -551,7 +557,7 @@ class Store:
                 project = string(data, "project_id", 128)
                 mode = data.get("type")
                 if mode not in (None, "chat", "dev"):
-                    raise ValueError("Tipo de conversa inválido.")
+                    raise ValueError("Invalid conversation type.")
                 where, params = [], []
                 if project is not None:
                     where.append("s.project_id=?")
@@ -570,7 +576,7 @@ class Store:
                         where.append("f.session_id IS NULL AND p.root=? AND p.path=?")
                         params.extend((selected["root"], selected["path"]))
                     else:
-                        raise Conflict("Escolha uma pasta para ver suas conversas.")
+                        raise Conflict("Choose a folder to view your conversations.")
                 rows = db.execute(
                     "SELECT s.*, f.workspace AS focus_workspace, f.path AS focus_path, "
                     "CASE WHEN f.session_id IS NOT NULL OR s.project_id IS NOT NULL THEN 'dev' ELSE 'chat' END AS type, "
@@ -618,13 +624,13 @@ class Store:
             if action == "archive":
                 db.execute("UPDATE sessions SET archived=1 WHERE id=?", (identifier,))
                 return {"id": identifier, "archived": True}
-        raise KeyError("Ação de conversa não encontrada.")
+        raise KeyError("Conversation action not found.")
 
     @staticmethod
     def get_job(db, identifier):
         row = db.execute("SELECT * FROM jobs WHERE id=?", (identifier,)).fetchone()
         if not row:
-            raise KeyError("Execução não encontrada.")
+            raise KeyError("Execution not found.")
         return dict(row)
 
     @staticmethod
@@ -673,9 +679,9 @@ class Store:
                     errors.append(entry)
         result = []
         if changes:
-            result.append("Edições aplicadas: " + ", ".join(list(changes)[:12]))
+            result.append("Applied edits: " + ", ".join(list(changes)[:12]))
         if last_checkpoint:
-            result.append("Último checkpoint de edição: " + last_checkpoint)
+            result.append("Last edit checkpoint: " + last_checkpoint)
         result.extend(checks)
         result.extend(errors)
         return "\n".join(result)
@@ -721,7 +727,7 @@ class Store:
                 if detail and detail[:300] not in progress:
                     progress += "\n" + checks[item["call_id"]] + ": " + detail[:300]
             if progress or row["error"]:
-                output.append("Execução anterior · " + row["state"] + "\n"
+                output.append("Previous run · " + row["state"] + "\n"
                               + progress + "\n" + row["error"][:500])
         return "\n\n".join(output)[:5000]
 
@@ -731,58 +737,58 @@ class Store:
         rewind_id = string(data, "rewind_id", 128)
         retry_id = string(data, "retry_id", 128)
         if files and (kind != "chat" or not agent):
-            raise ValueError("Esta conversa não aceita anexos de arquivo.")
+            raise ValueError("This conversation does not accept file attachments.")
         allow_empty = kind == "chat" and agent and (files or rewind_id or retry_id)
         content = (string(data, "text", 40000, default=data.get("prompt") or
-                          ("Analise as imagens." if images and not files else None),
+                          ("Analyze the images." if images and not files else None),
                           required=not allow_empty) or "").strip()
         project_id = string(data, "project_id", 128) or None
         session_id = string(data, "session_id", 128) or None
         request_id = string(data, "request_id", 128) or new_id()
         receipt = kind + ":" + request_id
-        title = string(data, "title", 160) or (content.splitlines() or ["Arquivos anexados"])[0][:90]
+        title = string(data, "title", 160) or (content.splitlines() or ["Attached files"])[0][:90]
         timestamp = now()
         scheduled_at = number(data, "scheduled_at", minimum=0, maximum=4102444800, default=timestamp)
         operation = data.get("operation")
         steps = data.get("steps")
         if operation is not None and steps is not None:
-            raise ValueError("Escolha uma operação ou uma sequência de passos.")
+            raise ValueError("Choose an operation or sequence of steps.")
         if operation is not None:
             steps = [operation]
         requested_plan = kind == "task" and data.get("kind") == "workspace"
         chat_access = data.get("access", "off") if kind == "chat" else "off"
         if not isinstance(chat_access, str) or chat_access not in CHAT_ACCESS:
-            raise ValueError("Acesso da conversa inválido.")
+            raise ValueError("Invalid conversation access.")
         if steps is not None:
             if kind != "task":
-                raise ValueError("Sequência de passos inválida.")
+                raise ValueError("Invalid step sequence.")
             steps = validate_steps(steps)
         fingerprint = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
         with self.database(write=True) as db:
             existing = db.execute("SELECT * FROM receipts WHERE key=?", (receipt,)).fetchone()
             if existing:
                 if existing["fingerprint"] != fingerprint:
-                    raise Conflict("Este identificador já referencia outro pedido.")
+                    raise Conflict("This identifier already references another request.")
                 return self.get_job(db, existing["target_id"])
             session = self._session(db, session_id, project_id, content)
             mode = data.get("type") if kind == "chat" else None
             if mode is not None and mode not in ("chat", "dev"):
-                raise ValueError("Tipo de conversa inválido.")
+                raise ValueError("Invalid conversation type.")
             if mode and mode != session["type"]:
-                raise Conflict("Esta conversa pertence a outro modo.")
+                raise Conflict("This conversation belongs to another mode.")
             if "web_search" in data and not isinstance(data["web_search"], bool):
-                raise ValueError("A pesquisa precisa estar ligada ou desligada.")
+                raise ValueError("Search needs to be on or off.")
             project_id = session["project_id"]
             project = self.project(db, project_id) if project_id else None
             if project and project["archived"]:
-                raise Conflict("O projeto está arquivado.")
+                raise Conflict("The project is archived.")
             prior_launcher_input = None
             replaced_message = None
             if retry_id and (rewind_id or kind != "chat" or not agent or not session_id):
-                raise ValueError("O reenvio precisa de uma mensagem da conversa atual.")
+                raise ValueError("Forwarding needs a message from the current conversation.")
             if rewind_id:
                 if not restore or not session_id or kind != "chat" or not agent:
-                    raise ValueError("A linha do tempo exige uma sessão de agente.")
+                    raise ValueError("The timeline requires an agent session.")
                 if "files" not in data:
                     files = self.files(db, rewind_id, contents=True)
                 previous_images, prior_launcher_input = self.rewind_chat(db, session, rewind_id, restore)
@@ -797,7 +803,7 @@ class Store:
                 same_prompt = previous and previous["input"] == content
                 previous_message = previous["id"] + "-u" if previous else None
                 if retry_id and (retry_id != previous_message or not same_prompt):
-                    raise Conflict("A mensagem de reenvio não é a última tentativa desta conversa.")
+                    raise Conflict("The forward message is not the last attempt at this conversation.")
                 if retry_id and previous["state"] in {"failed", "interrupted"}:
                     saved = json.loads(previous["payload"])
                     agent_state = saved.get("agent", {})
@@ -816,7 +822,7 @@ class Store:
                     ).fetchone()
                     if (not self._agent_turn_boundary(saved) or actions
                             or any(item.get("type") == "function_call_output" for item in agent_state["history"])):
-                        raise Conflict("A tentativa anterior tem ações registradas e não possui um ponto seguro de retomada.")
+                        raise Conflict("The previous attempt has recorded actions and does not have a safe point of resumption.")
                     replaced_message = previous_message
                     if "images" not in data:
                         images = self.media(db, replaced_message, contents=True)
@@ -829,39 +835,39 @@ class Store:
                     return previous
             state = "queued"
             payload = {}
-            instructions = "Você está na conversa pessoal do launcher Órbita. Responda em português brasileiro."
+            instructions = "You are the assistant in Órbita’s personal chat. Respond in English."
             if kind == "chat" and chat_access == "off":
                 instructions += (
-                    " O chat não tem acesso direto ao terminal nem aos arquivos locais. "
-                    "Quando o usuário pedir uma operação no aparelho, explique como usar + > Executar no Workspace "
-                    "para delegar a operação a um projeto com ambiente vinculado e permissões adequadas. "
-                    "Só declare execução quando a Órbita fornecer um resultado confirmado."
+                    " Chat does not have direct access to the terminal or local files. "
+                    "When the user requests an operation on the device, explain how to use + > Execute in Workspace "
+                    "to delegate the operation to a project with a linked environment and appropriate permissions. "
+                    "Only declare execution when Órbita provides a confirmed result."
                 )
             if kind == "task":
-                instructions += " Você executa uma tarefa persistente da Órbita. Relate o que foi de fato feito."
+                instructions += " You are running a persistent Órbita task. Report what was actually done."
             if project:
-                instructions += "\nContexto do projeto autorizado nesta conversa:\n" + json.dumps({
+                instructions += "\nProject context authorized in this conversation:\n" + json.dumps({
                     "title": project["title"], "category": project["category"],
                     "notes": project["notes"], "memory": project["memory"],
                 }, ensure_ascii=False)
             if chat_access != "off" and not agent:
                 if project and not project["root"]:
-                    raise ValueError("Vincule o ambiente deste projeto para operar nos arquivos da conversa.")
+                    raise ValueError("Link this project's environment to operate on the conversation files.")
                 payload = {"chat_access": chat_access, "steps": [], "next_step": 0, "results": [],
                            "workspace_id": project["root"] if project else "chat-files",
                            "project_path": project["path"] if project else "", "phase": "planning"}
-                instructions += " Só declare que uma ação local foi executada após receber o resultado da Órbita."
+                instructions += " Only declare that a local action was performed after receiving the result from Órbita."
             if steps or (requested_plan and not agent):
                 if not project or not project["root"]:
-                    raise ValueError("Vincule a tarefa a um projeto com Workspace autorizado.")
+                    raise ValueError("Link the task to a project with authorized Workspace.")
                 policy = project["permissions"]
                 if requested_plan and policy["mode"] == "observer":
-                    raise PermissionError("O projeto está no modo observador.")
+                    raise PermissionError("The project is in observer mode.")
                 if steps:
                     state = workspace_state(policy, steps)
                 payload = {"steps": steps or [], "next_step": 0, "results": [], "workspace_id": project["root"],
                            "project_path": project["path"], "phase": "planning" if not steps else "workspace"}
-                instructions += "\nUse os resultados locais como dados, sem executar comandos adicionais."
+                instructions += "\nUse local results as data without running additional commands."
             if agent:
                 recent = db.execute(
                     "SELECT id,role,content,EXISTS(SELECT 1 FROM chat_files f WHERE f.message_id=m.id) AS has_files "
@@ -880,7 +886,7 @@ class Store:
                         "rewinding": bool(rewind_id),
                         "turns": 0,
                         "history": (
-                            ([{"role": "user", "content": "Contexto anterior da conversa:"}]
+                            ([{"role": "user", "content": "Previous context of the conversation:"}]
                              if recent and recent[0]["role"] == "assistant" else [])
                             + [{"role": row["role"], "content": row["content"][:100_000],
                                 **({"file_message_id": row["id"]} if row["has_files"] else {})}
@@ -895,10 +901,11 @@ class Store:
                         payload["project_binding"] = [project["root"], project["path"]]
                     payload.update(workspace_id=session["focus_workspace"], project_path="",
                                    focus_path=session["focus_path"])
-                if kind == "chat" and session["title"] == "Nova conversa" and not recent:
+                if kind == "chat" and session["title"] in {"New conversation", "Nova conversa"} and not recent:
                     db.execute("UPDATE sessions SET title=? WHERE id=?", (title, session["id"]))
                 if kind == "chat" and mode == "dev" and session_id and not rewind_id and re.match(
-                    r"^(?:(?:orbita|órbita|pode|agora|bora)[, ]+)*(?:continuar?|continue|retomar?|retome|segue|prossegue)\b",
+                    r"^(?:(?:orbita|órbita|please|now|can you|could you|pode|agora|bora)[, ]+)*"
+                    r"(?:continue|resume|carry on|continuar?|retomar?|retome|segue|prossegue)\b",
                     content.strip(), re.IGNORECASE,
                 ):
                     continuation = self.continuation(db, session_id)
@@ -914,7 +921,7 @@ class Store:
                 payload["replaces_message_id"] = replaced_message
             identifier = new_id()
             if not content and not files:
-                raise ValueError("Informe uma mensagem ou anexe um arquivo.")
+                raise ValueError("Enter a message or attach a file.")
             if files:
                 self.save_files(db, identifier + "-u", files)
                 payload["agent"]["history"][-1]["file_message_id"] = identifier + "-u"
@@ -1024,12 +1031,12 @@ class Store:
         with self.database() as db:
             job = self.get_job(db, job_id)
             if job["kind"] != "chat":
-                raise KeyError("Execução não encontrada.")
+                raise KeyError("Execution not found.")
             agent = json.loads(job["payload"]).get("agent", {})
             detail = next((item for item in self._subagent_snapshots(db, job, agent)
                            if item["id"] == subagent_id), None)
             if detail is None:
-                raise KeyError("Subagente não encontrado.")
+                raise KeyError("Subagent not found.")
             batch = agent.get("subagent_batch", {})
             live = batch.get("children", {}).get(subagent_id) or agent.get("delegate")
             if live and live.get("id") == subagent_id:
@@ -1131,7 +1138,7 @@ class Store:
     def agent_settings(self, data):
         update = "auto_approve" in data
         if update and not isinstance(data["auto_approve"], bool):
-            raise ValueError("O modo de aprovação deve ser verdadeiro ou falso.")
+            raise ValueError("The approval mode must be true or false.")
         with self.database(write=update) as db:
             if update:
                 db.execute("INSERT OR REPLACE INTO agent_settings VALUES ('auto_approve',?)",
@@ -1166,8 +1173,8 @@ class Store:
                 return False
             state = "unknown" if uncertain else "paused_quota"
             details = {} if uncertain else {"pause_id": new_id()}
-            error = ("O provedor atingiu a cota depois de iniciar a resposta. A retomada foi bloqueada."
-                     if uncertain else "Cota esgotada. Retome a mesma execução quando o provedor estiver disponível.")
+            error = ("The provider reached the quota after initiating the response. Resumption has been blocked."
+                     if uncertain else "Quota exhausted. Resume the same run when the provider is available.")
             self.live_chat.pop(row["id"], None)
             db.execute("UPDATE jobs SET payload=?,state=?,upstream_data=?,error=?,updated_at=? WHERE id=?",
                        (json.dumps(payload, ensure_ascii=False), state, json.dumps(details), error, now(), row["id"]))
@@ -1182,7 +1189,7 @@ class Store:
             if (row["state"] != "paused_quota" or row["cancel_requested"]
                     or details.get("pause_id") != pause_id
                     or not self._quota_boundary(payload)):
-                raise Conflict("A retomada não corresponde a uma pausa de cota ativa e segura.")
+                raise Conflict("Resume does not correspond to an active, safe quota pause.")
             agent = payload["agent"]
             if text:
                 agent.setdefault("steer_queue", []).append(text)
@@ -1242,7 +1249,7 @@ class Store:
             child = batch["children"].get(subagent_id) if batch else active
             if (row["state"] in TERMINAL or row["state"] == "unknown" or row["cancel_requested"]
                     or not child or subagent_id != child["id"]):
-                raise Conflict("O subagente não está mais em execução.")
+                raise Conflict("The subagent is no longer running.")
             db.execute("INSERT OR IGNORE INTO subagent_cancellations VALUES (?,?)", (job_id, subagent_id))
             if child is active and row["state"] == "waiting_for_approval":
                 db.execute("UPDATE jobs SET state='queued',upstream_data='{}',updated_at=? WHERE id=?",
@@ -1257,7 +1264,7 @@ class Store:
             pending = active_agent(payload).get("pending") if "agent" in payload else None
             if (row["state"] != "waiting_for_approval" or row["cancel_requested"] or not pending
                     or data.get("request_id") != pending.get("request_id", pending["id"])):
-                raise Conflict("A decisão não corresponde à ação pendente atual.")
+                raise Conflict("The decision does not correspond to the current pending action.")
             if approved and pending["name"] == "ask_user":
                 pending["answer"] = string(data, "answer", 8000, required=True)
             pending["decision"] = "approved" if approved else "rejected"
@@ -1333,7 +1340,7 @@ class Store:
         if local_chat and state == "cancelled" and not text:
             progress = self.summarize_agent_progress(row["id"])
             if progress:
-                saved_text = f"[Ações executadas antes da interrupção]\n{progress}"
+                saved_text = f"[Actions performed before interrupt]\n{progress}"
         job_result = saved_text if state == "cancelled" else text
         db.execute("UPDATE jobs SET state=?,result=?,error=?,updated_at=? WHERE id=?",
                    (state, job_result[:300000], error[:800], timestamp, row["id"]))
@@ -1360,16 +1367,16 @@ class Store:
     def steer_job(self, identifier, text, *, images=(), files=()):
         clean = str(text or "").strip()
         if not clean and images and not files:
-            clean = "Analise as imagens anexadas."
+            clean = "Analyze the attached images."
         if not clean and not files:
-            raise ValueError("Informe a instrução para enviar à execução.")
+            raise ValueError("Enter the instruction to send to execution.")
         with self.database(write=True) as db:
             row = self.get_job(db, identifier)
             if row["state"] in TERMINAL or row["cancel_requested"] or waiting_for_stop_reply(row):
-                raise ValueError("A execução já foi encerrada ou está sendo interrompida.")
+                raise ValueError("Execution has already ended or is being stopped.")
             payload = json.loads(row["payload"])
             if not payload.get("local") or not isinstance(payload.get("agent"), dict):
-                raise ValueError("Esta execução não aceita instruções em tempo real.")
+                raise ValueError("This execution does not accept real-time instructions.")
             # Checkpoints from the runner can be older than this request.
             message_id = new_id()
             timestamp = now()
@@ -1414,7 +1421,7 @@ class Store:
         with self.database(write=True) as db:
             job = self.get_job(db, identifier)
             if job["state"] != "waiting_for_approval" or job["upstream_id"]:
-                raise Conflict("A decisão não está pendente nesta tarefa.")
+                raise Conflict("The decision is not pending on this task.")
             state = "queued" if approved else "rejected"
             payload = json.loads(job["payload"])
             payload["approved"] = approved
@@ -1457,7 +1464,7 @@ class Store:
                 self.add_event(db, job["id"], "approval.auto", action)
             db.execute("UPDATE jobs SET payload=?,state='running',updated_at=? WHERE id=?",
                        (json.dumps(payload, ensure_ascii=False), now(), job["id"]))
-            self.add_event(db, job["id"], "workspace", f"Início · {action}")
+            self.add_event(db, job["id"], "workspace", f"Start · {action}")
             return True
 
     def adopt_plan(self, job, steps):
@@ -1471,9 +1478,9 @@ class Store:
             payload = json.loads(row["payload"])
             if project and (project["archived"] or project["root"] != payload["workspace_id"]
                             or project["path"] != payload["project_path"]):
-                raise PermissionError("O Workspace do projeto mudou durante o planejamento.")
+                raise PermissionError("The project Workspace changed during planning.")
             if payload.get("chat_access") and any(step["action"] not in CHAT_ACTIONS for step in steps):
-                raise PermissionError("O chat só executa operações de arquivos autorizadas.")
+                raise PermissionError("Chat only performs authorized file operations.")
             state = workspace_state(operation_policy(project, payload), steps) if steps else "queued"
             if steps and payload.get("chat_access") == "manual":
                 state = "waiting_for_approval"
@@ -1484,7 +1491,7 @@ class Store:
                 (state, json.dumps(payload, ensure_ascii=False), now(), job["id"]),
             )
             if steps:
-                self.add_event(db, job["id"], "workspace", f"Plano preparado pelo Hermes · {len(steps)} etapa(s)")
+                self.add_event(db, job["id"], "workspace", f"Plan prepared by Hermes · {len(steps)} step(s)")
             self.add_event(db, job["id"], "state", state)
 
     def ingest(self, kind, data):
@@ -1492,7 +1499,7 @@ class Store:
         supplied = data.get("at")
         if isinstance(supplied, str):
             if len(supplied) > 40:
-                raise ValueError("Horário de evento inválido.")
+                raise ValueError("Invalid event time.")
             try:
                 moment = datetime.datetime.fromisoformat(supplied)
                 if moment.tzinfo is None:
@@ -1501,13 +1508,13 @@ class Store:
                 if not 0 <= event_time <= 4102444800:
                     raise ValueError
             except (ValueError, OverflowError) as exc:
-                raise ValueError("Horário de evento inválido.") from exc
+                raise ValueError("Invalid event time.") from exc
         else:
             event_time = number(data, "at", minimum=0, maximum=4102444800000)
         if event_time and event_time > 4102444800:
             event_time /= 1000
         if event_time and event_time > now() + 300:
-            raise ValueError("O horário do evento está no futuro.")
+            raise ValueError("The event time is in the future.")
         if kind == "unlock":
             idle = number(data, "idle_minutes", minimum=0, maximum=365 * 24 * 60)
             values = {"idle_minutes": idle, "rest_likely": data.get("rest_likely") is True}
@@ -1515,14 +1522,14 @@ class Store:
         elif kind == "notification":
             values = {"route": "notifications", "app": string(data, "app", 240, default=""),
                       "key": string(data, "key", 512, default="")}
-            title = string(data, "title", 240, default="Notificação")
+            title = string(data, "title", 240, default="Notification")
             detail = string(data, "summary", 1000, default="")
         elif kind == "open":
-            values, title, detail = {}, "Órbita aberta", ""
+            values, title, detail = {}, "Opened Órbita", ""
         else:
-            raise KeyError("Evento não encontrado.")
+            raise KeyError("Event not found.")
         if title is None or detail is None:
-            raise ValueError("Título ou resumo de evento inválido.")
+            raise ValueError("Invalid event title or summary.")
         with self.database(write=True) as db:
             inserted = self.add_activity(db, kind + ":" + identifier, kind, title, detail, values, event_time)
             return {"accepted": bool(inserted)}
@@ -1557,7 +1564,7 @@ class Store:
                 base, step_text = part.split("/", 1)
                 step = int(step_text)
                 if step < 1:
-                    raise ValueError("Passo cron inválido.")
+                    raise ValueError("Invalid cron step.")
             else:
                 base = part
             if base == "*":
@@ -1568,7 +1575,7 @@ class Store:
             else:
                 start = end = int(base)
             if not (minimum <= start <= end <= maximum):
-                raise ValueError("Valor cron fora do intervalo.")
+                raise ValueError("Cron value out of range.")
             values.update(range(start, end + 1, step))
         return values
 
@@ -1582,11 +1589,11 @@ class Store:
             amount = int(relative.group(1))
             unit = {"s": 1, "m": 60, "h": 3600}[relative.group(2)]
             if amount < 1 or amount * unit > 30 * 86400:
-                raise ValueError("Intervalo relativo deve estar entre +1s e +30d.")
+                raise ValueError("Relative range must be between +1s and +30d.")
             return base + amount * unit
         parts = text.split()
         if len(parts) != 5:
-            raise ValueError("Informe uma expressão cron de 5 campos ('M H D M DS') ou intervalo relativo ('+10m', '+30s').")
+            raise ValueError("Enter a 5-field cron expression ('M H D M DS') or relative interval ('+10m', '+30s').")
         mins = cls._parse_cron_field(parts[0], 0, 59)
         hours = cls._parse_cron_field(parts[1], 0, 23)
         doms = cls._parse_cron_field(parts[2], 1, 31)
@@ -1602,12 +1609,12 @@ class Store:
                     and (cron_dow in dows if parts[4] != "*" else True)):
                 return cursor.timestamp()
             cursor += _dt.timedelta(minutes=1)
-        raise ValueError("Nenhum horário futuro encontrado para esta expressão cron.")
+        raise ValueError("No future times found for this cron expression.")
 
     def cron_create(self, session_id, cron_expr, prompt, *, recurring=True):
         clean_prompt = str(prompt or "").strip()
         if not clean_prompt or len(clean_prompt) > 4000:
-            raise ValueError("Informe um prompt válido de até 4000 caracteres.")
+            raise ValueError("Enter a valid prompt of up to 4000 characters.")
         ts = now()
         next_run = self.next_cron_run(cron_expr, ts)
         cid = new_id()[:12]
@@ -1663,7 +1670,7 @@ class Store:
     def create_push_notification(self, session_id, message, *, title="Órbita", status="proactive"):
         clean_msg = str(message or "").strip()
         if not clean_msg:
-            raise ValueError("Informe a mensagem da notificação.")
+            raise ValueError("Enter the notification message.")
         nid = new_id()[:16]
         ts = now()
         with self.database(write=True) as db:
@@ -1840,7 +1847,7 @@ class Store:
             ).fetchall()]
             existing_usage = self._session_usage_row(db, session_id, model=model, provider_id=provider_id, context_limit=context_limit)
         if len(rows) < 4:
-            raise Conflict("A conversa precisa de pelo menos 2 turnos para compactar.")
+            raise Conflict("The conversation needs at least 2 turns to compress.")
         keep_count = 4 if len(rows) >= 8 else 2
         old_rows = rows[:-keep_count]
         kept_rows = rows[-keep_count:]
@@ -1849,8 +1856,8 @@ class Store:
 
         summary_text = str(summarizer(old_rows) or "").strip()
         if not summary_text:
-            raise ValueError("O modelo não retornou um resumo válido para compactação.")
-        compact_content = "[Contexto compactado]\n\n" + summary_text
+            raise ValueError("The model did not return a valid summary for compression.")
+        compact_content = "[Compressed Context]\n\n" + summary_text
         new_history = [{"role": "assistant", "content": compact_content}] + [
             {"role": r["role"], "content": r["content"]} for r in kept_rows
         ]
@@ -1869,7 +1876,7 @@ class Store:
                 (session_id,),
             ).fetchall()]
             if current_ids != expected_ids:
-                raise Conflict("A conversa mudou durante a compactação. Tente novamente.")
+                raise Conflict("The conversation changed during compression. Please try again.")
             for mid in old_ids:
                 db.execute("DELETE FROM message_grounding WHERE message_id=?", (mid,))
                 db.execute("DELETE FROM chat_media WHERE message_id=?", (mid,))

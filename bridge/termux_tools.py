@@ -23,9 +23,9 @@ def _normalize(value):
 def resolve_termux_path(raw_path, *, default_dir=None, check_blocked=True):
     base = Path(default_dir).expanduser() if default_dir else Path.home()
     if not isinstance(raw_path, str):
-        raise ValueError("O caminho precisa ser texto.")
+        raise ValueError("The path must be text.")
     if "\x00" in raw_path:
-        raise ValueError("Caminho inválido.")
+        raise ValueError("Invalid path.")
     cleaned = raw_path.strip()
     if not cleaned or cleaned == "~":
         target = Path.home()
@@ -36,16 +36,16 @@ def resolve_termux_path(raw_path, *, default_dir=None, check_blocked=True):
         target = candidate if candidate.is_absolute() else (base / candidate)
     resolved = target.resolve(strict=False)
     if check_blocked and any(blocked_segment(part) for part in resolved.parts):
-        raise PermissionError("Caminho protegido fora do acesso autorizado.")
+        raise PermissionError("Protected path outside authorized access.")
     return resolved
 
 
 def termux_ls(path="", *, default_dir=None):
     target = resolve_termux_path(path or "~", default_dir=default_dir)
     if not target.exists():
-        raise FileNotFoundError(f"Pasta não encontrada: {target}")
+        raise FileNotFoundError(f"Folder not found: {target}")
     if not target.is_dir():
-        raise ValueError(f"Não é uma pasta: {target}")
+        raise ValueError(f"Not a folder: {target}")
     items = []
     for entry in target.iterdir():
         if blocked_segment(entry.name):
@@ -71,18 +71,18 @@ def termux_ls(path="", *, default_dir=None):
 
 def termux_read(path, *, start_line=1, end_line=200, default_dir=None):
     if not isinstance(path, str) or not path.strip():
-        raise ValueError("Informe o caminho do arquivo.")
+        raise ValueError("Enter the file path.")
     target = resolve_termux_path(path, default_dir=default_dir)
     if not target.exists():
-        raise FileNotFoundError(f"Arquivo não encontrado: {target}")
+        raise FileNotFoundError(f"File not found: {target}")
     if target.is_dir():
-        raise ValueError(f"O caminho é uma pasta, use termux_ls: {target}")
+        raise ValueError(f"The path is a folder, use termux_ls: {target}")
     size = target.stat().st_size
     if size > MAX_READ_BYTES:
-        raise ValueError(f"Arquivo muito grande ({size} bytes). Use termux_shell com head/tail/grep.")
+        raise ValueError(f"Very large file ({size} bytes). Use termux_shell with head/tail/grep.")
     raw = target.read_bytes()
     if b"\x00" in raw[:4096]:
-        raise ValueError("Arquivo binário não pode ser lido como texto.")
+        raise ValueError("Binary file cannot be read as text.")
     lines = raw.decode("utf-8", errors="replace").splitlines()
     total = len(lines)
     start = max(1, int(start_line or 1))
@@ -103,12 +103,12 @@ def termux_read(path, *, start_line=1, end_line=200, default_dir=None):
 
 def termux_find(path="", query="", *, default_dir=None):
     if not isinstance(query, str) or not query.strip():
-        raise ValueError("Informe o termo de busca para procurar arquivos.")
+        raise ValueError("Enter the search term to search for files.")
     root = resolve_termux_path(path or "~", default_dir=default_dir)
     if not root.exists():
-        raise FileNotFoundError(f"Pasta não encontrada: {root}")
+        raise FileNotFoundError(f"Folder not found: {root}")
     if not root.is_dir():
-        raise ValueError(f"Não é uma pasta: {root}")
+        raise ValueError(f"Not a folder: {root}")
     needle = _normalize(query.strip())
     matches = []
     scanned = 0
@@ -146,12 +146,12 @@ def termux_find(path="", query="", *, default_dir=None):
 
 def termux_shell(command, cwd="", *, default_dir=None, timeout=120):
     if not isinstance(command, str) or not command.strip() or "\x00" in command:
-        raise ValueError("Informe um comando válido para executar no Termux.")
+        raise ValueError("Enter a valid command to execute on Termux.")
     if len(command) > 16_000:
         raise ValueError("Comando muito longo.")
     work_dir = resolve_termux_path(cwd or "~", default_dir=default_dir, check_blocked=False)
     if not work_dir.exists() or not work_dir.is_dir():
-        raise FileNotFoundError(f"Diretório de trabalho não encontrado: {work_dir}")
+        raise FileNotFoundError(f"Working directory not found: {work_dir}")
     bash = shutil.which("bash")
     shell = bash or shutil.which("sh") or "/system/bin/sh"
     flag = "-lc" if bash else "-c"
@@ -189,6 +189,6 @@ def termux_shell(command, cwd="", *, default_dir=None, timeout=120):
             "exit_code": -1,
             "cwd": str(work_dir),
             "output": output,
-            "error": f"Comando excedeu o tempo limite de {timeout}s.",
+            "error": f"Command timed out {timeout}s.",
             "timed_out": True,
         }

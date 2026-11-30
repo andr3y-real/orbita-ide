@@ -40,7 +40,7 @@ class AgentCheckpoints:
             return {"text": None, "mode": None}
         data = self.workspace.read_editor_bytes(path)
         if len(data) > READ_LIMIT or b"\x00" in data:
-            raise ValueError("Só é possível revisar arquivos de texto no limite do editor.")
+            raise ValueError("You can only review text files within the editor limit.")
         return {"text": data.decode("utf-8"), "mode": stat.S_IMODE(path.stat().st_mode)}
 
     def path(self, scope, name):
@@ -50,38 +50,38 @@ class AgentCheckpoints:
         record = self.workspace.workspace(scoped, write=True)
         path = self.workspace.resolve(record, scoped["path"], must_exist=False, allow_root=False)
         if not path.parent.is_dir() or (path.exists() and not path.is_file()):
-            raise ValueError("A edição precisa de um arquivo com pasta pai existente.")
+            raise ValueError("Editing needs a file with an existing parent folder.")
         return scoped["path"], path
 
     def edit_plan(self, scope, edits):
         if not isinstance(edits, list) or not 1 <= len(edits) <= MAX_FILES:
-            raise ValueError(f"Selecione de 1 a {MAX_FILES} arquivos.")
+            raise ValueError(f"Select from 1 to {MAX_FILES} files.")
         with self.workspace.lock:
             self.recover(scope)
             changes = {}
             for edit in edits:
                 if not isinstance(edit, dict):
-                    raise ValueError("Edição inválida.")
+                    raise ValueError("Invalid edition.")
                 name, path = self.path(scope, edit.get("path"))
                 expected, text = edit.get("version"), edit.get("text")
                 target, replacement = edit.get("target"), edit.get("replacement")
                 if name in changes or not isinstance(expected, str):
-                    raise ValueError("Informe um caminho único e a versão lida.")
+                    raise ValueError("Enter a unique path and the read version.")
                 current = self.read(path)
                 if version(current["text"]) != expected:
-                    raise ValueError(f"{name} mudou desde que foi aberto. Leia novamente.")
+                    raise ValueError(f"{name} changed since it was opened. Read again.")
                 if target is not None:
                     if not isinstance(target, str) or not target or not isinstance(replacement, str):
-                        raise ValueError("Informe target não vazio e replacement em texto para patch cirúrgico.")
+                        raise ValueError("Enter non-empty target and replacement in text for surgical patch.")
                     if current["text"] is None or target not in current["text"]:
-                        raise ValueError(f"Trecho target não encontrado em {name}.")
+                        raise ValueError(f"Target excerpt not found in {name}.")
                     if current["text"].count(target) > 1 and not edit.get("replace_all"):
-                        raise ValueError(f"Trecho target aparece múltiplas vezes em {name}; seja mais específico ou use replace_all.")
+                        raise ValueError(f"Target excerpt appears multiple times in {name}; be more specific or use replace_all.")
                     text = current["text"].replace(target, replacement) if edit.get("replace_all") else current["text"].replace(target, replacement, 1)
                 elif text is not None and not isinstance(text, str):
-                    raise ValueError("Informe o novo texto em formato válido.")
+                    raise ValueError("Enter the new text in a valid format.")
                 if text is not None and len(text.encode("utf-8")) > READ_LIMIT:
-                    raise ValueError("O novo texto excede o limite do editor.")
+                    raise ValueError("New text exceeds the editor limit.")
                 if current["text"] != text:
                     changes[name] = {"before": current, "after": {"text": text, "mode": (current["mode"] or 0o600) if text is not None else None}}
             plan = {"changes": changes, "reverses": []}
@@ -113,7 +113,7 @@ class AgentCheckpoints:
                     ORDER BY rowid
                 """, (workspace, base, session, identifier)).fetchall()
             if not rows or rows[0]["id"] != identifier:
-                raise ValueError("O ponto não está disponível nesta conversa.")
+                raise ValueError("The point is not available in this conversation.")
             plan = self.restore_rows(scope, rows)
             self.review(plan)
             return plan
@@ -135,7 +135,7 @@ class AgentCheckpoints:
             for name, change in json.loads(row["changes"]).items():
                 if name in merged:
                     if merged[name]["after"] != change["before"]:
-                        raise ValueError(f"{name} teve outra edição entre os pontos escolhidos.")
+                        raise ValueError(f"{name} there was another edition among the chosen points.")
                     merged[name]["after"] = change["after"]
                 else:
                     merged[name] = change
@@ -143,7 +143,7 @@ class AgentCheckpoints:
         for name, change in merged.items():
             _, path = self.path(scope, name)
             if self.read(path) != change["after"]:
-                raise ValueError(f"{name} mudou fora deste ponto. Revise manualmente.")
+                raise ValueError(f"{name} changed outside this checkpoint. Review it manually.")
             if change["after"] != change["before"]:
                 changes[name] = {"before": change["after"], "after": change["before"]}
         return {"changes": changes, "reverses": [row["id"] for row in rows]}
@@ -157,17 +157,17 @@ class AgentCheckpoints:
             size += len((before or "").encode("utf-8")) + len((after or "").encode("utf-8"))
             old, new = (before or "").splitlines(True), (after or "").splitlines(True)
             if size > MAX_BATCH_BYTES:
-                raise ValueError("As alterações excedem o limite de revisão de um lote.")
+                raise ValueError("Changes exceed the review limit for a batch.")
             lines = difflib.unified_diff(
                 old, new, fromfile=name if before is not None else "/dev/null",
                 tofile=name if after is not None else "/dev/null",
             )
             diff = "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
                            for line in lines)
-            parts.append(diff.strip("\n") or f"{name} · {'remover' if after is None else 'criar/atualizar'}")
+            parts.append(diff.strip("\n") or f"{name} · {'remove' if after is None else 'create/update'}")
         rendered = "\n\n".join(parts)
         if len(rendered) > MAX_DIFF:
-            raise ValueError("O diff é grande demais para revisar de uma vez.")
+            raise ValueError("The diff is too big to review at once.")
         return rendered
 
     def write(self, path, snapshot):
@@ -187,17 +187,17 @@ class AgentCheckpoints:
                 ).fetchone()
             if previous:
                 if previous["state"] != "applied":
-                    raise ValueError("O lote anterior não pode ser aplicado automaticamente.")
+                    raise ValueError("The previous batch cannot be applied automatically.")
                 return
             if plan["reverses"]:
                 current = (self.round_plan(scope, plan["rounds"]) if "rounds" in plan
                            else self.restore_plan(scope, plan["reverses"][0]))
                 if current != plan:
-                    raise ValueError("A linha do tempo mudou. Revise a restauração novamente.")
+                    raise ValueError("The timeline has changed. Review the restore again.")
             paths = {name: self.path(scope, name)[1] for name in plan["changes"]}
             for name, path in paths.items():
                 if self.read(path) != plan["changes"][name]["before"]:
-                    raise ValueError(f"{name} mudou desde que foi aberto. Revise novamente.")
+                    raise ValueError(f"{name} changed since it was opened. Review again.")
             with self.workspace.connection() as db:
                 db.execute("INSERT INTO agent_file_changes VALUES (?,?,?,?,?,?,?,?)", (
                     identifier, session, workspace, base, "pending", time.time(),
@@ -209,7 +209,7 @@ class AgentCheckpoints:
                 for name, path in paths.items():
                     change = plan["changes"][name]
                     if self.read(path) != change["before"]:
-                        raise ValueError(f"{name} mudou durante a aplicação do lote.")
+                        raise ValueError(f"{name} changed during batch application.")
                     self.write(path, change["after"])
             except BaseException:
                 # Keep the intent durable. Recover only when the file versions
@@ -267,7 +267,7 @@ class AgentCheckpoints:
             current = {name: self.read(path) for name, path in paths.items()}
             if any(current[name] not in (change["before"], change["after"]) for name, change in changes.items()):
                 self.settle(row["id"], "conflict")
-                raise RuntimeError("Um arquivo mudou fora do lote. A ponte preservou a versão encontrada.")
+                raise RuntimeError("A file changed outside of the batch. The bridge preserved the version found.")
             if not rollback and all(current[name] == change["after"] for name, change in changes.items()):
                 self.settle(row["id"], "applied", json.loads(row["reverses"]))
                 continue

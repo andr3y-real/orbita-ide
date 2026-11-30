@@ -23,9 +23,9 @@ def configuration():
     try:
         values = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
     except (OSError, ValueError):
-        raise ValueError("A configuração local de build está ilegível.") from None
+        raise ValueError("The local build configuration is unreadable.") from None
     if not isinstance(values, dict):
-        raise ValueError("A configuração local de build precisa ser um objeto JSON.")
+        raise ValueError("The local build configuration must be a JSON object.")
     keys = SIGNING | SDK_VARS
     configured.update({key: values[key] for key in keys if isinstance(values.get(key), str) and values[key]})
     configured.update({key: os.environ[key] for key in keys if os.environ.get(key)})
@@ -43,9 +43,9 @@ def sdk_environment(config, *, test):
         required.extend([tools / "lib/d8.jar", tools / "lib/apksigner.jar"])
     missing = [str(path) for path in required if not path.is_file()]
     if not test and (not aapt or not os.access(aapt, os.X_OK)):
-        missing.append("aapt2 executável")
+        missing.append("aapt2 executable")
     if missing:
-        raise ValueError("Dependências Android ausentes: " + ", ".join(missing))
+        raise ValueError("Missing Android dependencies: " + ", ".join(missing))
     env = {key: value for key, value in os.environ.items() if key not in SIGNING}
     env.update(ANDROID_SDK_ROOT=str(sdk), ANDROID_BUILD_TOOLS=str(tools), ECJ_JAR=str(ecj))
     if aapt:
@@ -66,12 +66,12 @@ def main():
         key = Path(config.get("ORBITA_IDE_SIGNING_KEY", str(ROOT / "signing/orbita-ide.p12"))).expanduser()
         password = config.get("ORBITA_IDE_KS_PASS")
         if not key.is_file():
-            raise ValueError("Chave de assinatura ausente em signing/orbita-ide.p12 ou ORBITA_IDE_SIGNING_KEY.")
+            raise ValueError("Missing signing key in signing/orbita-ide.p12 or ORBITA_IDE_SIGNING_KEY.")
         if not password:
-            raise ValueError("Senha do assinador ausente (ORBITA_IDE_KS_PASS).")
+            raise ValueError("Missing signing password (ORBITA_IDE_KS_PASS).")
         version = xml.parse("AndroidManifest.xml").getroot().get("{http://schemas.android.com/apk/res/android}versionName")
         if not version or not all(part.isdecimal() for part in version.split(".")):
-            raise ValueError("Versão inválida no manifesto Android.")
+            raise ValueError("Invalid version in Android manifest.")
         directory = ROOT / "build"
         directory.mkdir(exist_ok=True)
         output = directory / f"Orbita-IDE-{version}.apk"
@@ -90,7 +90,7 @@ def main():
                                        "--out", str(candidate), str(directory / "aligned.apk")],
                                       env=sign_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 if sign.returncode:
-                    raise ValueError("O assinador recusou a configuração local. Confira a chave, o alias e as senhas.")
+                    raise ValueError("The signer rejected the local configuration. Check the key, alias and passwords.")
                 subprocess.run([*signer, "verify", "--verbose", "--print-certs", str(candidate)], env=env, check=True)
                 subprocess.run([env["AAPT2"], "dump", "badging", str(candidate)], env=env, check=True)
                 candidate.replace(output)

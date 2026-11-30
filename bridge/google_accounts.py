@@ -47,7 +47,7 @@ def parse_oauth(doc):
                 or not isinstance(secret, str) or not 6 <= len(secret) <= 300):
             raise ValueError
     except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError("Use um JSON OAuth do tipo aplicativo para computador.") from exc
+        raise ValueError("Use a desktop application type JSON OAuth.") from exc
     return client_id, secret
 
 
@@ -68,10 +68,10 @@ def _decode_runtime_bytes(encoded):
     return bytes(byte ^ key[index % len(key)] for index, byte in enumerate(raw)).decode("utf-8")
 
 
-# Decodificação em runtime apenas para o client OAuth público padrão da ponte,
-# evitando manter as strings literais em texto puro no código-fonte.
-# Usuários podem sobrescrever com seu próprio client via --google-oauth-client
-# ou pelas variáveis de ambiente ORBITA_GOOGLE_CLIENT_ID e ORBITA_GOOGLE_CLIENT_SECRET.
+# Runtime decoding only for the bridge's default public OAuth client,
+# avoiding keeping string literals in plain text in the source code.
+# Users can override with their own client via --google-oauth-client
+# or by the environment variables ORBITA_GOOGLE_CLIENT_ID and ORBITA_GOOGLE_CLIENT_SECRET.
 def _default_oauth_client():
     return {
         "installed": {
@@ -91,7 +91,7 @@ def server_oauth_config(path):
     try:
         return parse_oauth({"installed": {"client_id": client_id, "client_secret": client_secret}})
     except ValueError as exc:
-        raise ValueError("Configure ORBITA_GOOGLE_CLIENT_ID e ORBITA_GOOGLE_CLIENT_SECRET juntos na ponte.") from exc
+        raise ValueError("Configure ORBITA_GOOGLE_CLIENT_ID and ORBITA_GOOGLE_CLIENT_SECRET together on the bridge.") from exc
 
 
 def request_json(url, *, form=None, body=None, access_token=None):
@@ -115,9 +115,9 @@ def request_json(url, *, form=None, body=None, access_token=None):
         status = exc.code
         exc.close()
         raise BridgeError(status if status in {401, 403, 429} else 502, "google_http_error",
-                          f"O Google respondeu HTTP {status}.") from exc
+                          f"Google returned HTTP {status}.") from exc
     except (OSError, ValueError) as exc:
-        raise BridgeError(502, "google_connection_error", "A conexão com o Google falhou.") from exc
+        raise BridgeError(502, "google_connection_error", "Connection to Google failed.") from exc
 
 
 def encode_challenge(verifier):
@@ -125,7 +125,7 @@ def encode_challenge(verifier):
 
 
 def quota_groups(data):
-    groups = data.get("groups") or [{"displayName": "Cotas da conta", "buckets": data.get("buckets", [])}]
+    groups = data.get("groups") or [{"displayName": "Account quotas", "buckets": data.get("buckets", [])}]
     result = []
     for group in groups:
         rows = []
@@ -141,7 +141,7 @@ def quota_groups(data):
                     reset = int(reset["seconds"])
                 except (TypeError, ValueError, KeyError):
                     reset = None
-            rows.append({"id": bucket.get("bucketId"), "name": bucket.get("displayName") or bucket.get("bucketId") or "Cota",
+            rows.append({"id": bucket.get("bucketId"), "name": bucket.get("displayName") or bucket.get("bucketId") or "Quota",
                          "window": bucket.get("window") or "", "remaining_percent": percent,
                          "remaining_amount": bucket.get("remainingAmount"), "reset_at": reset,
                          "description": bucket.get("description") or "", "disabled": bool(bucket.get("disabled"))})
@@ -274,7 +274,7 @@ class GoogleAccounts:
     def required(self):
         if not self.config:
             raise BridgeError(503, "google_client_required",
-                              "O login com Google aguarda a configuração da ponte do Órbita.")
+                              "Set up the Órbita bridge before signing in with Google.")
 
     def start(self, port):
         self.required()
@@ -283,7 +283,7 @@ class GoogleAccounts:
             now = time.monotonic()
             self.attempts = {key: value for key, value in self.attempts.items() if value["expires"] > now}
             if len(self.attempts) >= 8:
-                raise BridgeError(429, "login_already_pending", "Aguarde os logins anteriores expirarem.")
+                raise BridgeError(429, "login_already_pending", "Wait for previous logins to expire.")
             self.attempts[state] = {"verifier": verifier, "port": port, "expires": now + TTL, "status": "pending"}
         return {"attempt": state, "url": f"http://127.0.0.1:{port}{START_PATH}?{urlencode({'state': state})}",
                 "expires_in": TTL}
@@ -291,7 +291,7 @@ class GoogleAccounts:
     def attempt(self, state):
         item = self.attempts.get(state)
         if not item or time.monotonic() > item["expires"]:
-            raise BridgeError(404, "google_login_expired", "A tentativa de login expirou.")
+            raise BridgeError(404, "google_login_expired", "Login attempt timed out.")
         return item
 
     def login_url(self, state, port):
@@ -299,7 +299,7 @@ class GoogleAccounts:
         with self.lock:
             item = self.attempt(state)
             if item["status"] != "pending" or item["port"] != port:
-                raise BridgeError(409, "google_login_invalid", "A tentativa de login não está disponível.")
+                raise BridgeError(409, "google_login_invalid", "Login attempt is not available.")
             item["status"] = "opened"
             return AUTH + "?" + urlencode({
                 "client_id": self.config[0], "redirect_uri": self.callback_url(port),
@@ -320,37 +320,37 @@ class GoogleAccounts:
     def finish_login(self, state, code, cookie, port):
         self.required()
         if not state or not cookie or not hmac.compare_digest(state, cookie):
-            raise BridgeError(400, "google_login_state", "A sessão do navegador não corresponde ao login.")
+            raise BridgeError(400, "google_login_state", "Browser session does not match login.")
         with self.lock:
             item = self.attempt(state)
             if item["status"] != "opened" or item["port"] != port:
-                raise BridgeError(409, "google_login_invalid", "A tentativa de login já foi usada.")
+                raise BridgeError(409, "google_login_invalid", "The login attempt has already been used.")
             verifier = item.pop("verifier")
             client = self.config
             item["status"] = "exchanging"
         try:
             if not code:
-                raise BridgeError(400, "google_login_cancelled", "O login foi cancelado no navegador.")
+                raise BridgeError(400, "google_login_cancelled", "Login has been canceled in the browser.")
             token = request_json(TOKEN, form={
                 "grant_type": "authorization_code", "code": code, "client_id": client[0],
                 "client_secret": client[1], "redirect_uri": self.callback_url(port), "code_verifier": verifier,
             })
             access = token.get("access_token")
             if not isinstance(access, str) or not access:
-                raise BridgeError(502, "google_invalid_token", "O Google não retornou uma sessão utilizável.")
+                raise BridgeError(502, "google_invalid_token", "Google did not return a usable session.")
             profile = request_json(PROFILE, access_token=access)
             subject, email = profile.get("sub"), profile.get("email")
             if (not isinstance(subject, str) or not ID_PATTERN.fullmatch(subject)
                     or not isinstance(email, str) or not 1 <= len(email) <= 254
                     or profile.get("email_verified") is not True):
-                raise BridgeError(403, "google_unverified_account", "O Google não confirmou a identidade da conta.")
+                raise BridgeError(403, "google_unverified_account", "Google has not confirmed the identity of the account.")
             with self.lock, self.db() as db:
                 if self.config != client or self.attempts.get(state) is not item:
-                    raise BridgeError(409, "google_client_changed", "O cliente OAuth mudou. Inicie outro login.")
+                    raise BridgeError(409, "google_client_changed", "Client OAuth has changed. Start another login.")
                 old = db.execute("SELECT refresh FROM accounts WHERE id=?", (subject,)).fetchone()
                 refresh = token.get("refresh_token") or (old["refresh"] if old else None)
                 if not refresh:
-                    raise BridgeError(403, "google_missing_refresh", "Autorize o acesso offline no Google.")
+                    raise BridgeError(403, "google_missing_refresh", "Allow offline access on Google.")
                 values = (subject, email, access, refresh, time.time() + int(token.get("expires_in", 3600)))
                 db.execute("""INSERT INTO accounts(id,email,access,refresh,expires) VALUES(?,?,?,?,?)
                     ON CONFLICT(id) DO UPDATE SET email=excluded.email,access=excluded.access,
@@ -359,7 +359,7 @@ class GoogleAccounts:
             with self.lock:
                 item.update(status="connected", account_id=subject)
         except (BridgeError, ValueError, TypeError) as exc:
-            message = str(exc) if isinstance(exc, BridgeError) else "O Google retornou um formato de login inesperado."
+            message = str(exc) if isinstance(exc, BridgeError) else "Google returned an unexpected login format."
             with self.lock:
                 item.update(status="failed", error=message)
             raise BridgeError(400, "google_login_failed", message) from exc
@@ -385,7 +385,7 @@ class GoogleAccounts:
         with self.db() as db:
             row = db.execute("SELECT * FROM accounts WHERE id=?", (identifier,)).fetchone()
             if not row:
-                raise BridgeError(404, "google_account_missing", "A conta Google não está conectada.")
+                raise BridgeError(404, "google_account_missing", "Google account is not connected.")
             return dict(row)
 
     def access(self, identifier):
@@ -397,7 +397,7 @@ class GoogleAccounts:
             token = request_json(TOKEN, form={"grant_type": "refresh_token", "refresh_token": row["refresh"],
                                              "client_id": self.config[0], "client_secret": self.config[1]})
             if not token.get("access_token"):
-                raise BridgeError(502, "google_refresh_failed", "Reconecte a conta Google.")
+                raise BridgeError(502, "google_refresh_failed", "Reconnect the Google account.")
             with self.db() as db:
                 db.execute("UPDATE accounts SET access=?,refresh=?,expires=? WHERE id=?", (
                     token["access_token"], token.get("refresh_token") or row["refresh"],
@@ -427,7 +427,7 @@ class GoogleAccounts:
             project = proj_obj.get("id") if isinstance(proj_obj, dict) else proj_obj
         if not isinstance(project, str) or not project:
             raise BridgeError(403, "google_project_missing",
-                              "A conta entrou no Google, mas o Code Assist não concedeu um projeto a este cliente.")
+                              "The account entered Google, but Code Assist did not award a project to this client.")
         with self.db() as db:
             db.execute("""UPDATE accounts SET project=?,
                 models=CASE WHEN project IS ? THEN models ELSE NULL END,
@@ -443,7 +443,7 @@ class GoogleAccounts:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT project,model FROM accounts WHERE id=?", (identifier,)).fetchone()
             if not row or row["project"] != project:
-                raise BridgeError(409, "google_project_changed", "A conta mudou. Atualize o catálogo.")
+                raise BridgeError(409, "google_project_changed", "The account has changed. Update the catalogue.")
             selected = row["model"] if row["model"] in available else next(
                 (model["id"] for model in models if model["default"]), models[0]["id"] if models else None,
             )
@@ -464,17 +464,17 @@ class GoogleAccounts:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT model,models FROM accounts WHERE id=?", (identifier,)).fetchone()
             if row is None:
-                raise BridgeError(404, "google_account_missing", "A conta Google não está conectada.")
+                raise BridgeError(404, "google_account_missing", "Google account is not connected.")
             if model is not None or thinking_level is not None:
                 selected = model if model is not None else row["model"]
                 models = {entry["id"]: entry for entry in json.loads(row["models"] or "[]")}
                 if selected not in models:
-                    raise BridgeError(400, "google_model_invalid", "O modelo não está no catálogo desta conta.")
+                    raise BridgeError(400, "google_model_invalid", "The model is not in the catalog for this account.")
                 if thinking_level is not None:
                     levels = models[selected].get("thinking_levels", [])
                     if not levels or (thinking_level and thinking_level not in levels):
                         raise BridgeError(400, "google_thinking_invalid",
-                                          "Esse nível de raciocínio não está disponível para o modelo selecionado.")
+                                          "This level of reasoning is not available for the selected model.")
                     if thinking_level:
                         db.execute("INSERT OR REPLACE INTO model_thinking VALUES (?,?,?)",
                                    (identifier, selected, thinking_level))
@@ -503,12 +503,12 @@ class GoogleAccounts:
             priority = [key for key in priority if key in known]
             if "enabled" in data:
                 if not isinstance(data["enabled"], bool):
-                    raise ValueError("Informe se a troca automática está ativa.")
+                    raise ValueError("Inform whether automatic switching is active.")
                 enabled = data["enabled"]
             if "priority" in data:
                 order = data["priority"]
                 if not isinstance(order, list) or any(not isinstance(key, str) or key not in known for key in order):
-                    raise ValueError("Selecione somente contas conectadas.")
+                    raise ValueError("Select only connected accounts.")
                 priority = list(dict.fromkeys(order))
             priority.extend(row["id"] for row in accounts if row["id"] not in priority)
             if data:
@@ -524,7 +524,7 @@ class GoogleAccounts:
             return selected
         model = next((model for model in candidates if model.get("default")), candidates[0] if candidates else None)
         if model is None:
-            raise BridgeError(409, "vision_required", "Atualize o catálogo de uma conta Google com um modelo de visão.")
+            raise BridgeError(409, "vision_required", "Update a Google account's catalog with a vision template.")
         return {**{key: value for key, value in selected.items() if key != "thinking_level"}, "model": model["id"]}
 
     def web_selection(self, selected):
@@ -576,7 +576,7 @@ class GoogleAccounts:
                 WHERE s.slot=1
             """).fetchone()
         if not row or not row["model"] or not row["project"]:
-            raise BridgeError(503, "google_model_required", "Conecte uma conta Google, carregue o catálogo e escolha um modelo.")
+            raise BridgeError(503, "google_model_required", "Connect a Google account, upload the catalog and choose a model.")
         self.required()
         selected = {"account_id": row["id"], "model": row["model"], "project": row["project"]}
         level = cached_thinking_level(row["level"], row["model"], json.loads(row["models"] or "[]"))

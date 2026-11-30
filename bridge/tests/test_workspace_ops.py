@@ -177,7 +177,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(changes["letter.txt"]["status"], "MM")
         self.assertEqual((changes["letter.txt"]["additions"], changes["letter.txt"]["deletions"]), (1, 1))
         self.assertIn("+staged version", self.call("workspace.git.diff", staged=True)["diff"])
-        with self.assertRaisesRegex(ValueError, "em stage mudaram"):
+        with self.assertRaisesRegex(ValueError, "staged files have changed"):
             self.call("workspace.git.commit", paths=["letter.txt"], message="Partial", staged_only=True, confirm=True)
         self.call("workspace.git.stage", file="new.txt", stage=False, confirm=True)
         self.call("workspace.git.commit", paths=["letter.txt"], message="Commit index", staged_only=True, confirm=True)
@@ -311,7 +311,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual((destination / "notas.txt").read_text(), "notas do chat")
         self.assertEqual((self.workspace.roots["chat-files"] / "notas.txt").read_text(), "notas do chat")
         (destination / "existente.txt").write_text("original")
-        with self.assertRaisesRegex(ValueError, "Já existe"):
+        with self.assertRaisesRegex(ValueError, "already an item"):
             self.workspace.handle_task("files.write", {"path": "existente.txt", "text": "novo"},
                                        "chat-files", publish_chat=True)
         self.assertEqual((destination / "existente.txt").read_text(), "original")

@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.graphics.Color;
 import android.text.Editable;
 import android.text.InputType;
@@ -75,23 +77,23 @@ final class OrbitProviderEditor {
         ScrollView scroll = ui.scroll();
         scroll.addView(root);
 
-        ui.add(root, ui.pill("Importar do models.dev", "cloud", false, this::openModelsDevPicker), MATCH, 38);
+        ui.add(root, ui.pill(localized(R.string.import_from_models_dev), "cloud", false, this::openModelsDevPicker), MATCH, 38);
         ui.gap(root, 12);
 
-        ui.add(root, ui.text("Nome do provedor", 12, MUTED), MATCH, WRAP);
+        ui.add(root, ui.text(localized(R.string.provider_name), 12, MUTED), MATCH, WRAP);
         ui.gap(root, 4);
-        nameInput = ui.field("Ex: OpenRouter, Groq, Meu Proxy", editing ? existing.optString("name") : "", false);
+        nameInput = ui.field(localized(R.string.ui_e_g_openrouter_groq_my_proxy), editing ? existing.optString("name") : "", false);
         ui.add(root, nameInput, MATCH, WRAP);
         ui.gap(root, 12);
 
-        ui.add(root, ui.text("Base URL (OpenAI-compatible)", 12, MUTED), MATCH, WRAP);
+        ui.add(root, ui.text(localized(R.string.ui_base_url_openai_compatible), 12, MUTED), MATCH, WRAP);
         ui.gap(root, 4);
         urlInput = ui.field("https://.../v1", editing ? existing.optString("base_url") : "", false);
         urlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         ui.add(root, urlInput, MATCH, WRAP);
         ui.gap(root, 12);
 
-        ui.add(root, ui.text(editing ? "API Key (deixe vazio para manter a atual)" : "API Key", 12, MUTED), MATCH, WRAP);
+        ui.add(root, ui.text(editing ? localized(R.string.api_key_leave_empty_to_keep_the) : "API Key", 12, MUTED), MATCH, WRAP);
         ui.gap(root, 4);
         LinearLayout keyRow = ui.row();
         keyRow.setBackground(ui.background(ITEM, 12, BORDER));
@@ -103,7 +105,7 @@ final class OrbitProviderEditor {
         keyInput.setBackgroundColor(0);
         keyInput.setPadding(0, ui.dp(8), 0, ui.dp(8));
         ui.flex(keyRow, keyInput);
-        ImageView eyeBtn = ui.iconButton("eye", "Mostrar ou ocultar chave", 16, () -> {
+        ImageView eyeBtn = ui.iconButton("eye", localized(R.string.show_or_hide_key), 16, () -> {
             keyVisible = !keyVisible;
             keyInput.setTransformationMethod(keyVisible ? null : PasswordTransformationMethod.getInstance());
             keyInput.setSelection(keyInput.getText().length());
@@ -112,14 +114,14 @@ final class OrbitProviderEditor {
         ui.add(root, keyRow, MATCH, WRAP);
         ui.gap(root, 12);
 
-        ui.add(root, ui.text("Janela de contexto padrão (opcional)", 12, MUTED), MATCH, WRAP);
+        ui.add(root, ui.text(localized(R.string.default_context_window_optional), 12, MUTED), MATCH, WRAP);
         ui.gap(root, 4);
         long existingCtx = editing ? existing.optLong("context_length", 0) : 0;
-        contextLimitInput = ui.field("Automático (ex: 256k, 1M, 200000)", existingCtx > 0 ? Long.toString(existingCtx) : "", false);
+        contextLimitInput = ui.field(localized(R.string.automatic_ex_256k_1m_200000), existingCtx > 0 ? Long.toString(existingCtx) : "", false);
         ui.add(root, contextLimitInput, MATCH, WRAP);
         ui.gap(root, 10);
 
-        TextView toggleHeaders = ui.text("Headers opcionais (JSON) ⌄", 12, ACCENT);
+        TextView toggleHeaders = ui.text(localized(R.string.ui_optional_headers_json), 12, ACCENT);
         ui.padding(toggleHeaders, 2, 6);
         ui.clickable(toggleHeaders, BG, 6, 0, () -> {
             boolean show = headersBox.getVisibility() != View.VISIBLE;
@@ -147,20 +149,20 @@ final class OrbitProviderEditor {
         ui.gap(root, 8);
 
         LinearLayout actions = ui.row();
-        ui.flex(actions, ui.pill("Testar e buscar modelos", "refresh", false, this::testConnection));
+        ui.flex(actions, ui.pill(localized(R.string.test_and_search_for_models), "refresh", false, this::testConnection));
         if (editing) {
             ui.gap(actions, 8);
-            ui.add(actions, ui.pill("Excluir", "trash", false, this::confirmDelete), WRAP, 38);
+            ui.add(actions, ui.pill(localized(R.string.delete_2), "trash", false, this::confirmDelete), WRAP, 38);
         }
         ui.add(root, actions, MATCH, WRAP);
         ui.gap(root, 10);
-        ui.add(root, ui.pill("Salvar provedor", "check", true, this::save), MATCH, 42);
+        ui.add(root, ui.pill(localized(R.string.save_provider), "check", true, this::save), MATCH, 42);
 
         sheet = new OrbitAssistantSheet.Builder(ui)
                 .setOnboardingStyle(onboarding)
-                .setTitle(editing ? "Editar provedor" : "Adicionar provedor")
+                .setTitle(editing ? localized(R.string.edit_provider) : localized(R.string.add_provider_2))
                 .setView(scroll)
-                .setNegativeButton("Cancelar", null)
+                .setNegativeButton(localized(R.string.cancel), null)
                 .show();
     }
 
@@ -172,16 +174,16 @@ final class OrbitProviderEditor {
         String rawHeaders = headersInput.getText().toString().trim();
 
         if (name.isEmpty()) {
-            showStatus("Informe o nome do provedor.", true);
+            showStatus(localized(R.string.enter_the_name_of_the_provider), true);
             return null;
         }
         if (baseUrl.isEmpty()) {
-            showStatus("Informe a Base URL do provedor.", true);
+            showStatus(localized(R.string.enter_the_provider_s_base_url), true);
             return null;
         }
         boolean editing = existing != null && !existing.optString("id").isEmpty();
         if (requireKey && !editing && apiKey.isEmpty()) {
-            showStatus("Informe a API Key do provedor.", true);
+            showStatus(localized(R.string.enter_the_provider_s_api_key), true);
             return null;
         }
         JSONObject headers = null;
@@ -189,7 +191,7 @@ final class OrbitProviderEditor {
             try {
                 headers = new JSONObject(rawHeaders);
             } catch (JSONException e) {
-                showStatus("Headers opcionais devem ser um JSON válido.", true);
+                showStatus(localized(R.string.optional_headers_must_be_a_valid_json), true);
                 return null;
             }
         }
@@ -239,12 +241,12 @@ final class OrbitProviderEditor {
     private void testConnection() {
         JSONObject payload = buildPayload(true);
         if (payload == null) return;
-        showLoading("Consultando /models…");
+        showLoading(localized(R.string.ui_querying_models));
         requester.request("providers.fetch_models", payload, result -> {
             if (sheet == null || !sheet.isShowing()) return;
             testedModels = result.optJSONArray("models");
             int count = result.optInt("count", testedModels == null ? 0 : testedModels.length());
-            showStatus("Conexão OK · " + count + (count == 1 ? " modelo encontrado." : " modelos encontrados."), false);
+            showStatus(localized(R.string.connection_ok) + count + (count == 1 ? localized(R.string.model_found) : localized(R.string.models_found)), false);
         }, error -> {
             if (sheet == null || !sheet.isShowing()) return;
             showStatus(error, true);
@@ -256,7 +258,7 @@ final class OrbitProviderEditor {
         JSONObject payload = buildPayload(true);
         if (payload == null) return;
         saving = true;
-        showLoading("Salvando provedor…");
+        showLoading(localized(R.string.saving_provider));
         requester.request("providers.save", payload, result -> {
             if (sheet == null || !sheet.isShowing()) return;
             JSONObject saved = result.optJSONObject("provider");
@@ -285,13 +287,13 @@ final class OrbitProviderEditor {
     private void confirmDelete() {
         if (existing == null) return;
         String id = existing.optString("id");
-        String name = existing.optString("name", "este provedor");
+        String name = existing.optString("name", localized(R.string.this_provider));
         new OrbitAssistantSheet.Builder(ui)
                 .setOnboardingStyle(onboarding)
-                .setTitle("Excluir provedor")
-                .setMessage("Remover \"" + name + "\" e seus modelos salvos?")
-                .setNegativeButton("Cancelar", null)
-                .setPositiveButton("Excluir", (d, w) -> {
+                .setTitle(localized(R.string.delete_provider))
+                .setMessage(localized(R.string.remove_3) + name + localized(R.string.and_its_saved_models))
+                .setNegativeButton(localized(R.string.cancel), null)
+                .setPositiveButton(localized(R.string.delete_2), (d, w) -> {
                     JSONObject payload = new JSONObject();
                     try { payload.put("id", id); } catch (JSONException ignored) { }
                     requester.request("providers.delete", payload, res -> {
@@ -312,7 +314,7 @@ final class OrbitProviderEditor {
         searchBox.setPadding(ui.dp(10), ui.dp(2), ui.dp(6), ui.dp(2));
         ui.add(searchBox, ui.icon("search", 16, MUTED), 22, 22);
         ui.gap(searchBox, 8);
-        EditText searchInput = ui.field("Buscar provedor (OpenRouter, Groq, DeepSeek…)", "", false);
+        EditText searchInput = ui.field(localized(R.string.search_provider_openrouter_groq_deepseek), "", false);
         searchInput.setBackgroundColor(Color.TRANSPARENT);
         searchInput.setPadding(0, ui.dp(8), 0, ui.dp(8));
         ui.flex(searchBox, searchInput);
@@ -320,7 +322,7 @@ final class OrbitProviderEditor {
         ui.gap(searchRow, 6);
 
         LinearLayout list = ui.column();
-        TextView statusTv = ui.text("Carregando catálogo models.dev…", 11, MUTED);
+        TextView statusTv = ui.text(localized(R.string.loading_catalog_models_dev), 11, MUTED);
 
         final OrbitAssistantSheet[] pickerRef = new OrbitAssistantSheet[1];
         final JSONArray[] allProviders = new JSONArray[]{new JSONArray()};
@@ -353,7 +355,7 @@ final class OrbitProviderEditor {
                     testedModels = null;
                     if (pickerRef[0] != null && pickerRef[0].isShowing()) pickerRef[0].dismiss();
                     keyInput.requestFocus();
-                    showStatus("Preenchido via models.dev (" + count + " modelos). Cole sua API Key.", false);
+                    showStatus(localized(R.string.ui_filled_in_from_models_dev) + count + localized(R.string.models_paste_your_api_key), false);
                 });
 
                 LinearLayout info = ui.column();
@@ -364,7 +366,7 @@ final class OrbitProviderEditor {
                 ui.flex(titleRow, titleTv);
                 if (count > 0) {
                     ui.gap(titleRow, 6);
-                    TextView badge = ui.text(count + " modelos", 10, MUTED);
+                    TextView badge = ui.text(count + localized(R.string.models), 10, MUTED);
                     badge.setBackground(ui.background(SURFACE, 6, BORDER));
                     ui.padding(badge, 6, 2);
                     ui.add(titleRow, badge, WRAP, WRAP);
@@ -381,13 +383,13 @@ final class OrbitProviderEditor {
             }
             if (shown == 0) {
                 LinearLayout empty = ui.boxed(14);
-                ui.add(empty, ui.text("Nenhum provedor encontrado no catálogo.", 12, MUTED), MATCH, WRAP);
+                ui.add(empty, ui.text(localized(R.string.no_providers_found_in_the_catalog), 12, MUTED), MATCH, WRAP);
                 ui.add(list, empty, MATCH, WRAP);
             }
         };
 
         Runnable loadProviders = () -> {
-            statusTv.setText("Consultando catálogo models.dev…");
+            statusTv.setText(localized(R.string.consult_catalog_models_dev));
             JSONObject req = new JSONObject();
             try {
                 req.put("only_with_api", true);
@@ -400,10 +402,10 @@ final class OrbitProviderEditor {
                 int totalModels = st == null ? 0 : st.optInt("model_count", 0);
                 int totalProviders = allProviders[0] == null ? 0 : allProviders[0].length();
                 if (totalProviders > 0) {
-                    statusTv.setText(totalProviders + " provedores · " + totalModels + " modelos no models.dev");
+                    statusTv.setText(totalProviders + localized(R.string.providers_2) + totalModels + localized(R.string.models_on_models_dev));
                 } else {
                     String err = st == null ? "" : st.optString("last_error", "");
-                    statusTv.setText(err.isEmpty() ? "Catálogo vazio. Toque em atualizar." : err);
+                    statusTv.setText(err.isEmpty() ? localized(R.string.empty_catalogue_tap_update) : err);
                 }
                 renderList.run();
             }, err -> {
@@ -412,8 +414,8 @@ final class OrbitProviderEditor {
             });
         };
 
-        ui.add(searchRow, ui.iconButton("refresh", "Sincronizar models.dev", 16, () -> {
-            statusTv.setText("Sincronizando models.dev/api.json…");
+        ui.add(searchRow, ui.iconButton("refresh", localized(R.string.ui_sync_models_dev), 16, () -> {
+            statusTv.setText(localized(R.string.ui_syncing_models_dev_api_json));
             JSONObject syncReq = new JSONObject();
             try { syncReq.put("force", true); } catch (JSONException ignored) { }
             requester.request("models_dev.sync", syncReq, res -> loadProviders.run(), err -> {
@@ -439,9 +441,9 @@ final class OrbitProviderEditor {
 
         pickerRef[0] = new OrbitAssistantSheet.Builder(ui)
                 .setOnboardingStyle(onboarding)
-                .setTitle("Provedores (models.dev)")
+                .setTitle(localized(R.string.providers_models_dev))
                 .setView(root)
-                .setNegativeButton("Fechar", null)
+                .setNegativeButton(localized(R.string.close), null)
                 .show();
 
         loadProviders.run();

@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -37,8 +39,8 @@ final class OrbitSubagentSheet {
         this.onUpdate = onUpdate;
         this.copyResult = copyResult;
         body = ui.column();
-        dialog = new OrbitAssistantSheet.Builder(ui).setTitle("Subagentes")
-                .setView(body).setPositiveButton("Fechar", null).create();
+        dialog = new OrbitAssistantSheet.Builder(ui).setTitle(localized(R.string.ui_subagents))
+                .setView(body).setPositiveButton(localized(R.string.close), null).create();
         render();
         dialog.show();
     }
@@ -117,7 +119,7 @@ final class OrbitSubagentSheet {
     private void renderDetail(JSONObject agent) {
         String id = agent.optString("id");
         String state = agent.optString("state");
-        ui.add(body, ui.pill("Todos os subagentes", null, false, () -> select("")), WRAP, 36);
+        ui.add(body, ui.pill(localized(R.string.ui_all_subagents), null, false, () -> select("")), WRAP, 36);
         ui.gap(body, 9);
         LinearLayout summary = ui.boxed(12);
         addHeading(summary, agent);
@@ -139,7 +141,7 @@ final class OrbitSubagentSheet {
                 metrics += " · " + prefix + OrbitContextSheet.formatCompactTokens(usage.optLong("tokens")) + " tokens";
             } else if (detail.optBoolean("history_available")) {
                 long estimate = detail.optLong("tokens_estimated");
-                metrics += " · ~" + OrbitContextSheet.formatCompactTokens(estimate) + " tokens no histórico";
+                metrics += " · ~" + OrbitContextSheet.formatCompactTokens(estimate) + localized(R.string.tokens_in_history);
             }
             ui.gap(summary, 8);
             ui.add(summary, ui.text(metrics, 11, MUTED), MATCH, WRAP);
@@ -159,8 +161,8 @@ final class OrbitSubagentSheet {
         if (!result.isEmpty()) {
             ui.gap(body, 12);
             LinearLayout heading = ui.row();
-            ui.flex(heading, ui.title("Resultado", 14));
-            ui.add(heading, ui.iconButton("copy", "Copiar resultado", 15, () -> copyResult.accept(result)), 35, 32);
+            ui.flex(heading, ui.title(localized(R.string.result), 14));
+            ui.add(heading, ui.iconButton("copy", localized(R.string.copy_result), 15, () -> copyResult.accept(result)), 35, 32);
             ui.add(body, heading, MATCH, WRAP);
             LinearLayout box = ui.boxed(12);
             TextView output = ui.text(result, 13, TEXT);
@@ -177,18 +179,18 @@ final class OrbitSubagentSheet {
         if (!detailError.isEmpty()) {
             ui.gap(body, 10);
             ui.add(body, ui.text(detailError, 12, ROSE), MATCH, WRAP);
-            ui.add(body, ui.pill("Recarregar atividade", null, false, () -> loadDetail(id)), WRAP, 36);
+            ui.add(body, ui.pill(localized(R.string.reload_activity), null, false, () -> loadDetail(id)), WRAP, 36);
             return;
         }
         if (detail == null) {
             ui.gap(body, 10);
-            ui.add(body, ui.text("Carregando atividade…", 12, MUTED), MATCH, WRAP);
+            ui.add(body, ui.text(localized(R.string.loading_activity), 12, MUTED), MATCH, WRAP);
             return;
         }
         JSONArray activity = detail.optJSONArray("activity");
         if (activity == null || activity.length() == 0) return;
         ui.gap(body, 12);
-        ui.add(body, ui.title("Atividade", 14), MATCH, WRAP);
+        ui.add(body, ui.title(localized(R.string.ui_activity), 14), MATCH, WRAP);
         ui.gap(body, 5);
         LinearLayout timeline = ui.boxed(10);
         for (int i = 0; i < activity.length(); i++) {
@@ -200,7 +202,7 @@ final class OrbitSubagentSheet {
             ui.single(name);
             ui.flex(row, name);
             ui.gap(row, 8);
-            String status = event.has("exit_code") ? "Saída " + event.optInt("exit_code")
+            String status = event.has("exit_code") ? localized(R.string.exit) + event.optInt("exit_code")
                     : stateLabel(event.optString("state"));
             ui.add(row, ui.text(status, 11, stateColor(event.optString("state"))), WRAP, WRAP);
             if (timeline.getChildCount() > 0) ui.add(timeline, ui.line(), MATCH, 1);
@@ -217,10 +219,10 @@ final class OrbitSubagentSheet {
         dot.setBackground(ui.background(stateColor(state), 8, 0));
         ui.add(heading, dot, 7, 7);
         ui.gap(heading, 8);
-        TextView title = ui.title(agent.optString("title", "Subagente"), 15);
+        TextView title = ui.title(agent.optString("title", localized(R.string.ui_subagent)), 15);
         ui.flex(heading, title);
         ui.add(card, heading, MATCH, WRAP);
-        String mode = agent.optString("mode").equals("research") ? "Pesquisa" : "Implementação";
+        String mode = agent.optString("mode").equals("research") ? localized(R.string.search_2) : localized(R.string.implementation);
         ui.gap(card, 3);
         ui.add(card, ui.text(mode + " · " + stateLabel(state), 11, stateColor(state)), MATCH, WRAP);
     }
@@ -264,18 +266,18 @@ final class OrbitSubagentSheet {
 
     private static String stateLabel(String state) {
         switch (state) {
-            case "pending": return "Pendente";
-            case "queued": return "Na fila";
-            case "running": return "Em execução";
-            case "waiting_for_approval": return "Aguardando aprovação";
-            case "paused_quota": return "Pausado por cota";
+            case "pending": return localized(R.string.ui_pending);
+            case "queued": return localized(R.string.in_line);
+            case "running": return localized(R.string.running);
+            case "waiting_for_approval": return localized(R.string.awaiting_approval);
+            case "paused_quota": return localized(R.string.paused_by_quota_2);
             case "stopping": return "Interrompendo";
-            case "completed": return "Concluído";
-            case "failed": return "Falhou";
-            case "unknown": return "Resultado incerto";
-            case "rejected": return "Recusado";
+            case "completed": return localized(R.string.completed_4);
+            case "failed": return localized(R.string.ui_failed);
+            case "unknown": return localized(R.string.uncertain_outcome);
+            case "rejected": return localized(R.string.ui_declined);
             case "cancelled":
-            case "interrupted": return "Interrompido";
+            case "interrupted": return localized(R.string.interrupted);
             default: return state;
         }
     }

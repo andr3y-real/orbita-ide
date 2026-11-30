@@ -169,7 +169,7 @@ class ExternalProviders:
     def save_provider(self, payload):
         name = str(payload.get("name") or "").strip()
         if not name or len(name) > 80:
-            raise ValueError("Informe um nome de até 80 caracteres para o provedor.")
+            raise ValueError("Enter a name of up to 80 characters for the provider.")
         try:
             base_url = normalize_base_url(payload.get("base_url"))
         except ProviderError as exc:
@@ -179,7 +179,7 @@ class ExternalProviders:
         api_key = payload.get("api_key")
         headers = payload.get("headers")
         if headers is not None and not isinstance(headers, dict):
-            raise ValueError("Headers opcionais devem ser um objeto JSON chave/valor.")
+            raise ValueError("Optional headers must be a key/value JSON object.")
         clean_headers = {}
         if isinstance(headers, dict):
             for k, v in headers.items():
@@ -209,7 +209,7 @@ class ExternalProviders:
                 last_error = ""
 
             if not final_key:
-                raise ValueError("Informe a API Key do provedor.")
+                raise ValueError("Enter the provider's API Key.")
 
             record = {
                 "id": provider_id,
@@ -230,10 +230,10 @@ class ExternalProviders:
     def delete_provider(self, provider_id):
         pid = str(provider_id or "").strip()
         if not pid:
-            raise ValueError("Informe o ID do provedor.")
+            raise ValueError("Enter the provider ID.")
         with self._lock:
             if pid not in self._data["providers"]:
-                raise KeyError("Provedor não encontrado.")
+                raise KeyError("Provider not found.")
             del self._data["providers"][pid]
             for scope in SCOPES:
                 sel = self._data["selections"].get(scope)
@@ -285,20 +285,20 @@ class ExternalProviders:
 
     def select_model(self, scope, payload, google=None):
         if scope not in SCOPES:
-            raise ValueError("Escopo inválido. Use 'chat' ou 'dev'.")
+            raise ValueError("Invalid scope. Use 'chat' or 'dev'.")
         provider_id = str(payload.get("provider_id") or "").strip()
         model = str(payload.get("model") or "").strip()
         if not provider_id or not model:
-            raise ValueError("Informe provider_id e model.")
+            raise ValueError("Enter provider_id and model.")
 
         if provider_id == "google":
             if google is None:
-                raise BridgeError(503, "google_unavailable", "Conexão Google indisponível.")
+                raise BridgeError(503, "google_unavailable", "Google connection unavailable.")
             account_id = str(payload.get("account_id") or "").strip()
             if not account_id:
                 account_id = google.status().get("active_account") or ""
             if not account_id:
-                raise BridgeError(400, "google_account_required", "Conecte uma conta Google primeiro.")
+                raise BridgeError(400, "google_account_required", "Connect a Google account first.")
             thinking = payload.get("thinking_level")
             google.select(account_id, model, thinking)
             selection = {
@@ -311,7 +311,7 @@ class ExternalProviders:
             with self._lock:
                 cfg = self._data["providers"].get(provider_id)
                 if not cfg:
-                    raise KeyError("Provedor externo não encontrado.")
+                    raise KeyError("External provider not found.")
                 provider_name = cfg["name"]
             selection = {
                 "provider_id": provider_id,
@@ -329,7 +329,7 @@ class ExternalProviders:
         pid = str(provider_id or "").strip()
         mid = str(model_id or "").strip()
         if not pid or not mid:
-            raise ValueError("Informe provider_id e model_id.")
+            raise ValueError("Enter provider_id and model_id.")
         with self._lock:
             favs = self._data["favorites"]
             entry = {"provider_id": pid, "model_id": mid}
@@ -395,7 +395,7 @@ class ExternalProviders:
         mid = str(model_id or "").strip()
         pid = str(provider_id or "").strip()
         if not mid:
-            raise ValueError("Informe o modelo para ajustar o limite de contexto.")
+            raise ValueError("Enter the model to adjust the context limit.")
         limit = parse_context_limit_input(raw_limit)
         key = f"{pid}:{mid}" if pid else mid
         with self._lock:

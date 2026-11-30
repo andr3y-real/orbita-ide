@@ -107,7 +107,7 @@ def parse_context_limit_input(raw):
         if val <= 0:
             return None
         if val < MIN_MANUAL_CONTEXT_LIMIT or val > MAX_MANUAL_CONTEXT_LIMIT:
-            raise ValueError("Informe um limite entre 1.024 e 100.000.000 tokens.")
+            raise ValueError("Enter a limit between 1,024 and 100,000,000 tokens.")
         return val
     text = str(raw).strip()
     if not text:
@@ -121,7 +121,7 @@ def parse_context_limit_input(raw):
     else:
         match = _LIMIT_INPUT_RE.fullmatch(compact)
         if not match:
-            raise ValueError("Formato inválido. Use números como 256000, 256k ou 1M.")
+            raise ValueError("Invalid format. Use numbers like 256000, 256k or 1M.")
         num_str, suffix = match.groups()
         if suffix:
             num = float(num_str.replace(",", "."))
@@ -129,12 +129,12 @@ def parse_context_limit_input(raw):
             val = int(round(num * mult))
         else:
             if "." in num_str or "," in num_str:
-                raise ValueError("Formato inválido. Use números inteiros ou sufixos k/M (ex: 256k, 1.5M).")
+                raise ValueError("Invalid format. Use integers or k/M suffixes (e.g. 256k, 1.5M).")
             val = int(num_str)
     if val <= 0:
         return None
     if val < MIN_MANUAL_CONTEXT_LIMIT or val > MAX_MANUAL_CONTEXT_LIMIT:
-        raise ValueError("Informe um limite entre 1.024 e 100.000.000 tokens.")
+        raise ValueError("Enter a limit between 1,024 and 100,000,000 tokens.")
     return val
 
 
@@ -275,7 +275,7 @@ def resolve_model_metadata(model_id, *, external_providers=None, selected=None, 
 
 
 def resolve_context_limit_info(model_id, *, external_providers=None, google=None, selected=None, models_dev=None):
-    """Resolve (context_limit, source) from manual override, /models metadata, provider default, models.dev, or known models."""
+    """Resolves (context_limit, source) from manual override, /models metadata, provider default, models.dev , or known models."""
     model = str(model_id or "").strip()
     provider_id = (selected or {}).get("provider_id") if isinstance(selected, dict) else None
 
@@ -341,7 +341,7 @@ def resolve_context_limit_info(model_id, *, external_providers=None, google=None
 
 
 def resolve_context_limit(model_id, *, external_providers=None, google=None, selected=None, models_dev=None):
-    """Resolve context window size from manual override, cached /models metadata, models.dev, or known model defaults."""
+    """Resolves context window size from manual override, cached /models metadata, models.dev , or known model defaults."""
     limit, _ = resolve_context_limit_info(
         model_id,
         external_providers=external_providers,
@@ -353,17 +353,17 @@ def resolve_context_limit(model_id, *, external_providers=None, google=None, sel
 
 
 COMPACT_SYSTEM_PROMPT = (
-    "Você é o motor de compactação de contexto da Órbita IDE. "
-    "Sua tarefa é condensar o histórico antigo da conversa em um resumo técnico denso, preciso e estruturado "
-    "para que o agente continue o trabalho sem perder contexto crítico.\n"
-    "Organize o resumo exatamente nestas seções em português brasileiro:\n"
-    "1. **Objetivo principal e intenção do usuário**\n"
-    "2. **Decisões técnicas e arquitetura definida**\n"
-    "3. **Arquivos e símbolos relevantes** (caminhos exatos, funções, classes e alterações já aplicadas)\n"
-    "4. **Erros encontrados, correções e pendências**\n"
-    "5. **Estado atual e próximos passos**\n\n"
-    "Regras:\n"
-    "- Preserve nomes exatos de arquivos, comandos, endpoints, variáveis e decisões.\n"
-    "- Não invente fatos nem execute ferramentas.\n"
-    "- Seja conciso e objetivo, eliminando repetições e saídas verbosas antigas."
+    "You compact conversation history for Órbita IDE. "
+    "Your task is to condense older conversation turns into a dense, accurate, and structured technical summary "
+    "so that the agent can continue its work without losing critical context.\n"
+    "Use exactly these headings in English:\n"
+    "1. **Primary goal and user intent**\n"
+    "2. **Technical decisions and architecture**\n"
+    "3. **Relevant files and symbols** (exact paths, functions, classes and changes already applied)\n"
+    "4. **Errors found, corrections and pending issues**\n"
+    "5. **Current status and next steps**\n\n"
+    "Rules:\n"
+    "- Preserve exact file names, commands, endpoints, variables and decisions.\n"
+    "- Do not invent facts or use tools.\n"
+    "- Be concise and objective, eliminating repetitions and old verbose outputs."
 )

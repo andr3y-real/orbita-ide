@@ -31,16 +31,16 @@ def call_stdio(argv, requests, *, environment=None):
                     if answer is not None:
                         break
                     if not selector.select(max(0, deadline - time.monotonic())):
-                        raise ValueError("O servidor MCP excedeu o tempo de resposta.")
+                        raise ValueError("Server MCP has exceeded its response time.")
                     chunk = os.read(process.stdout.fileno(), 16384)
                     if not chunk or len(buffer) + len(chunk) > 1048576:
-                        raise ValueError("O servidor MCP retornou uma resposta inválida.")
+                        raise ValueError("Server MCP returned an invalid response.")
                     buffer += chunk
                 if "error" in answer:
-                    raise ValueError("O servidor MCP recusou a operação.")
+                    raise ValueError("Server MCP refused the operation.")
             return answer.get("result", {})
     except (OSError, TypeError, KeyError) as exc:
-        raise ValueError("O servidor MCP ficou indisponível.") from exc
+        raise ValueError("Server MCP became unavailable.") from exc
     finally:
         process.terminate()
         try:

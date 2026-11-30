@@ -24,25 +24,25 @@ class AgentWorkspace:
         scoped = "/".join(base_parts + parts)
         cwd = self.workspace.resolve(ws, scoped)
         if not cwd.is_dir() or not cwd.is_relative_to(scope_dir):
-            raise ValueError("Escolha uma pasta do projeto.")
+            raise ValueError("Choose a project folder.")
         return ws, scoped, cwd, scope_dir
 
     def repo(self, scope, path, *, write=False):
         ws, scoped, cwd, bound = self.folder(scope, path, write=write)
         repo = self.workspace.git_root(ws, {"path": scoped})
         if not repo.is_relative_to(bound):
-            raise PermissionError("Vincule a raiz do repositório a este projeto para usar Git no chat.")
+            raise PermissionError("Link the repository root to this project to use Git in chat.")
         return ws, repo
 
     def file(self, ws, repo, name, *, write=False):
         parts = relative_parts(name)
         if not parts:
-            raise ValueError("Escolha um arquivo individual.")
+            raise ValueError("Choose an individual file.")
         base = self.workspace.resolve(ws)
         path = self.workspace.resolve(ws, (repo.joinpath(*parts)).relative_to(base).as_posix(),
                                       must_exist=False, allow_root=False)
         if path.is_dir():
-            raise ValueError("Escolha um arquivo individual.")
+            raise ValueError("Choose an individual file.")
         self.workspace.check_file_policy(self.workspace.permission_paths(ws), path,
                                          FILE_LEVELS["edit" if write else "read"], share=True)
         return path
@@ -115,7 +115,7 @@ class AgentWorkspace:
         with path.open("rb") as handle:
             raw = handle.read(MAX_GIT_BYTES + 1)
         if len(raw) > MAX_GIT_BYTES:
-            raise ValueError("O arquivo excede o tamanho de revisão de commit pelo chat.")
+            raise ValueError("The file exceeds the chat commit review size.")
         return hashlib.sha256(raw).hexdigest()
 
     @staticmethod
@@ -123,15 +123,15 @@ class AgentWorkspace:
         with path.open("rb") as handle:
             raw = handle.read(MAX_GIT_BYTES + 1)
         if len(raw) > MAX_GIT_BYTES:
-            raise ValueError("O arquivo mudou de tamanho durante a revisão.")
+            raise ValueError("The file changed size during review.")
         try:
             text = raw.decode("utf-8")
             if "\x00" in text:
-                raise ValueError("Arquivo binário.")
+                raise ValueError("Binary file.")
         except ValueError as exc:
             if not binary_error:
-                return f"\nArquivo binário novo: {name}\n"
-            raise ValueError("Arquivos binários novos precisam ser revisados pela interface Git.") from exc
+                return f"\nNew binary file: {name}\n"
+            raise ValueError("New binary files need to be reviewed via the Git interface.") from exc
         return "".join(difflib.unified_diff([], text.splitlines(True), fromfile="/dev/null", tofile=name))
 
     def git_plan(self, name, scope, args):
@@ -142,37 +142,37 @@ class AgentWorkspace:
         if name in {"git_branch", "git_switch"}:
             branch = args.get("name")
             if not isinstance(branch, str) or not branch or len(branch) > 170 or branch.startswith("-"):
-                raise ValueError("Nome de branch inválido.")
+                raise ValueError("Invalid branch name.")
             self.workspace.git(repo, ["check-ref-format", "--branch", branch])
             prepared["name"] = branch
             if name == "git_switch":
                 self.workspace.check_file_policy(self.workspace.permission_paths(ws), repo,
                                                  FILE_LEVELS["edit"], include_descendants=True)
                 if self.workspace.git(repo, ["status", "--porcelain=v1"]):
-                    raise ValueError("Salve as alterações pendentes antes de trocar de branch pelo chat.")
+                    raise ValueError("Save pending changes before switching branches via chat.")
                 prepared["target"] = self.workspace.git(repo, ["show-ref", "--verify", "--hash",
                                                                   "refs/heads/" + branch]).decode().strip()
-                return prepared, {"description": f"Trocar para a branch local {branch}?"}
-            return prepared, {"description": f"Criar a branch local {branch} no commit atual?"}
+                return prepared, {"description": f"Switch to local branch {branch}?"}
+            return prepared, {"description": f"Create the local branch {branch} in the current commit?"}
         message, paths = args.get("message"), args.get("paths")
         if not isinstance(message, str) or not message.strip() or len(message) > 500:
-            raise ValueError("Informe uma mensagem de commit de até 500 caracteres.")
+            raise ValueError("Enter a commit message of up to 500 characters.")
         if not isinstance(paths, list) or not 1 <= len(paths) <= 20:
-            raise ValueError("Selecione até 20 arquivos explícitos para o commit.")
+            raise ValueError("Select up to 20 explicit files for commit.")
         files = {self.file(ws, repo, name, write=True): name for name in paths}
         fingerprints = {name: self.fingerprint(file) for file, name in files.items()}
         known = {item["path"]: item for item in self.changes(ws, repo)}
         for name in fingerprints:
             if name not in known or known[name]["original"] or "U" in known[name]["status"]:
-                raise ValueError(f"{name} precisa ser uma alteração individual sem conflito ou rename.")
+                raise ValueError(f"{name} needs to be an individual change without conflict or rename.")
         diff = self.diff(repo, list(fingerprints), head=bool(prepared["head"]))
         for file, name in files.items():
             if known[name]["status"] == "??":
                 diff += self.untracked_diff(file, name)
         if len(diff) > 64_000:
-            raise ValueError("O diff do commit é grande demais para revisar pelo chat.")
+            raise ValueError("The commit diff is too large to review via chat.")
         prepared.update(message=message, fingerprints=fingerprints, diff_hash=hashlib.sha256(diff.encode()).hexdigest())
-        return prepared, {"description": f"Criar um commit local com a mensagem:\n{message}", "diff": diff,
+        return prepared, {"description": f"Create a local commit with the message:\n{message}", "diff": diff,
                           "steps": [{"action": "workspace.git.commit", "payload": {"path": name}} for name in fingerprints]}
 
     def git_execute(self, name, scope, prepared):
@@ -182,7 +182,7 @@ class AgentWorkspace:
                 **prepared, "paths": list(prepared.get("fingerprints", {})),
             })
             if current != prepared:
-                raise ValueError("As alterações ou a branch mudaram após a revisão.")
+                raise ValueError("Changes or branch changed after review.")
             payload = {"workspace": ws["id"], "confirm": True}
             if name == "git_switch":
                 self.workspace.git(repo, ["switch", "--no-guess", "--", prepared["name"]])
@@ -198,15 +198,15 @@ class AgentWorkspace:
     def terminal_plan(self, scope, args):
         argv = args.get("argv")
         if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or "\x00" in arg for arg in argv):
-            raise ValueError("Informe o programa e seus argumentos separados.")
+            raise ValueError("Enter the program and its separate arguments.")
         sizes = [len(arg.encode("utf-8")) + 1 for arg in argv]
         if max(sizes) > 65536 or sum(sizes) > 262144:
-            raise ValueError("Os argumentos excedem o tamanho aceito pelo terminal. Salve o comando longo em um script do projeto.")
+            raise ValueError("The arguments exceed the size accepted by the terminal. Save the long command in a project script.")
         if not argv[0] or "/" in argv[0] or argv[0].startswith("-"):
-            raise ValueError("Informe o nome de um programa instalado no Termux.")
+            raise ValueError("Enter the name of a program installed on Termux.")
         program = shutil.which(argv[0])
         if not program:
-            raise ValueError("O programa não está disponível no Termux.")
+            raise ValueError("The program is not available on Termux.")
         path = args.get("path", "")
         ws, scoped, cwd, _ = self.folder(scope, path, write=True)
         self.workspace.check_file_policy(self.workspace.permission_paths(ws), cwd,
@@ -216,7 +216,7 @@ class AgentWorkspace:
         info = target.stat()
         prepared = {"path": path, "argv": argv, "program": str(invoked),
                     "program_identity": [str(target), info.st_dev, info.st_ino, info.st_mtime_ns]}
-        control = {"description": f"Executar no Termux em {scoped or '.'}?\n{shlex.join(argv)}",
+        control = {"description": f"Run on Termux on {scoped or '.'}?\n{shlex.join(argv)}",
                    "steps": [{"action": "workspace.terminal.run", "payload": {"path": scoped}}]}
         return prepared, control
 
@@ -230,7 +230,7 @@ class AgentWorkspace:
         if name == "enter_worktree":
             wt_name = str(args.get("name") or f"wt-{int(time.time())}").strip()
             if not _re.fullmatch(r"[A-Za-z0-9._-]+", wt_name) or wt_name in {".", ".."} or len(wt_name) > 64:
-                raise ValueError("Nome de worktree inválido (use apenas letras, números, ponto, _ ou -).")
+                raise ValueError("Invalid worktree name (use only letters, numbers, period, _ or -).")
             wt_path = wt_root / wt_name
             branch = f"worktree/{wt_name}"
             prepared = {
@@ -242,21 +242,21 @@ class AgentWorkspace:
                 "exists": wt_path.exists(),
             }
             desc = (f"Entrar no worktree existente {wt_name}?" if wt_path.exists()
-                    else f"Criar worktree Git isolado '{wt_name}' na branch {branch}?")
+                    else f"Create isolated worktree Git'{wt_name}' in branch {branch}?")
             return prepared, {"description": desc, "steps": [{"action": "workspace.git.worktree", "payload": {"path": prepared["worktree_path"]}}]}
         wt_name = str(args.get("name") or "").strip()
         if not wt_name or not _re.fullmatch(r"[A-Za-z0-9._-]+", wt_name) or wt_name in {".", ".."}:
-            raise ValueError("Informe o nome do worktree para sair.")
+            raise ValueError("Enter the worktree name to exit.")
         action = args.get("action") or "keep"
         if action not in {"keep", "remove"}:
-            raise ValueError("action deve ser 'keep' ou 'remove'.")
+            raise ValueError("action must be 'keep' or 'remove'.")
         discard = bool(args.get("discard_changes"))
         wt_path = wt_root / wt_name
         if not wt_path.exists():
-            raise ValueError(f"Worktree '{wt_name}' não encontrado.")
+            raise ValueError(f"Worktree '{wt_name}' not found.")
         dirty = bool(self.workspace.git(wt_path, ["status", "--porcelain=v1"]).strip())
         if action == "remove" and dirty and not discard:
-            raise ValueError(f"O worktree '{wt_name}' tem alterações não salvas. Use discard_changes=true para remover mesmo assim.")
+            raise ValueError(f"O worktree '{wt_name}' has unsaved changes. Use discard_changes=true to remove anyway.")
         prepared = {
             "directory": directory,
             "repo": repo.relative_to(self.workspace.resolve(ws)).as_posix(),
@@ -265,7 +265,7 @@ class AgentWorkspace:
             "discard_changes": discard,
             "worktree_path": wt_path.relative_to(self.workspace.resolve(ws)).as_posix(),
         }
-        desc = f"Manter worktree '{wt_name}' no disco?" if action == "keep" else f"Remover worktree '{wt_name}'?"
+        desc = f"Manter worktree '{wt_name}' no disco?" if action == "keep" else f"Remove worktree'{wt_name}'?"
         return prepared, {"description": desc, "steps": [{"action": "workspace.git.worktree", "payload": {"path": prepared["worktree_path"]}}]}
 
     def worktree_execute(self, name, scope, prepared):
@@ -293,7 +293,7 @@ class AgentWorkspace:
     def terminal_execute(self, scope, prepared):
         current, _ = self.terminal_plan(scope, prepared)
         if current != prepared:
-            raise ValueError("O programa mudou desde a aprovação.")
+            raise ValueError("The program has changed since approval.")
         ws, _, cwd, _ = self.folder(scope, prepared["path"], write=True)
         self.workspace.check_resources(ws)
         return self.workspace.spawn(ws, [prepared["program"], *prepared["argv"][1:]],

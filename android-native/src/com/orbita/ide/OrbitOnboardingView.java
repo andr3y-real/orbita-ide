@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.animation.ValueAnimator;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -36,7 +38,7 @@ import static com.orbita.ide.OrbitOnboardingMotion.MINT;
 
 final class OrbitOnboardingView extends FrameLayout {
     private static final String INSTALL_SCRIPT_URL =
-            "https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.10/install.sh";
+            "https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.11/install.sh";
     private static final String INSTALL_COMMAND = "curl -fsSL " + INSTALL_SCRIPT_URL + " | bash -s -- --allow-app";
     private static final int WHITE = 0xfffafafa;
     private static final int MUTED = 0xffadadad;
@@ -106,7 +108,7 @@ final class OrbitOnboardingView extends FrameLayout {
         wordmark.setLetterSpacing(-.04f);
         ui.flex(header, wordmark);
         ImageView more = ui.icon("dots_h", 20, WHITE);
-        more.setContentDescription("Opções do onboarding");
+        more.setContentDescription(localized(R.string.onboarding_options));
         ui.clickable(more, Color.TRANSPARENT, 20, 0, () -> menu(more));
         ui.add(header, more, 42, 42);
         ui.add(shell, header, MATCH, 54);
@@ -167,18 +169,18 @@ final class OrbitOnboardingView extends FrameLayout {
     }
 
     void openManualPairing() {
-        EditText input = ui.field("Cole o link orbita://pair ou o JSON", "", true);
+        EditText input = ui.field(localized(R.string.paste_the_link_orbita_pair_or_json), "", true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         input.setMinLines(2);
         input.setSaveEnabled(false);
         input.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
         new OrbitAssistantSheet.Builder(ui).setOnboardingStyle(true)
-                .setTitle("Pareamento manual")
-                .setMessage("Cole o link ou o JSON que apareceu no Termux. Você também pode importar o arquivo de pareamento.")
+                .setTitle(localized(R.string.manual_pairing))
+                .setMessage(localized(R.string.paste_the_link_or_the_json_that))
                 .setView(input)
-                .setNeutralButton("Importar JSON", (dialog, which) -> activity.pickOnboardingPairing())
-                .setPositiveButton("Conectar", (dialog, which) -> submitPairing(input.getText().toString()))
+                .setNeutralButton(localized(R.string.ui_import_json), (dialog, which) -> activity.pickOnboardingPairing())
+                .setPositiveButton(localized(R.string.connect), (dialog, which) -> submitPairing(input.getText().toString()))
                 .show();
     }
 
@@ -189,14 +191,14 @@ final class OrbitOnboardingView extends FrameLayout {
 
     private void menu(View anchor) {
         PopupMenu popup = new PopupMenu(activity, anchor);
-        popup.getMenu().add(0, 1, 0, "Pareamento manual").setEnabled(!isChecking());
-        popup.getMenu().add(0, 2, 1, "Limpar pareamento");
+        popup.getMenu().add(0, 1, 0, localized(R.string.manual_pairing)).setEnabled(!isChecking());
+        popup.getMenu().add(0, 2, 1, localized(R.string.clear_pairing));
         popup.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1: openManualPairing(); return true;
                 case 2:
-                    ui.confirm("Limpar pareamento?", "A Órbita vai pedir a conexão com o Termux novamente.",
-                            "Limpar", () -> {
+                    ui.confirm(localized(R.string.clear_pairing_2), localized(R.string.orbita_will_ask_to_connect_with_termux),
+                            localized(R.string.clear), () -> {
                                 begin();
                                 onboarding.reset();
                             });
@@ -281,7 +283,7 @@ final class OrbitOnboardingView extends FrameLayout {
 
     private void renderStrip() {
         strip.removeAllViews();
-        String[] labels = {"Preparação", "Termux", "Provedores", "Pronto"};
+        String[] labels = {localized(R.string.preparation), "Termux", localized(R.string.providers), localized(R.string.ready)};
         float[] weights = {1.12f, .86f, 1.10f, .76f};
         for (int index = 0; index < labels.length; index++) {
             if (index != 0) {
@@ -318,32 +320,32 @@ final class OrbitOnboardingView extends FrameLayout {
     }
 
     private void preparation(LinearLayout content) {
-        hero(content, "ai", "Configurar a Órbita",
-                "Vamos configurar a IDE no seu dispositivo. É rápido e leva apenas alguns minutos.", false, false);
-        LinearLayout setup = card(content, "O que será configurado", false);
-        info(setup, "terminal", "Termux", "Ambiente Linux local onde o agente executa comandos.", null);
-        info(setup, "layers", "Bridge Python", "Conecta a IDE aos agentes, Git e terminal PTY.", null);
-        info(setup, "link", "Pareamento local", "Conexão automática e segura entre o app e o Termux.", null);
+        hero(content, "ai", localized(R.string.set_up_orbita),
+                localized(R.string.let_s_configure_the_ide_on_your), false, false);
+        LinearLayout setup = card(content, localized(R.string.what_will_be_configured), false);
+        info(setup, "terminal", "Termux", localized(R.string.ui_local_linux_environment_where_the_agent_runs), null);
+        info(setup, "layers", localized(R.string.ui_python_bridge), localized(R.string.connects_the_ide_to_the_agents_git), null);
+        info(setup, "link", localized(R.string.local_pairing), localized(R.string.automatic_and_secure_connection_between_the_app), null);
         ui.gap(content, 16);
-        LinearLayout requirements = card(content, "Requisitos", false);
-        info(requirements, "device", "Android 8.0 ou superior", null, null);
+        LinearLayout requirements = card(content, localized(R.string.ui_requirements), false);
+        info(requirements, "device", localized(R.string.android_8_0_or_higher), null, null);
         termuxBadge = badge("");
-        info(requirements, "terminal", "Termux instalado", null, termuxBadge);
-        info(requirements, "wifi", "Conexão com a internet",
-                "Para baixar dependências e conectar provedores.", null);
+        info(requirements, "terminal", localized(R.string.ui_termux_installed), null, termuxBadge);
+        info(requirements, "wifi", localized(R.string.internet_connection),
+                localized(R.string.to_download_dependencies_and_connect_providers), null);
         renderTermuxDetection();
         LinearLayout footer = footer(content);
-        action(footer, "Continuar", null, "arrow_right", true, () -> changeStep(Step.TERMUX, true));
-        action(footer, "Já tenho o bridge configurado", null, null, false, () -> {
+        action(footer, localized(R.string.continue_action), null, "arrow_right", true, () -> changeStep(Step.TERMUX, true));
+        action(footer, localized(R.string.i_already_have_the_bridge_configured), null, null, false, () -> {
             changeStep(Step.TERMUX, true);
             openManualPairing();
         });
     }
 
     private void termux(LinearLayout content) {
-        hero(content, "ai", "Instalar o Bridge no Termux",
-                "Cole o comando abaixo no Termux. Ele instala o ambiente e conecta a Órbita automaticamente.", false, false);
-        LinearLayout command = card(content, "Comando de instalação", false);
+        hero(content, "ai", localized(R.string.ui_install_the_bridge_in_termux),
+                localized(R.string.ui_paste_the_command_below_into_termux_it), false, false);
+        LinearLayout command = card(content, localized(R.string.installation_command), false);
         ui.gap(command, 10);
         TextView code = ui.text(INSTALL_COMMAND, 12, 0xffa5edbd);
         code.setTypeface(Typeface.MONOSPACE);
@@ -353,10 +355,10 @@ final class OrbitOnboardingView extends FrameLayout {
         ui.padding(code, 11, 11);
         ui.add(command, code, MATCH, WRAP);
         ui.gap(command, 9);
-        copyAction = action(command, "Copiar comando", "copy", null, true, this::copyCommand);
+        copyAction = action(command, localized(R.string.copy_command), "copy", null, true, this::copyCommand);
         ui.gap(command, 9);
-        ui.add(command, paragraph("O comando habilita a recuperação da ponte no Termux. "
-                + "O Android pede a permissão da Órbita ao religar pela primeira vez."), MATCH, WRAP);
+        ui.add(command, paragraph(localized(R.string.the_command_enables_bridge_recovery_on_termux)
+                + localized(R.string.android_asks_for_permission_from_orbita_when)), MATCH, WRAP);
         ui.gap(content, 16);
 
         LinearLayout waiting = card(content, null, false);
@@ -373,85 +375,85 @@ final class OrbitOnboardingView extends FrameLayout {
         termuxDetail = paragraph("");
         ui.add(waiting, termuxDetail, MATCH, WRAP);
         divider(waiting);
-        TextView importLink = ui.text("Ou importar arquivo JSON manualmente", 13, WHITE);
+        TextView importLink = ui.text(localized(R.string.or_import_json_file_manually), 13, WHITE);
         importLink.setPaintFlags(importLink.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
         importLink.setMinHeight(ui.dp(40));
         ui.clickable(importLink, Color.TRANSPARENT, 8, 0, activity::pickOnboardingPairing);
         ui.add(waiting, importLink, MATCH, WRAP);
-        TextView pasteLink = ui.text("Colar link ou JSON de pareamento", 12, MUTED);
+        TextView pasteLink = ui.text(localized(R.string.paste_link_or_pairing_json), 12, MUTED);
         pasteLink.setMinHeight(ui.dp(35));
         ui.clickable(pasteLink, Color.TRANSPARENT, 8, 0, this::openManualPairing);
         ui.add(waiting, pasteLink, MATCH, WRAP);
 
         LinearLayout footer = footer(content);
-        termuxAction = action(footer, "Abrir Termux", "terminal", "arrow_right", true, this::openTermux);
-        action(footer, "Voltar", "arrow_left", null, false, this::back);
+        termuxAction = action(footer, localized(R.string.open_termux), "terminal", "arrow_right", true, this::openTermux);
+        action(footer, localized(R.string.back), "arrow_left", null, false, this::back);
         renderTermuxStatus();
     }
 
     private void providers(LinearLayout content) {
-        hero(content, "check", "Pareamento concluído!",
-                "A Órbita está conectada ao bridge no Termux e pronta para configurar seus modelos de IA.", true, true);
-        LinearLayout connection = card(content, "Status da conexão", true);
-        TextView active = badge("✓  Ativo");
+        hero(content, "check", localized(R.string.pairing_complete),
+                localized(R.string.orbita_is_connected_to_the_bridge_on), true, true);
+        LinearLayout connection = card(content, localized(R.string.connection_status), true);
+        TextView active = badge(localized(R.string.active_3));
         styleBadge(active, true);
-        info(connection, "layers", "Bridge Python", "Online (localhost:" + bridge.port() + ")", active);
+        info(connection, "layers", localized(R.string.ui_python_bridge), "Online (localhost:" + bridge.port() + ")", active);
         divider(connection);
-        info(connection, "link", "Token de pareamento", "Autenticação confirmada", ui.icon("check", 18, MINT));
+        info(connection, "link", localized(R.string.pairing_token), localized(R.string.authentication_confirmed), ui.icon("check", 18, MINT));
         divider(connection);
-        info(connection, "terminal", "Terminal PTY & Git", "Disponíveis na ponte", ui.icon("check", 18, MINT));
+        info(connection, "terminal", "Terminal PTY & Git", localized(R.string.available_on_the_bridge), ui.icon("check", 18, MINT));
 
         providerList = ui.column();
         ui.add(content, providerList, MATCH, WRAP);
         renderCatalog(false);
         LinearLayout footer = footer(content);
-        action(footer, "Configurar provedores", null, "arrow_right", true, () -> editProvider(null));
-        action(footer, "Configurar conta Antigravity", "wand", null, false,
+        action(footer, localized(R.string.configure_providers), null, "arrow_right", true, () -> editProvider(null));
+        action(footer, localized(R.string.set_up_account_antigravity), "wand", null, false,
                 () -> changeStep(Step.ANTIGRAVITY, true));
-        action(footer, "Ir direto para a IDE", null, null, false, activity::finishOnboarding);
+        action(footer, localized(R.string.go_straight_to_the_ide), null, null, false, activity::finishOnboarding);
     }
 
     private void antigravity(LinearLayout content) {
-        hero(content, "wand", "Conta Antigravity",
-                "Entre com sua conta Google para conectar o Antigravity à Órbita.", true, false);
-        LinearLayout account = card(content, "Entrar com Google", false);
-        info(account, "device", "Autorização no navegador",
-                "Confirme sua conta no Google e depois volte à Órbita.", null);
+        hero(content, "wand", localized(R.string.account_antigravity),
+                localized(R.string.sign_in_with_your_google_account_to), true, false);
+        LinearLayout account = card(content, localized(R.string.sign_in_with_google), false);
+        info(account, "device", localized(R.string.authorization_in_the_browser),
+                localized(R.string.confirm_your_google_account_and_then_return), null);
         divider(account);
-        oauthStatus = paragraph("Verificando a configuração da ponte…");
+        oauthStatus = paragraph(localized(R.string.checking_bridge_configuration));
         oauthStatus.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         ui.add(account, oauthStatus, MATCH, WRAP);
         JSONArray accounts = googleAccounts();
         for (int i = 0; accounts != null && i < accounts.length(); i++) {
             JSONObject existing = accounts.optJSONObject(i);
-            if (existing != null) info(account, "check", existing.optString("email", "Conta Google"),
-                    "Conta conectada", null);
+            if (existing != null) info(account, "check", existing.optString("email", localized(R.string.google_account)),
+                    localized(R.string.connected_account), null);
         }
         LinearLayout footer = footer(content);
         oauthButton = action(footer, accounts != null && accounts.length() > 0
-                        ? "Conectar outra conta Google" : "Entrar com Google",
+                        ? localized(R.string.connect_another_google_account) : localized(R.string.sign_in_with_google),
                 null, "arrow_right", true, this::startLogin);
         oauthButton.setEnabled(false);
         refreshGoogleStatus();
         if (accounts != null && accounts.length() > 0) {
-            action(footer, "Usar conta conectada", null, null, false, this::goReady);
+            action(footer, localized(R.string.use_connected_account), null, null, false, this::goReady);
         }
-        action(footer, "Voltar", "arrow_left", null, false, this::back);
+        action(footer, localized(R.string.back), "arrow_left", null, false, this::back);
     }
 
     private void ready(LinearLayout content) {
-        hero(content, "check", "Tudo pronto!",
-                "Sua Órbita está configurada. Agora é só abrir a IDE e começar.", true, true);
-        LinearLayout setup = card(content, "Configuração concluída", true);
-        info(setup, "link", "Bridge conectado", "Termux · localhost:" + bridge.port(),
+        hero(content, "check", localized(R.string.all_ready),
+                localized(R.string.your_orbita_is_now_configured_now_just), true, true);
+        LinearLayout setup = card(content, localized(R.string.setup_complete), true);
+        info(setup, "link", localized(R.string.bridge_connected), "Termux · localhost:" + bridge.port(),
                 ui.icon("check", 18, MINT));
         providerList = ui.column();
         ui.add(content, providerList, MATCH, WRAP);
         renderCatalog(true);
         LinearLayout footer = footer(content);
-        action(footer, "Entrar na IDE", null, "arrow_right", true, activity::finishOnboarding);
-        action(footer, "Escolher modelos", "sliders", null, false, this::chooseModels);
-        action(footer, "Voltar aos provedores", "arrow_left", null, false, this::back);
+        action(footer, localized(R.string.login_to_ide), null, "arrow_right", true, activity::finishOnboarding);
+        action(footer, localized(R.string.choose_models), "sliders", null, false, this::chooseModels);
+        action(footer, localized(R.string.back_to_providers), "arrow_left", null, false, this::back);
     }
 
     private void goReady() {
@@ -488,19 +490,19 @@ final class OrbitOnboardingView extends FrameLayout {
         if (!hasProviders && catalogError.isEmpty() && !ready) return;
 
         ui.gap(providerList, 16);
-        LinearLayout group = card(providerList, "Provedores configurados", false);
+        LinearLayout group = card(providerList, localized(R.string.configured_providers), false);
         if (!catalogError.isEmpty()) {
             ui.add(group, paragraph(catalogError), MATCH, WRAP);
-            action(group, "Atualizar lista", "sync", null, false, this::refreshCatalog);
+            action(group, localized(R.string.update_list), "sync", null, false, this::refreshCatalog);
         } else if (catalog == null) {
-            ui.add(group, paragraph("Carregando provedores…"), MATCH, WRAP);
+            ui.add(group, paragraph(localized(R.string.loading_providers)), MATCH, WRAP);
         } else if (!hasProviders) {
-            ui.add(group, paragraph("Nenhum provedor configurado."), MATCH, WRAP);
+            ui.add(group, paragraph(localized(R.string.no_providers_configured)), MATCH, WRAP);
         }
         for (int i = 0; accounts != null && i < accounts.length(); i++) {
             JSONObject account = accounts.optJSONObject(i);
             if (account == null) continue;
-            LinearLayout row = info(group, "wand", "Antigravity", account.optString("email", "Conta Google"),
+            LinearLayout row = info(group, "wand", "Antigravity", account.optString("email", localized(R.string.google_account)),
                     ui.icon("check", 18, MINT));
             ui.clickable(row, Color.TRANSPARENT, 10, 0, () -> changeStep(Step.ANTIGRAVITY, true));
         }
@@ -508,14 +510,14 @@ final class OrbitOnboardingView extends FrameLayout {
             JSONObject provider = providers.optJSONObject(i);
             if (provider == null) continue;
             int count = provider.optInt("model_count");
-            String detail = count > 0 ? count + (count == 1 ? " modelo disponível" : " modelos disponíveis")
-                    : "Salvo · modelos ainda não carregados";
-            LinearLayout row = info(group, "layers", provider.optString("name", "Provedor"), detail,
+            String detail = count > 0 ? count + (count == 1 ? localized(R.string.model_available) : localized(R.string.available_models))
+                    : localized(R.string.saved_models_not_yet_loaded);
+            LinearLayout row = info(group, "layers", provider.optString("name", localized(R.string.provider)), detail,
                     ui.icon("chevron", 15, MUTED));
             ui.clickable(row, Color.TRANSPARENT, 10, 0, () -> editProvider(provider));
         }
         if (hasProviders && !ready) {
-            action(group, "Continuar com estes provedores", null, "arrow_right", false, this::goReady);
+            action(group, localized(R.string.continue_with_these_providers), null, "arrow_right", false, this::goReady);
         }
     }
 
@@ -536,8 +538,8 @@ final class OrbitOnboardingView extends FrameLayout {
             if (oauthStatus != label) return;
             boolean configured = result.optBoolean("configured");
             oauthButton.setEnabled(configured);
-            updateOauth(configured ? "O login será aberto no navegador."
-                    : "O login Google ainda não está configurado nesta ponte.", !configured);
+            updateOauth(configured ? localized(R.string.login_will_open_in_the_browser)
+                    : localized(R.string.google_sign_in_is_not_yet_configured), !configured);
         }, error -> {
             if (oauthStatus != label) return;
             updateOauth(error, true);
@@ -553,12 +555,12 @@ final class OrbitOnboardingView extends FrameLayout {
                 goReady();
                 return;
             }
-            updateOauth("Conta conectada. Buscando modelos do Antigravity…", false);
+            updateOauth(localized(R.string.account_connected_searching_for_antigravity_models), false);
             request("google.models", OrbitAssistantBridge.object("account_id", accountId), value -> {
                 if (step == Step.ANTIGRAVITY) goReady();
             }, error -> {
                 if (step != Step.ANTIGRAVITY) return;
-                activity.toast("Conta conectada. " + error);
+                activity.toast(localized(R.string.account_connected) + error);
                 goReady();
             });
         }, error -> {
@@ -576,7 +578,7 @@ final class OrbitOnboardingView extends FrameLayout {
 
     private void renderTermuxDetection() {
         if (termuxBadge == null) return;
-        termuxBadge.setText(termuxInstalled ? "✓  Detectado" : "Não detectado");
+        termuxBadge.setText(termuxInstalled ? "✓  Detectado" : localized(R.string.not_detected));
         styleBadge(termuxBadge, termuxInstalled);
     }
 
@@ -588,15 +590,15 @@ final class OrbitOnboardingView extends FrameLayout {
         if (termuxStatus == null) return;
         boolean error = state == OrbitOnboarding.State.ERROR || !termuxInstalled;
         if (state == OrbitOnboarding.State.VALIDATING_HANDSHAKE || state == OrbitOnboarding.State.CHECKING) {
-            termuxStatus.setText("Validando a conexão…");
+            termuxStatus.setText(localized(R.string.validating_the_connection));
             termuxDetail.setText(message);
         } else if (error) {
-            termuxStatus.setText(termuxInstalled ? "Falha no pareamento" : "Termux não detectado");
+            termuxStatus.setText(termuxInstalled ? localized(R.string.pairing_failed) : localized(R.string.termux_not_detected));
             termuxDetail.setText(state == OrbitOnboarding.State.ERROR ? message
-                    : "Instale o Termux para iniciar a ponte, ou importe uma conexão existente.");
+                    : localized(R.string.install_termux_to_start_bridging_or_import));
         } else {
-            termuxStatus.setText("Aguardando pareamento automático…");
-            termuxDetail.setText("Assim que o script terminar no Termux, o app detecta o bridge e avança sozinho.");
+            termuxStatus.setText(localized(R.string.waiting_for_automatic_pairing));
+            termuxDetail.setText(localized(R.string.as_soon_as_the_script_finishes_on));
         }
         termuxStatus.setTextColor(error && !isChecking() ? ERROR : WHITE);
         termuxProgress.setVisibility(error && !isChecking() ? GONE : VISIBLE);
@@ -606,9 +608,9 @@ final class OrbitOnboardingView extends FrameLayout {
 
     private void copyCommand() {
         ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
-        clipboard.setPrimaryClip(ClipData.newPlainText("Instalador Órbita", INSTALL_COMMAND));
+        clipboard.setPrimaryClip(ClipData.newPlainText(localized(R.string.ui_orbita_installer), INSTALL_COMMAND));
         onboarding.waiting();
-        activity.toast("Comando copiado.");
+        activity.toast(localized(R.string.ui_command_copied));
     }
 
     private void openTermux() {

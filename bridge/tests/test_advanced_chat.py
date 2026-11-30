@@ -78,7 +78,7 @@ class AdvancedChatTest(unittest.TestCase):
         self.edit(job, "criado")
         file = self.project / "page.txt"
         file.write_text("mudança manual", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "mudou fora deste ponto"):
+        with self.assertRaisesRegex(ValueError, "changed outside this checkpoint"):
             self.send("Pedido editado.", rewind_id=job["id"] + "-u")
         self.assertEqual(file.read_text(), "mudança manual")
         self.assertFalse(self.bridge.store.is_retired(job["id"]))
@@ -124,6 +124,8 @@ class AdvancedChatTest(unittest.TestCase):
                                                            "content": "Eu gosto de música clássica."})["updated"])
         self.send("Novo pedido.", rewind_id=job["id"] + "-u")
         self.assertEqual(self.bridge.dispatch("memory.list", {"session_id": self.session["id"]})["items"], [])
+        self.assertTrue(asks_for_web("Could you search the web for music?"))
+        self.assertFalse(asks_for_web("Search my local files for music."))
         self.assertTrue(asks_for_web("Pode pesquisar na internet sobre música?"))
         self.assertFalse(asks_for_web("Pesquise meus arquivos."))
 

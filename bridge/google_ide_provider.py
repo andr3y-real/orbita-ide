@@ -178,9 +178,9 @@ class GoogleIDEProvider:
         except BridgeError as exc:
             raise ProviderError(str(exc)) from exc
         if not row["project"]:
-            raise ProviderError("Carregue o catálogo da conta Google antes de conversar.")
+            raise ProviderError("Upload your Google account catalog before chatting.")
         if selected.get("project", row["project"]) != row["project"]:
-            raise ProviderError("O projeto Google mudou. Abra outra execução com o catálogo atualizado.")
+            raise ProviderError("The Google project has changed. Open another run with the updated catalog.")
         declarations = [{"name": tool["name"], "description": tool["description"],
                          "parametersJsonSchema": tool["parameters"]} for tool in tools]
         body = {
@@ -192,7 +192,7 @@ class GoogleIDEProvider:
         level = selected.get("thinking_level")
         if level is not None:
             if level not in EXPLICIT_THINKING_LEVELS.get(selected["model"], ()):
-                raise ProviderError("O nível de raciocínio selecionado não está disponível para este modelo.")
+                raise ProviderError("The selected reasoning level is not available for this model.")
             body["request"]["generationConfig"] = {"thinkingConfig": {"thinkingLevel": level.upper()}}
         request = Request(CLOUD + "/v1internal:streamGenerateContent?alt=sse", json.dumps(body).encode(),
                           {"Authorization": "Bearer " + token, "Content-Type": "application/json",
@@ -241,8 +241,8 @@ class GoogleIDEProvider:
                     after_tools = any(item.get("type") == "function_call_output" for item in history)
                     if attempt == 0 and not published:
                         continue
-                    raise ProviderError("O Gemini devolveu uma resposta incompleta após usar ferramentas. Confira as ações registradas na atividade."
-                                        if after_tools else "O Gemini devolveu uma resposta vazia.")
+                    raise ProviderError("Gemini returned an incomplete response after using tools. Check the actions recorded in the activity."
+                                        if after_tools else "Gemini returned an empty response.")
                 log_trace("cancelled" if cancelled() else "complete", attempt=attempt + 1, stream=trace,
                           elapsed_ms=round((time.monotonic() - started) * 1000), output="".join(visible))
                 return result
@@ -253,27 +253,27 @@ class GoogleIDEProvider:
                 if isinstance(exc, HTTPError):
                     status = exc.code
                     exc.close()
-                    message = f"O serviço Google respondeu HTTP {status} para esta conta e modelo."
+                    message = f"Google service responded HTTP {status} for this account and model."
                     trace["http_status"] = status
                     retryable = status in RETRYABLE_HTTP
                     if status == 429:
-                        raise ProviderQuotaError("A conta Google atingiu o limite de geração.") from exc
+                        raise ProviderQuotaError("Google account has reached generation limit.") from exc
                 elif isinstance(reason, TimeoutError):
-                    message = "A conexão com o Google expirou antes de concluir a geração."
+                    message = "The connection to Google expired before completing the generation."
                     retryable = True
                 elif isinstance(reason, (ConnectionError, IncompleteRead, EOFError)):
-                    message = "A conexão com o Google caiu antes do fim da geração."
+                    message = "The connection to Google dropped before the end of the generation."
                     retryable = True
                 elif isinstance(exc, URLError):
-                    message = "Não foi possível abrir a conexão de geração com o Google."
+                    message = "Unable to open generation connection with Google."
                 elif isinstance(exc, OSError):
-                    message = "A conexão de geração com o Google falhou."
+                    message = "The generational connection to Google has failed."
                 elif isinstance(exc, ProviderQuotaError):
                     raise
                 elif isinstance(exc, ProviderError):
                     message = str(exc)
                 else:
-                    message = "O Google retornou um evento de geração inválido."
+                    message = "Google returned an invalid generation event."
                 retry = retryable and not published and attempt == 0 and not cancelled()
                 details = {"type": type(reason).__name__, "errno": getattr(reason, "errno", None)}
                 if isinstance(reason, IncompleteRead):
@@ -286,7 +286,7 @@ class GoogleIDEProvider:
                     return []
                 if not retry:
                     raise ProviderError(message) from exc
-                LOG.warning("%s Repetindo o turno de geração uma vez.", message)
+                LOG.warning("%s Retrying the image generation turn once.", message)
 
     def stream_turn(self, request, emit, cancelled, trace=None, *, on_grounding=None, on_usage=None, io_timeout=None):
         text, parts, native_calls = [], [], {}
@@ -299,7 +299,7 @@ class GoogleIDEProvider:
             if trace is not None:
                 trace.update(phase="headers", http_status=getattr(response, "status", None), content_type=content_type)
             if content_type != "text/event-stream":
-                raise ProviderError("O serviço da IDE não retornou a resposta no formato esperado.")
+                raise ProviderError("The IDE service did not return the response in the expected format.")
             if trace is not None:
                 trace["phase"] = "read"
             for line in response:
@@ -328,41 +328,41 @@ class GoogleIDEProvider:
                     if trace is not None:
                         trace["end"] = "filter_block"
                         trace["block_reason"] = feedback["blockReason"]
-                    raise ProviderError("O Gemini bloqueou este pedido pelos filtros do serviço.")
+                    raise ProviderError("Gemini blocked this request through the service's filters.")
                 if "error" in payload:
                     provider_error = payload["error"]
                     if isinstance(provider_error, dict) and (provider_error.get("code") == 429
                             or provider_error.get("status") in {"RESOURCE_EXHAUSTED", "RATE_LIMIT_EXCEEDED"}):
                         if parts or text or grounding["queries"] or grounding["sources"]:
-                            raise ProviderUncertainQuotaError("Cota esgotada após o início da resposta Google.")
-                        raise ProviderQuotaError("A conta Google atingiu o limite de geração.")
+                            raise ProviderUncertainQuotaError("Quota exhausted after Google response started.")
+                        raise ProviderQuotaError("Google account has reached generation limit.")
                     if trace is not None:
                         error = payload["error"]
                         trace["end"] = "provider_error"
                         if isinstance(error, dict):
                             trace["provider_code"] = error.get("code")
                             trace["provider_status"] = error.get("status")
-                    raise ProviderError("O serviço Google interrompeu esta resposta.")
+                    raise ProviderError("The Google service has stopped this response.")
                 for candidate in payload.get("candidates", [])[:1]:
                     finished |= candidate.get("finishReason") == "STOP"
                     stop = candidate.get("finishReason")
                     if trace is not None and stop:
                         trace["finish_reason"] = stop
                     if stop and stop not in {"STOP", "FINISH_REASON_UNSPECIFIED"}:
-                        raise ProviderError(f"O modelo encerrou a resposta com estado {stop}.")
+                        raise ProviderError(f"The model terminated the response with state {stop}.")
                     for part in candidate.get("content", {}).get("parts", []):
                         call = part.get("functionCall")
                         if call:
                             if call.get("willContinue") or call.get("partialArgs"):
-                                raise ProviderError("O Google retornou uma chamada de ferramenta parcial.")
+                                raise ProviderError("Google returned a partial tool call.")
                             native_id = call.get("id")
                             if native_id and native_id in native_calls:
                                 previous = parts[native_calls[native_id]]
                                 if previous["functionCall"] != call:
-                                    raise ProviderError("O Google reutilizou o mesmo ID para chamadas diferentes.")
+                                    raise ProviderError("Google reused the same ID for different calls.")
                                 if "thoughtSignature" in part:
                                     if previous.get("thoughtSignature", part["thoughtSignature"]) != part["thoughtSignature"]:
-                                        raise ProviderError("O Google retornou assinaturas diferentes para a mesma chamada.")
+                                        raise ProviderError("Google returned different signatures for the same call.")
                                     previous.update(part)
                                 continue
                             if native_id:
@@ -398,8 +398,8 @@ class GoogleIDEProvider:
                                    "This request was blocked by Gemini’s filters.")):
                 if trace is not None:
                     trace["end"] = "filter_block"
-                raise ProviderError("O Gemini bloqueou este pedido pelos filtros do serviço.")
-            raise EOFError("O fluxo do Google encerrou antes do evento final.")
+                raise ProviderError("Gemini blocked this request through the service's filters.")
+            raise EOFError("The Google stream ended before the final event.")
         result, prefix = [], []
         for part in parts:
             prefix.append(part)
@@ -451,7 +451,7 @@ class GoogleIDEProvider:
                 selected.clear()
                 selected.update(account)
                 on_account(position)
-        raise ProviderError("Geração de imagem cancelada.")
+        raise ProviderError("Image generation canceled.")
 
     def _generate_image_once(self, selected, prompt, *, aspect_ratio="", cancelled=None, io_timeout=90):
         is_cancelled = cancelled or (lambda: False)
@@ -461,11 +461,11 @@ class GoogleIDEProvider:
         except BridgeError as exc:
             raise ProviderError(str(exc)) from exc
         if not row["project"]:
-            raise ProviderError("Carregue o catálogo da conta Google antes de gerar imagens.")
+            raise ProviderError("Upload your Google account catalog before generating images.")
         last_error = None
         for model_id in self.image_models(row):
             if is_cancelled():
-                raise ProviderError("Geração de imagem cancelada.")
+                raise ProviderError("Image generation canceled.")
             configs = [{"responseModalities": ["TEXT", "IMAGE"]}]
             if aspect_ratio in {"1:1", "3:4", "4:3", "9:16", "16:9"}:
                 configs.insert(0, {"responseModalities": ["TEXT", "IMAGE"],
@@ -494,17 +494,17 @@ class GoogleIDEProvider:
                     status = exc.code
                     exc.close()
                     if status == 429:
-                        raise ProviderQuotaError("A conta Google atingiu o limite de geração.") from exc
-                    last_error = f"O serviço Google respondeu HTTP {status} para o modelo {model_id}."
+                        raise ProviderQuotaError("Google account has reached generation limit.") from exc
+                    last_error = f"Google service responded HTTP {status} for the model {model_id}."
                     if status in {400, 404}:
                         continue
                     if status in RETRYABLE_HTTP:
                         continue
                     raise ProviderError(last_error) from exc
                 except (URLError, TimeoutError, ConnectionError, IncompleteRead, EOFError, OSError) as exc:
-                    last_error = "A conexão com o Google falhou ao gerar a imagem."
+                    last_error = "Connection to Google failed to generate the image."
                     continue
-        raise ProviderError(last_error or "Nenhum modelo de geração de imagem respondeu nesta conta Google.")
+        raise ProviderError(last_error or "No imaging models responded on this Google account.")
 
     def _stream_image(self, request, cancelled, *, io_timeout=90):
         text_parts = []
@@ -512,10 +512,10 @@ class GoogleIDEProvider:
         image_data = None
         with GOOGLE_HTTP.open(request, timeout=io_timeout) as response:
             if response.headers.get_content_type() != "text/event-stream":
-                raise ProviderError("O serviço da IDE não retornou a imagem no formato esperado.")
+                raise ProviderError("The IDE service did not return the image in the expected format.")
             for line in response:
                 if cancelled():
-                    raise ProviderError("Geração de imagem cancelada.")
+                    raise ProviderError("Image generation canceled.")
                 if not line.startswith(b"data:"):
                     continue
                 data = line[5:].strip()
@@ -527,17 +527,17 @@ class GoogleIDEProvider:
                 payload = packet.get("response", packet)
                 feedback = payload.get("promptFeedback") or {}
                 if feedback.get("blockReason") and feedback["blockReason"] != "BLOCK_REASON_UNSPECIFIED":
-                    raise ProviderError("O Gemini bloqueou a geração desta imagem pelos filtros do serviço.")
+                    raise ProviderError("Gemini blocked the generation of this image through the service's filters.")
                 if "error" in payload:
                     err = payload["error"]
                     if isinstance(err, dict) and (err.get("code") == 429
                             or err.get("status") in {"RESOURCE_EXHAUSTED", "RATE_LIMIT_EXCEEDED"}):
-                        raise ProviderQuotaError("A conta Google atingiu o limite de geração.")
-                    raise ProviderError("O serviço Google interrompeu a geração da imagem.")
+                        raise ProviderQuotaError("Google account has reached generation limit.")
+                    raise ProviderError("The Google service stopped generating the image.")
                 for candidate in payload.get("candidates", [])[:1]:
                     stop = candidate.get("finishReason")
                     if stop and stop not in {"STOP", "FINISH_REASON_UNSPECIFIED"}:
-                        raise ProviderError(f"O modelo encerrou a geração de imagem com estado {stop}.")
+                        raise ProviderError(f"The model has finished imaging with state {stop}.")
                     for part in candidate.get("content", {}).get("parts", []):
                         inline = part.get("inlineData") or part.get("inline_data")
                         if isinstance(inline, dict) and isinstance(inline.get("data"), str) and inline["data"]:
@@ -546,5 +546,5 @@ class GoogleIDEProvider:
                         elif isinstance(part.get("text"), str) and not part.get("thought"):
                             text_parts.append(part["text"])
         if not image_data:
-            raise ProviderError("O modelo não retornou nenhuma imagem na resposta.")
+            raise ProviderError("The model did not return any images in the response.")
         return {"mime": image_mime, "data": image_data, "caption": "".join(text_parts).strip()}

@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.res.ColorStateList;
@@ -450,22 +452,22 @@ final class OrbitAssistantViewVisual {
         ScrollView frame = scroll();
         frame.addView(view);
         new OrbitAssistantSheet.Builder(this).setTitle(title).setView(frame)
-                .setPositiveButton("Fechar", null).show();
+                .setPositiveButton(localized(R.string.close), null).show();
     }
 
     void choose(String title, String[] choices, java.util.function.IntConsumer action) {
         new OrbitAssistantSheet.Builder(this).setTitle(title).setItems(choices, (dialog, position) -> action.accept(position))
-                .setNegativeButton("Cancelar", null).show();
+                .setNegativeButton(localized(R.string.cancel), null).show();
     }
 
     void choose(String title, String[] choices, String[] icons, java.util.function.IntConsumer action) {
         new OrbitAssistantSheet.Builder(this).setTitle(title).setIcons(icons)
-                .setItems(choices, (dialog, position) -> action.accept(position)).setNegativeButton("Cancelar", null).show();
+                .setItems(choices, (dialog, position) -> action.accept(position)).setNegativeButton(localized(R.string.cancel), null).show();
     }
 
     void confirm(String title, String detail, String label, Runnable action) {
         new OrbitAssistantSheet.Builder(this).setTitle(title).setMessage(detail)
-                .setNegativeButton("Cancelar", null).setPositiveButton(label, (dialog, which) -> action.run()).show();
+                .setNegativeButton(localized(R.string.cancel), null).setPositiveButton(label, (dialog, which) -> action.run()).show();
     }
 
     EditText field(String hint, String value, boolean multiline) {
@@ -503,11 +505,11 @@ final class OrbitAssistantViewVisual {
         padding(form, 23, 6);
         add(form, field, MATCH, WRAP);
         OrbitAssistantSheet dialog = new OrbitAssistantSheet.Builder(this).setTitle(title).setView(form)
-                .setNegativeButton("Cancelar", null).setPositiveButton("Continuar", null).create();
+                .setNegativeButton(localized(R.string.cancel), null).setPositiveButton(localized(R.string.continue_action), null).create();
         dialog.setOnShowListener(open -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
             String input = field.getText().toString();
             if (input.trim().isEmpty()) {
-                field.setError("Preencha este campo");
+                field.setError(localized(R.string.fill_in_this_field));
                 return;
             }
             dialog.dismiss();
@@ -523,7 +525,7 @@ final class OrbitAssistantViewVisual {
         java.util.Calendar today = java.util.Calendar.getInstance();
         day.setTimeInMillis(millis);
         if (day.get(java.util.Calendar.YEAR) == today.get(java.util.Calendar.YEAR)
-                && day.get(java.util.Calendar.DAY_OF_YEAR) == today.get(java.util.Calendar.DAY_OF_YEAR)) return "Hoje";
+                && day.get(java.util.Calendar.DAY_OF_YEAR) == today.get(java.util.Calendar.DAY_OF_YEAR)) return localized(R.string.today);
         return DateFormat.getDateInstance(DateFormat.MEDIUM, new Locale("pt", "BR")).format(new Date(millis));
     }
 
@@ -536,10 +538,10 @@ final class OrbitAssistantViewVisual {
     String ago(long seconds) {
         if (seconds <= 0) return "";
         long elapsed = Math.max(0, System.currentTimeMillis() / 1000 - (seconds > 100000000000L ? seconds / 1000 : seconds));
-        if (elapsed < 60) return "agora";
-        if (elapsed < 3600) return "há " + elapsed / 60 + " min";
-        if (elapsed < 86400) return "há " + elapsed / 3600 + " h";
-        return "há " + elapsed / 86400 + (elapsed < 172800 ? " dia" : " dias");
+        if (elapsed < 60) return localized(R.string.now);
+        if (elapsed < 3600) return localized(R.string.there_is) + elapsed / 60 + " min";
+        if (elapsed < 86400) return localized(R.string.there_is) + elapsed / 3600 + " h";
+        return localized(R.string.there_is) + elapsed / 86400 + (elapsed < 172800 ? " dia" : " dias");
     }
 
     static String size(long bytes) {

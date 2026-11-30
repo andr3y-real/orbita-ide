@@ -8,7 +8,7 @@ from hermes_state import READ_ONLY_ACTIONS, operation_policy
 class WorkspaceRunner:
     def _workspace_step(self, job, payload):
         if not self.workspace:
-            raise ValueError("O Workspace local não está disponível.")
+            raise ValueError("Local Workspace is not available.")
         index = payload["next_step"]
         if index >= len(payload["steps"]):
             return False
@@ -22,11 +22,11 @@ class WorkspaceRunner:
             project = self.store.project(db, job["project_id"]) if job["project_id"] else None
         if project and (project["archived"] or project["root"] != payload["workspace_id"]
                         or project["path"] != payload["project_path"]):
-            raise PermissionError("O Workspace do projeto mudou durante a tarefa.")
+            raise PermissionError("The project's Workspace changed during the task.")
         policy = operation_policy(project, payload)
         action = step["action"]
         if policy["mode"] == "observer" and action not in READ_ONLY_ACTIONS:
-            raise PermissionError("O projeto está no modo observador.")
+            raise PermissionError("The project is in observer mode.")
         permission = payload.get("approved") or (
             policy["mode"] == "observer" and action in READ_ONLY_ACTIONS
             or policy["mode"] == "autonomous" and action in policy["allowed_actions"]
@@ -46,7 +46,7 @@ class WorkspaceRunner:
                                                 publish_chat=bool(payload.get("chat_access") and not job["project_id"]))
         except (KeyError, FileNotFoundError, PermissionError, ValueError):
             payload.pop("in_flight", None)
-            self.store.update_workspace(job, payload, note=f"Falha · {action}")
+            self.store.update_workspace(job, payload, note=f"Failure · {action}")
             raise
         proc = result.get("process") if isinstance(result.get("process"), dict) else result
         proc_id = proc.get("id") or proc.get("process_id")
@@ -72,11 +72,11 @@ class WorkspaceRunner:
             self.store.update_workspace(job, payload, note=str(result["output"])[-4000:])
         if status in {"failed", "error", "interrupted", "stopped", "cancelled", "canceled"}:
             self.store.finish(job, "cancelled" if job["cancel_requested"] else "failed",
-                              error=f"Processo local encerrou com estado {status}.")
+                              error=f"Local process terminated with status {status}.")
         elif status in {"complete", "completed", "finished", "exited", "succeeded"}:
             code = proc.get("exit_code", proc.get("returncode", 0))
             if code not in (0, None):
-                self.store.finish(job, "failed", error=f"Processo local retornou código {code}.")
+                self.store.finish(job, "failed", error=f"Local process returned code {code}.")
             else:
                 detail = None
                 with self.store.database() as db:
@@ -101,4 +101,4 @@ class WorkspaceRunner:
         payload.pop("in_flight", None)
         payload["next_step"] += 1
         payload["results"].append({"action": action, "state": "completed", "detail": detail})
-        self.store.update_workspace(job, payload, note=f"Concluído · {action}")
+        self.store.update_workspace(job, payload, note=f"Completed · {action}")

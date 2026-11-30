@@ -240,7 +240,7 @@ class OrbitaMemoryMCPServer:
                         "properties": {
                             "title": {"type": "string", "description": "Headline of the episode."},
                             "narrative": {"type": "string", "description": "Detailed narrative story of what happened."},
-                            "location": {"type": "string", "description": "Location of the event (e.g. 'Shopping', 'Quarto').", "default": "não informado"},
+                            "location": {"type": "string", "description": "Location of the event (e.g. 'Shopping', 'Bedroom').", "default": "not specified"},
                             "participants": {"type": "array", "items": {"type": "string"}, "description": "List of people/entities involved."},
                             "emotional_intensity": {"type": "number", "description": "Emotional intensity 0.0 to 1.0 (default 0.7).", "default": 0.7},
                             "emotional_valence": {"type": "number", "description": "Affective valence -1.0 to +1.0 (default 0.0).", "default": 0.0},
@@ -627,7 +627,7 @@ class OrbitaMemoryMCPServer:
         elif name == "memory_store_episode":
             title = args.get("title", "")
             narrative = args.get("narrative", "")
-            location = args.get("location", "não informado")
+            location = args.get("location", "not specified")
             participants = args.get("participants", ["User", "Órbita"])
             emotional_intensity = float(args.get("emotional_intensity", 0.7))
             emotional_valence = float(args.get("emotional_valence", 0.0))
@@ -889,12 +889,12 @@ class OrbitaMemoryMCPServer:
 
             lines = ["# Órbita & User Long-Term Memory Profile (v5.0 Omni-Mind)\n"]
             if prefs:
-                lines.append("## Preferências:")
+                lines.append("## Preferences:")
                 for p in prefs:
                     lines.append(f"- {p['content']}")
                 lines.append("")
             if rules:
-                lines.append("## Diretrizes & Regras:")
+                lines.append("## Guidelines and rules:")
                 for r in rules:
                     lines.append(f"- {r['content']}")
                 lines.append("")

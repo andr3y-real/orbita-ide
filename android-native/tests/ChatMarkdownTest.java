@@ -37,7 +37,7 @@ public final class ChatMarkdownTest {
         checkRun(grounded, LINK, "127.0.0.1:5173/docs?x=1", 0, "http://127.0.0.1:5173/docs?x=1");
         checkRun(grounded, CITATION, "[2]", 2, null);
 
-        System.out.println("Markdown do chat verificado.");
+        System.out.println("Chat Markdown checks passed.");
     }
 
     private static void checkRun(OrbitChatMarkdown parsed, OrbitChatMarkdown.Style style,

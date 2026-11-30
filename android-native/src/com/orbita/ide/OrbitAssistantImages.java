@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.ClipData;
@@ -88,12 +90,12 @@ public final class OrbitAssistantImages {
 
     void camera(Consumer<Item> callback) {
         File directory = new File(activity.getCacheDir(), "orbita-camera");
-        if (!directory.isDirectory() && !directory.mkdirs()) { owner.toast("Câmera indisponível."); return; }
+        if (!directory.isDirectory() && !directory.mkdirs()) { owner.toast(localized(R.string.camera_unavailable)); return; }
         cameraFile = new File(directory, UUID.randomUUID() + ".jpg");
         Uri uri = Uri.parse("content://" + activity.getPackageName() + ".orbita.camera/" + cameraFile.getName());
         Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)
                 .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        intent.setClipData(ClipData.newRawUri("Foto para Órbita IDE", uri));
+        intent.setClipData(ClipData.newRawUri(localized(R.string.photo_for_orbita_ide), uri));
         if (!launch(intent, CAMERA, callback)) { cameraFile.delete(); cameraFile = null; }
     }
 
@@ -104,7 +106,7 @@ public final class OrbitAssistantImages {
             return true;
         } catch (RuntimeException error) {
             picker = null;
-            owner.toast("O Android não encontrou um aplicativo para esta opção.");
+            owner.toast(localized(R.string.android_has_not_found_an_application_for));
             return false;
         }
     }
@@ -113,7 +115,7 @@ public final class OrbitAssistantImages {
         ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
         ClipData data = clipboard == null ? null : clipboard.getPrimaryClip();
         if (data == null || data.getItemCount() == 0 || data.getItemAt(0).getUri() == null) {
-            owner.toast("A área de transferência não contém uma imagem.");
+            owner.toast(localized(R.string.the_clipboard_does_not_contain_an_image));
             return;
         }
         decode(data.getItemAt(0).getUri(), callback);
@@ -205,7 +207,7 @@ public final class OrbitAssistantImages {
                 Math.max(1, Math.round(image.getHeight() * scale)), true);
     }
 
-    private void failure() { activity.runOnUiThread(() -> owner.toast("Não foi possível preparar essa imagem.")); }
+    private void failure() { activity.runOnUiThread(() -> owner.toast(localized(R.string.this_image_could_not_be_prepared))); }
 
     void load(Item item, Consumer<Bitmap> callback) {
         Bitmap cached = cache.get(item.id);
@@ -243,7 +245,7 @@ public final class OrbitAssistantImages {
         photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         photo.setImageBitmap(image);
         root.addView(photo, new FrameLayout.LayoutParams(-1, -1));
-        View close = ui.iconButton("close", "Fechar imagem", 20, dialog::dismiss);
+        View close = ui.iconButton("close", localized(R.string.close_image), 20, dialog::dismiss);
         FrameLayout.LayoutParams closePosition = new FrameLayout.LayoutParams(ui.dp(45), ui.dp(45), Gravity.TOP | Gravity.RIGHT);
         closePosition.setMargins(0, ui.dp(22), ui.dp(16), 0);
         root.addView(close, closePosition);

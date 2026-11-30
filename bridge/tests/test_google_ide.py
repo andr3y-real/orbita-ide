@@ -80,7 +80,7 @@ class GoogleGenerationTest(unittest.TestCase):
         output = StringIO()
         with patch.dict(os.environ, {"ORBITA_GOOGLE_TRACE": "1"}), patch("sys.stderr", output), \
                 patch("google_ide_provider.GOOGLE_HTTP.open", return_value=stream):
-            with self.assertRaisesRegex(ProviderError, "caiu antes do fim"):
+            with self.assertRaisesRegex(ProviderError, "dropped before the end"):
                 self.turn()
         lines = output.getvalue()
         request, failure = [json.loads(line.removeprefix("google.trace ")) for line in lines.splitlines()]
@@ -96,7 +96,7 @@ class GoogleGenerationTest(unittest.TestCase):
     def test_filter_notice_without_stop_reports_the_filter(self):
         stream = Stream([self.packet({"text": "This request was blocked by Gemini's filters."})])
         with patch("google_ide_provider.GOOGLE_HTTP.open", return_value=stream) as open_stream:
-            with self.assertRaisesRegex(ProviderError, "bloqueou este pedido"):
+            with self.assertRaisesRegex(ProviderError, "blocked this request"):
                 self.turn()
         self.assertEqual(open_stream.call_count, 1)
 
@@ -108,7 +108,7 @@ class GoogleGenerationTest(unittest.TestCase):
         ]
         stream = Stream([self.packet({"text": "}"}, finish=True)])
         with patch("google_ide_provider.GOOGLE_HTTP.open", return_value=stream) as open_stream:
-            with self.assertRaisesRegex(ProviderError, "resposta incompleta após usar ferramentas"):
+            with self.assertRaisesRegex(ProviderError, "incomplete response after using tools"):
                 self.provider.turn_selected(
                     {"account_id": "fixture", "model": "fixture-model"}, history,
                     [], "Instruções de teste", self.emitted.append, lambda: False,
@@ -132,14 +132,14 @@ class GoogleGenerationTest(unittest.TestCase):
     def test_second_timeout_reports_specific_error_and_stops_retrying(self):
         with patch("google_ide_provider.GOOGLE_HTTP.open", side_effect=TimeoutError()) as open_stream, \
                 self.assertLogs("google_ide_provider", level="WARNING"):
-            with self.assertRaisesRegex(ProviderError, "conexão com o Google expirou"):
+            with self.assertRaisesRegex(ProviderError, "connection to Google expired"):
                 self.turn()
         self.assertEqual(open_stream.call_count, 2)
 
     def test_timeout_after_visible_text_does_not_repeat_the_response(self):
         stream = StalledStream([self.packet({"text": "Parte publicada."})])
         with patch("google_ide_provider.GOOGLE_HTTP.open", return_value=stream) as open_stream:
-            with self.assertRaisesRegex(ProviderError, "conexão com o Google expirou"):
+            with self.assertRaisesRegex(ProviderError, "connection to Google expired"):
                 self.turn()
         self.assertEqual(self.emitted, ["Parte publicada."])
         self.assertEqual(open_stream.call_count, 1)

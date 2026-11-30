@@ -357,8 +357,8 @@ class ChatExperienceTest(unittest.TestCase):
         job = self.bridge.engine.submit("chat", {"text": "Olá"})
         self.bridge.engine.agent.step(job, json.loads(job["payload"]))
         self.assertIn("Use o estilo de teste.", self.provider.instructions)
-        self.assertIn("Siga as instruções específicas do projeto", self.provider.instructions)
-        self.assertIn("comece pelo resultado concreto", self.provider.instructions)
+        self.assertIn("Follow the project-specific instructions", self.provider.instructions)
+        self.assertIn("Start with the concrete result", self.provider.instructions)
         self.assertEqual(self.dispatch("status")["rules_status"], "loaded")
         stored = self.bridge.store.job(job["id"])
         self.assertEqual(stored["state"], "completed")
@@ -368,7 +368,7 @@ class ChatExperienceTest(unittest.TestCase):
     def test_missing_rules_reports_missing_status(self):
         job = self.bridge.engine.submit("chat", {"text": "Qual estilo você usa?"})
         self.bridge.engine.agent.step(job, json.loads(job["payload"]))
-        self.assertNotIn("Siga as instruções específicas do projeto", self.provider.instructions)
+        self.assertNotIn("Follow the project-specific instructions", self.provider.instructions)
         self.assertEqual(self.dispatch("status")["rules_status"], "missing")
 
     def test_neutral_engineering_prompt_in_chat_and_dev(self):
@@ -376,13 +376,13 @@ class ChatExperienceTest(unittest.TestCase):
         dev_res = self.dispatch("chat", session_id=session["id"], type="dev", text="Crie um helper")
         dev_job = self.bridge.store.job(dev_res["id"])
         self.bridge.engine.agent.step(dev_job, json.loads(dev_job["payload"]))
-        self.assertIn("agente de programação da IDE Órbita", self.provider.instructions)
+        self.assertIn("Órbita IDE coding agent. Respond in English.", self.provider.instructions)
         self.assertNotIn("Luna", self.provider.instructions)
 
         chat_res = self.dispatch("chat", type="chat", text="Oi Órbita")
         chat_job = self.bridge.store.job(chat_res["id"])
         self.bridge.engine.agent.step(chat_job, json.loads(chat_job["payload"]))
-        self.assertIn("assistente de engenharia de software da Órbita IDE", self.provider.instructions)
+        self.assertIn("Órbita IDE software engineering assistant. Respond in English", self.provider.instructions)
         self.assertNotIn("Luna", self.provider.instructions)
 
     def test_stop_replaces_stream_with_one_persisted_reply(self):
@@ -392,7 +392,7 @@ class ChatExperienceTest(unittest.TestCase):
         reply_calls = []
 
         def turn(history, tools, instructions, emit, cancelled):
-            if "tocou em Parar" in instructions:
+            if "tapped Stop" in instructions:
                 reply_calls.append((json.loads(history[-1]["content"]), tools))
                 if len(reply_calls) == 1:
                     return []
@@ -420,7 +420,7 @@ class ChatExperienceTest(unittest.TestCase):
                 self.assertEqual(self.dispatch("chat.cancel", id=job["id"])["text"], expected)
                 self.assertEqual(len(reply_calls), 2)
                 for context, tools in reply_calls:
-                    self.assertEqual(context["pedido_interrompido"], subject)
+                    self.assertEqual(context["interrupted_request"], subject)
                     self.assertEqual(tools, [])
             finally:
                 release.set()

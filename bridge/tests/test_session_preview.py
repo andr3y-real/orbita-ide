@@ -92,7 +92,7 @@ class SessionPreviewTest(unittest.TestCase):
         self.store.steer_job(job["id"], "", images=[{"mime": "image/png", "data": png_b}])
         pending = self.store.pending_steers(job["id"], 0)
         self.assertEqual(len(pending), 1)
-        self.assertEqual(pending[0]["text"], "Analise as imagens anexadas.")
+        self.assertEqual(pending[0]["text"], "Analyze the attached images.")
         self.assertTrue(pending[0]["has_images"])
 
         captured_histories = []

@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -38,7 +40,7 @@ final class OrbitGoogleLogin {
         if (running) return;
         running = true;
         int current = ++generation;
-        status.accept("Abrindo autorização no navegador…");
+        status.accept(localized(R.string.opening_authorization_in_the_browser));
         Consumer<String> error = message -> {
             if (current != generation) return;
             running = false;
@@ -51,16 +53,16 @@ final class OrbitGoogleLogin {
             if (!"http".equals(url.getScheme()) || !"127.0.0.1".equals(url.getHost())
                     || url.getPort() != port.getAsInt() || !"/v1/orbita/google/browser".equals(url.getPath())
                     || attempt.isEmpty() || !attempt.equals(url.getQueryParameter("state"))) {
-                error.accept("O endereço de login recebido é inválido.");
+                error.accept(localized(R.string.the_login_address_you_received_is_invalid));
                 return;
             }
             try {
                 activity.startActivity(new Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE));
             } catch (ActivityNotFoundException | SecurityException ex) {
-                error.accept("Nenhum navegador disponível para abrir a autorização.");
+                error.accept(localized(R.string.no_browser_available_to_open_authorization));
                 return;
             }
-            status.accept("Autorize no navegador e volte à Órbita.");
+            status.accept(localized(R.string.authorize_in_the_browser_and_return_to_2));
             long deadline = SystemClock.elapsedRealtime() + 1000L * result.optInt("expires_in", 600);
             poll(current, attempt, deadline, status, connected, error);
         }, error);

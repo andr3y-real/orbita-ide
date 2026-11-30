@@ -1,5 +1,7 @@
 package com.orbita.ide;
 
+import static com.orbita.ide.OrbitStrings.localized;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
@@ -85,7 +87,7 @@ final class OrbitAssistantBridge {
 
     synchronized void pair(int port, String token, Reply reply) {
         if (port < 1 || port > 65535 || !validToken(token)) {
-            ui.post(() -> reply.failure("Informe a porta local e o token da ponte."));
+            ui.post(() -> reply.failure(localized(R.string.enter_the_local_port_and_bridge_token)));
             return;
         }
         int revision = ++pairingRevision;
@@ -95,7 +97,7 @@ final class OrbitAssistantBridge {
                 savePairing(revision, port, token);
                 ui.post(() -> reply.success(status));
             } catch (GeneralSecurityException error) {
-                ui.post(() -> reply.failure("O Android não conseguiu cifrar o token da ponte."));
+                ui.post(() -> reply.failure(localized(R.string.android_was_unable_to_encrypt_the_bridge)));
             } catch (IOException error) {
                 ui.post(() -> reply.failure(message(error)));
             }
@@ -164,19 +166,19 @@ final class OrbitAssistantBridge {
 
     private synchronized void savePairing(int revision, int port, String token)
             throws IOException, GeneralSecurityException {
-        if (revision != pairingRevision) throw new IOException("A tentativa de pareamento foi substituída.");
+        if (revision != pairingRevision) throw new IOException(localized(R.string.the_pairing_attempt_has_been_replaced));
         String saved = encrypt(token);
         if (!preferences.edit().putInt("port", port).putString("bridge_token", saved).commit())
-            throw new IOException("O Android não conseguiu salvar a conexão.");
+            throw new IOException(localized(R.string.android_was_unable_to_save_the_connection));
         credential = token;
     }
 
     private static JSONObject handshake(int port, String token) throws IOException {
         if (port < 1 || port > 65535 || !validToken(token))
-            throw new IOException("Porta ou token salvo inválido.");
+            throw new IOException(localized(R.string.invalid_saved_port_or_token));
         JSONObject status = post(port, token, "status", new JSONObject(), true);
         if (!status.optBoolean("ready") || status.optString("api_version").isEmpty())
-            throw new IOException("A resposta não confirmou que a ponte da Órbita está pronta.");
+            throw new IOException(localized(R.string.the_response_did_not_confirm_that_orbita));
         return status;
     }
 
@@ -201,7 +203,7 @@ final class OrbitAssistantBridge {
                 reply.started(result);
                 String id = result.optString("id");
                 if (id.isEmpty()) {
-                    reply.failure("A ponte não retornou a identificação da conversa.");
+                    reply.failure(localized(R.string.the_bridge_did_not_return_the_identification));
                     return;
                 }
                 pollChat(id, 0, "", 0, reply);
@@ -238,7 +240,7 @@ final class OrbitAssistantBridge {
                     case "interrupted":
                         ui.post(() -> {
                             reply.progress(result);
-                            reply.failure(result.optString("error", "Conversa interrompida."));
+                            reply.failure(result.optString("error", localized(R.string.conversation_interrupted)));
                         });
                         return;
                     default:
@@ -261,17 +263,17 @@ final class OrbitAssistantBridge {
                 JSONObject result = call("voice", object("text", clean));
                 String route = result.optString("audio_url");
                 if (!route.matches("/v1/orbita/audio/[A-Za-z0-9_-]+"))
-                    throw new IOException("A ponte não entregou o áudio.");
+                    throw new IOException(localized(R.string.the_bridge_did_not_deliver_the_audio));
                 ConnectionCredentials saved = credentials();
                 HttpURLConnection connection = connect(saved.port, route, saved.token, 30_000);
                 try {
                     int status = connection.getResponseCode();
-                    if (status != 200) throw new IOException("Falha ao carregar áudio (HTTP " + status + ").");
+                    if (status != 200) throw new IOException(localized(R.string.failed_to_load_audio_http) + status + ").");
                     file = File.createTempFile("orbita-voice-", ".mp3", app.getCacheDir());
                     try (InputStream input = connection.getInputStream(); FileOutputStream out = new FileOutputStream(file)) {
                         transfer(input, out, MAX_AUDIO);
                     }
-                    if (file.length() == 0) throw new IOException("O áudio retornou vazio.");
+                    if (file.length() == 0) throw new IOException(localized(R.string.the_audio_returned_empty));
                 } finally {
                     connection.disconnect();
                 }
@@ -291,7 +293,7 @@ final class OrbitAssistantBridge {
 
     private static JSONObject post(int port, String token, String action, JSONObject payload, boolean handshake)
             throws IOException {
-        if (!action.matches("[a-z][a-z0-9_.]{0,70}")) throw new IOException("Ação inválida.");
+        if (!action.matches("[a-z][a-z0-9_.]{0,70}")) throw new IOException(localized(R.string.invalid_action));
         int timeout;
         switch (action) {
             case "voice": timeout = 125_000; break;
@@ -320,13 +322,13 @@ final class OrbitAssistantBridge {
                 if ((handshake ? status != 200 : status < 200 || status >= 300)
                         || (result.has("ok") && !result.optBoolean("ok", true))) {
                     JSONObject error = result.optJSONObject("error");
-                    String fallback = status == 401 ? "Token da ponte rejeitado." : "Falha na ponte (HTTP " + status + ").";
+                    String fallback = status == 401 ? localized(R.string.bridge_token_rejected) : localized(R.string.bridge_failure_http) + status + ").";
                     throw new IOException(error == null ? result.optString("error", fallback) : error.optString("message", fallback));
                 }
                 JSONObject value = result.optJSONObject("result");
                 return value == null ? result : value;
             } catch (JSONException error) {
-                throw new IOException(status == 401 ? "Token da ponte rejeitado." : "Resposta inválida da ponte (HTTP " + status + ").");
+                throw new IOException(status == 401 ? localized(R.string.bridge_token_rejected) : localized(R.string.invalid_bridge_response_http) + status + ").");
             }
         } finally {
             connection.disconnect();
@@ -356,23 +358,23 @@ final class OrbitAssistantBridge {
         try {
             return new ConnectionCredentials(port(), token());
         } catch (ClassCastException error) {
-            throw new IOException("As credenciais salvas da ponte são inválidas.");
+            throw new IOException(localized(R.string.the_bridge_s_saved_credentials_are_invalid));
         }
     }
 
     private String token() throws IOException {
         if (credential != null) return credential;
         String stored = preferences.getString("bridge_token", null);
-        if (stored == null) throw new IOException("Conecte a ponte da Órbita em Configurações.");
+        if (stored == null) throw new IOException(localized(R.string.connect_orbita_bridge_in_settings));
         try {
             byte[] blob = Base64.decode(stored, Base64.NO_WRAP);
-            if (blob.length < 29) throw new GeneralSecurityException("Token inválido");
+            if (blob.length < 29) throw new GeneralSecurityException(localized(R.string.invalid_token));
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, blob, 0, 12));
             credential = new String(cipher.doFinal(blob, 12, blob.length - 12), StandardCharsets.UTF_8);
             return credential;
         } catch (GeneralSecurityException | IllegalArgumentException error) {
-            throw new IOException("Conecte a ponte novamente. O Android não conseguiu abrir o token.");
+            throw new IOException(localized(R.string.connect_the_bridge_again_android_was_unable));
         }
     }
 
@@ -380,7 +382,7 @@ final class OrbitAssistantBridge {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key());
         byte[] iv = cipher.getIV();
-        if (iv.length != 12) throw new GeneralSecurityException("Vetor inválido");
+        if (iv.length != 12) throw new GeneralSecurityException(localized(R.string.invalid_vector));
         byte[] encrypted = cipher.doFinal(text.getBytes(StandardCharsets.UTF_8));
         byte[] blob = java.util.Arrays.copyOf(iv, iv.length + encrypted.length);
         System.arraycopy(encrypted, 0, blob, iv.length, encrypted.length);
@@ -421,15 +423,15 @@ final class OrbitAssistantBridge {
         int total = 0;
         for (int count; (count = input.read(buffer)) != -1;) {
             total += count;
-            if (total > maximum) throw new IOException("Resposta excede o limite da Órbita.");
+            if (total > maximum) throw new IOException(localized(R.string.response_exceeds_orbita_limit));
             output.write(buffer, 0, count);
         }
     }
 
     private static String message(Exception error) {
         if (error instanceof java.net.ConnectException || error instanceof java.net.NoRouteToHostException)
-            return "A ponte do Termux está offline.";
-        if (error instanceof java.net.SocketTimeoutException) return "A ponte demorou a responder.";
-        return error.getMessage() == null ? "Falha na conexão com a Órbita." : error.getMessage();
+            return localized(R.string.termux_bridge_is_offline);
+        if (error instanceof java.net.SocketTimeoutException) return localized(R.string.the_bridge_was_slow_to_respond);
+        return error.getMessage() == null ? localized(R.string.connection_to_orbita_failed) : error.getMessage();
     }
 }

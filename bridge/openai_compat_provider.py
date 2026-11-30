@@ -19,11 +19,11 @@ OPENAI_HTTP.add_handler(HTTPSHandler(context=ssl.create_default_context()))
 
 def normalize_base_url(raw_url):
     if not isinstance(raw_url, str) or not raw_url.strip():
-        raise ProviderError("Informe a Base URL do provedor.")
+        raise ProviderError("Enter the provider's Base URL.")
     url = raw_url.strip().rstrip("/")
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise ProviderError("Base URL inválida. Use http:// ou https://.")
+        raise ProviderError("Base URL is invalid. Use http:// or https://.")
     path = parts.path.rstrip("/")
     for suffix in ("/chat/completions", "/models"):
         if path.endswith(suffix):
@@ -78,7 +78,7 @@ def _read_http_error(exc):
 def parse_models_payload(payload):
     items = payload.get("data") if isinstance(payload, dict) else payload
     if not isinstance(items, list):
-        raise ProviderError("O endpoint /models não retornou uma lista válida de modelos.")
+        raise ProviderError("Endpoint /models did not return a valid list of models.")
     models = []
     seen = set()
     for item in items:
@@ -121,16 +121,16 @@ def fetch_models(base_url, api_key, extra_headers=None, *, timeout=20):
     except HTTPError as exc:
         detail = _read_http_error(exc)
         if exc.code in (401, 403):
-            raise ProviderError(f"API Key recusada pelo provedor (HTTP {exc.code})." + (f" {detail}" if detail else "")) from exc
+            raise ProviderError(f"API key rejected by provider (HTTP {exc.code})." + (f" {detail}" if detail else "")) from exc
         if exc.code == 404:
-            raise ProviderError("Endpoint /models não encontrado nesta Base URL (HTTP 404).") from exc
-        raise ProviderError(f"Erro HTTP {exc.code} ao consultar modelos." + (f" {detail}" if detail else "")) from exc
+            raise ProviderError("Endpoint /models not found in this Base URL (HTTP 404).") from exc
+        raise ProviderError(f"HTTP error {exc.code} when querying models." + (f" {detail}" if detail else "")) from exc
     except (URLError, TimeoutError, OSError) as exc:
-        raise ProviderError(f"Não foi possível conectar em {base}: {exc}") from exc
+        raise ProviderError(f"Unable to connect to {base}: {exc}") from exc
     try:
         payload = json.loads(raw)
     except ValueError as exc:
-        raise ProviderError("O provedor retornou JSON inválido em /models.") from exc
+        raise ProviderError("Provider returned invalid JSON in /models.") from exc
     return parse_models_payload(payload)
 
 
@@ -231,7 +231,7 @@ def parse_sse_stream(lines, emit, cancelled, *, on_usage=None):
         if isinstance(packet, dict) and "error" in packet and packet["error"]:
             err = packet["error"]
             msg = err.get("message") if isinstance(err, dict) else str(err)
-            raise ProviderError(f"O provedor interrompeu a resposta: {msg}")
+            raise ProviderError(f"The provider interrupted the response: {msg}")
         if isinstance(packet, dict) and isinstance(packet.get("usage"), dict):
             normalized = normalize_openai_usage(packet["usage"])
             if normalized:
@@ -274,7 +274,7 @@ def parse_sse_stream(lines, emit, cancelled, *, on_usage=None):
             name = entry["name"].strip()
             args_str = "".join(entry["arguments"]).strip() or "{}"
             if not name:
-                raise ProviderError("O modelo retornou uma chamada de ferramenta sem nome.")
+                raise ProviderError("The model returned an unnamed tool call.")
             output.append({
                 "type": "function_call",
                 "call_id": call_id,
@@ -285,7 +285,7 @@ def parse_sse_stream(lines, emit, cancelled, *, on_usage=None):
 
     full_text = "".join(text_parts)
     if not full_text.strip() and finish_reason not in (None, "stop", "length"):
-        raise ProviderError(f"O modelo encerrou a resposta com estado {finish_reason}.")
+        raise ProviderError(f"The model terminated the response with state {finish_reason}.")
     return [{
         "type": "message",
         "role": "assistant",
@@ -301,10 +301,10 @@ class OpenAICompatProvider:
         provider_id = selected.get("provider_id")
         model_id = selected.get("model")
         if not provider_id or not model_id:
-            raise ProviderError("Selecione um provedor e um modelo antes de conversar.")
+            raise ProviderError("Select a provider and model before chatting.")
         cfg = self.registry.get_raw(provider_id)
         if not cfg:
-            raise ProviderError("O provedor externo selecionado não foi encontrado.")
+            raise ProviderError("The selected external provider was not found.")
         base = normalize_base_url(cfg["base_url"])
         url = f"{base}/chat/completions"
         body = {
@@ -344,34 +344,34 @@ class OpenAICompatProvider:
                     continue
                 if is_tool_err:
                     raise ProviderError(
-                        f"O modelo '{model_id}' não suporta tool calling (ferramentas) necessário para este modo. "
-                        f"Escolha outro modelo ou use o modo Chat sem ferramentas. ({detail})"
+                        f"The model'{model_id}' does not support tool calling required for this mode. "
+                        f"Choose another model or use tool-free Chat mode. ({detail})"
                     ) from exc
                 if exc.code in (401, 403):
-                    raise ProviderError(f"API Key recusada por {cfg['name']} (HTTP {exc.code}). {detail}".strip()) from exc
+                    raise ProviderError(f"API key rejected by {cfg['name']} (HTTP {exc.code}). {detail}".strip()) from exc
                 if exc.code == 429:
-                    raise ProviderQuotaError("O provedor atingiu o limite de requisições (HTTP 429).") from exc
-                raise ProviderError(f"{cfg['name']} respondeu HTTP {exc.code}: {detail or 'erro desconhecido'}") from exc
+                    raise ProviderQuotaError("The provider has reached the request limit (HTTP 429).") from exc
+                raise ProviderError(f"{cfg['name']} returned HTTP {exc.code}: {detail or 'unknown error'}") from exc
             except (URLError, TimeoutError, ConnectionError, IncompleteRead, EOFError, OSError) as exc:
-                raise ProviderError(f"Falha de conexão com {cfg['name']}: {exc}") from exc
+                raise ProviderError(f"Connection failure with {cfg['name']}: {exc}") from exc
 
     @staticmethod
     def _parse_non_stream(raw, *, on_usage=None):
         try:
             packet = json.loads(raw)
         except ValueError as exc:
-            raise ProviderError("O provedor retornou JSON inválido.") from exc
+            raise ProviderError("The provider returned invalid JSON.") from exc
         if isinstance(packet, dict) and packet.get("error"):
             err = packet["error"]
             msg = err.get("message") if isinstance(err, dict) else str(err)
-            raise ProviderError(f"Erro do provedor: {msg}")
+            raise ProviderError(f"Provider error: {msg}")
         if isinstance(packet, dict) and isinstance(packet.get("usage"), dict) and callable(on_usage):
             normalized = normalize_openai_usage(packet["usage"])
             if normalized:
                 on_usage(normalized)
         choices = packet.get("choices") or []
         if not choices:
-            raise ProviderError("O provedor retornou resposta vazia.")
+            raise ProviderError("The provider returned an empty response.")
         msg = (choices[0] or {}).get("message") or {}
         tcs = msg.get("tool_calls") or []
         if tcs:

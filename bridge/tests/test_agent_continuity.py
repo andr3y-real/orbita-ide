@@ -61,7 +61,7 @@ class ContinuityTest(unittest.TestCase):
             ]:
                 self.store.add_event(db, job["id"], "tool.completed", json.dumps(data))
         self.store.finish(job, "failed", error="Build pendente.")
-        current = self.submit("Pode continuar de onde parou?")
+        current = self.submit("Please continue where you left off.")
         agent = json.loads(current["payload"])["agent"]
         for fact in ("app.txt", "checkpoint-a", "SDK ausente"):
             self.assertIn(fact, agent["continuation"])

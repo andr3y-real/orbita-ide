@@ -137,7 +137,7 @@ class OrbitaMemoryEngine:
             "CREATE INDEX IF NOT EXISTS idx_memories_accessed ON memories(last_accessed_at DESC);"
         )
 
-        # 5. Migração dinâmica de colunas para Contradições e Linhagem Cognitiva
+        # 5. Dynamic column migration for Contradictions and Cognitive Lineage
         for col, col_def in [
             ("status", "TEXT NOT NULL DEFAULT 'active'"),
             ("subject", "TEXT NOT NULL DEFAULT 'general'"),
@@ -153,12 +153,12 @@ class OrbitaMemoryEngine:
             try:
                 cursor.execute(f"ALTER TABLE memories ADD COLUMN {col} {col_def};")
             except sqlite3.OperationalError:
-                pass  # Coluna já existe
+                pass  # Column already exists
 
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_memories_status ON memories(status);")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_memories_subject ON memories(subject);")
 
-        # 6. Grafo de Conhecimento e Teia Relacional (v4.0 Synapse)
+        # 6. Knowledge Graph and Relational Web (v4.0 Synapse)
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS memory_relations (
@@ -177,7 +177,7 @@ class OrbitaMemoryEngine:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_mem_rel_target ON memory_relations(target_id);")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_mem_rel_type ON memory_relations(relation_type);")
 
-        # 7. Working Memory Buffer (Memória de Trabalho de Curto Prazo)
+        # 7. Working Memory Buffer
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS working_memory (
@@ -195,7 +195,7 @@ class OrbitaMemoryEngine:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_working_status ON working_memory(status);")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_working_priority ON working_memory(priority DESC);")
 
-        # 8. Memória Episódica Narrativa (Episodic Memories com Vetores)
+        # 8. Narrative Episodic Memories (Episodic Memories with Vectors)
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS episodic_memories (
@@ -203,7 +203,7 @@ class OrbitaMemoryEngine:
                 uuid TEXT UNIQUE NOT NULL,
                 title TEXT NOT NULL,
                 narrative TEXT NOT NULL,
-                location TEXT DEFAULT 'não informado',
+                location TEXT DEFAULT 'not specified',
                 participants_json TEXT NOT NULL DEFAULT '[]',
                 emotional_intensity REAL NOT NULL DEFAULT 0.5,
                 emotional_valence REAL NOT NULL DEFAULT 0.0,
@@ -220,7 +220,7 @@ class OrbitaMemoryEngine:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_episodes_started ON episodic_memories(started_at DESC);")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_episodes_intensity ON episodic_memories(emotional_intensity DESC);")
 
-        # 9. Grafo Ontológico de Entidades Semânticas (Semantic Entities)
+        # 9. Ontological Graph of Semantic Entities
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS semantic_entities (
@@ -239,7 +239,7 @@ class OrbitaMemoryEngine:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_entities_name ON semantic_entities(name);")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_entities_type ON semantic_entities(entity_type);")
 
-        # 10. Conexões Semânticas entre Entidades (Entity Relations)
+        # 10. Semantic Connections between Entities (Entity Relations)
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS entity_relations (
@@ -258,7 +258,7 @@ class OrbitaMemoryEngine:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_ent_rel_source ON entity_relations(source_entity_id);")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_ent_rel_target ON entity_relations(target_entity_id);")
 
-        # 11. Conclusões e Insights Cognitivos (Cognitive Insights)
+        # 11. Conclusions and Cognitive Insights
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS cognitive_insights (
@@ -273,7 +273,7 @@ class OrbitaMemoryEngine:
             """
         )
 
-        # 12. Snapshots Visuais e Percepções de Tela (Memory Snapshots)
+        # 12. Visual Snapshots and Screen Perceptions (Memory Snapshots)
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS memory_snapshots (
@@ -290,7 +290,7 @@ class OrbitaMemoryEngine:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_snapshots_type ON memory_snapshots(snapshot_type);")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_snapshots_created ON memory_snapshots(created_at DESC);")
 
-        # 13. Foco Cognitivo e Atenção Seletiva Ativa (v6.0 Cortex Focus)
+        # 13. Cognitive Focus and Active Selective Attention (v6.0 Cortex Focus)
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS cognitive_focus (
@@ -327,7 +327,7 @@ class OrbitaMemoryEngine:
         - Deduplicates if cosine similarity >= 0.88 (increments reinforcement_count).
         - Supersedes conflicting prior preferences/facts on the same subject.
         - Auto-links nodes in memory_relations sharing the same subject.
-        Returns the integer memory id.
+        Returns the entire memory id.
         """
         content_clean = content.strip()
         if not content_clean:
@@ -344,7 +344,7 @@ class OrbitaMemoryEngine:
 
         cursor = self._conn.cursor()
 
-        # 1. Anti-Duplicata: Checa se já existe memória ativa idêntica/muito similar
+        # 1. Anti-Duplicate: Checks if there is already identical/very similar active memory
         cursor.execute(
             """
             SELECT id, content, cosine_sim(embedding, ?) as sim
@@ -378,10 +378,10 @@ class OrbitaMemoryEngine:
             self._conn.commit()
             return dup_id
 
-        # 2. Resolução de Contradições e Evolução de Preferências
+        # 2. Resolution of Contradictions and Evolution of Preferences
         is_change_signal = any(s in content_clean.lower() for s in (
-            "agora eu", "mudei de", "não gosto mais", "não quero mais", "agora prefiro",
-            "parei de", "antigamente", "não tomo mais", "não uso mais", "passei a"
+            "now I", "I changed", "I don't like it anymore", "I don't want it anymore", "now I prefer",
+            "I stopped", "antigamente", "I don't take it anymore", "I don't use it anymore", "passei a"
         ))
 
         superseded_ids = []
@@ -400,7 +400,7 @@ class OrbitaMemoryEngine:
         tags_json = json.dumps(tags_list, ensure_ascii=False)
         meta_json = json.dumps(meta_dict, ensure_ascii=False)
 
-        # Insere a nova memória ativa com linhagem e estado afetivo
+        # Inserts the new active memory with lineage and affective state
         cursor.execute(
             """
             INSERT INTO memories (
@@ -426,7 +426,7 @@ class OrbitaMemoryEngine:
         )
         memory_id = cursor.lastrowid
 
-        # Se houver memória anterior em conflito, marca como superseded e cria aresta de contradição no Grafo
+        # If there is a previous memory in conflict, mark it as superseded and create a contradiction edge in the Graph
         now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         for old_id in superseded_ids:
             cursor.execute(
@@ -448,7 +448,7 @@ class OrbitaMemoryEngine:
             except Exception:
                 pass
 
-        # 3. Auto-Weaving do Grafo: conecta automaticamente a outras memórias ativas com mesmo subject
+        # 3. Graph Auto-Weaving: automatically connects to other active memories with the same subject
         if auto_relate and subject_clean != "general":
             cursor.execute(
                 """
@@ -1010,7 +1010,7 @@ class OrbitaMemoryEngine:
                 salience_score = rrf * ebbinghaus_retention * hebbian_boost * affective_multiplier
                 boosted_scores.append((doc_id, salience_score, brank, vrank, sim, rrf))
 
-            # 4. Spreading Activation (Ativação Espalhada em Grafo Sináptico)
+            # 4. Spreading Activation
             if include_relations and candidate_ids:
                 placeholders = ",".join("?" * len(candidate_ids))
                 cursor.execute(
@@ -1040,7 +1040,7 @@ class OrbitaMemoryEngine:
                         doc_id, s_score, brank, vrank, sim, rrf_raw = boosted_scores[idx]
                         boosted_scores[idx] = (doc_id, s_score + p_score, brank, vrank, sim, rrf_raw)
 
-            # 5. Cognitive Focus Boost (Foco Atencional Ativo v6.0)
+            # 5. Cognitive Focus Boost (Active Attentional Focus v6.0)
             now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             cursor.execute(
                 """
@@ -1102,7 +1102,7 @@ class OrbitaMemoryEngine:
                 record["vector_rank"] = vrank
                 record["cosine_similarity"] = round(sim, 4)
 
-                # Busca histórico de superações cognitivas
+                # Historical search for cognitive overcoming
                 cursor.execute(
                     """
                     SELECT id, content, created_at, superseded_at
@@ -1122,7 +1122,7 @@ class OrbitaMemoryEngine:
                     for pr in prev_rows
                 ]
 
-                # Expansão relacional do Grafo (se solicitado)
+                # Graph relational expansion (if requested)
                 if include_relations:
                     record["relations"] = self.get_related_memories(doc_id, limit=3)
 
@@ -1161,7 +1161,7 @@ class OrbitaMemoryEngine:
         )
         categories = {row["category"]: row["count"] for row in cursor.fetchall()}
 
-        # Estatísticas do Grafo de Conhecimento
+        # Knowledge Graph Statistics
         cursor.execute("SELECT COUNT(*) as total FROM memory_relations;")
         total_relations = cursor.fetchone()["total"]
 
@@ -1200,7 +1200,7 @@ class OrbitaMemoryEngine:
         ttl_seconds: Optional[int] = 3600,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> int:
-        """Insere um item no buffer imediato de memória operacional (working memory)."""
+        """Inserts an item into the immediate working memory buffer."""
         content_clean = content.strip()
         if not content_clean:
             raise ValueError("Working memory content cannot be empty.")
@@ -1223,7 +1223,7 @@ class OrbitaMemoryEngine:
         return cursor.lastrowid
 
     def get_working_memory(self, limit: int = 10, active_only: bool = True) -> List[Dict[str, Any]]:
-        """Recupera itens do buffer de memória operacional, filtrando expirados."""
+        """Retrieves items from the operational memory buffer, filtering out expired ones."""
         cursor = self._conn.cursor()
         now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         if active_only:
@@ -1259,7 +1259,7 @@ class OrbitaMemoryEngine:
         return results
 
     def clear_working_memory(self, clear_all: bool = False) -> int:
-        """Limpa ou descarta itens da memória operacional."""
+        """Clears or discards items from working memory."""
         cursor = self._conn.cursor()
         if clear_all:
             cursor.execute("DELETE FROM working_memory;")
@@ -1271,7 +1271,7 @@ class OrbitaMemoryEngine:
         return deleted
 
     def consolidate_working_memory(self, item_id: Optional[int] = None, target_category: str = "fact") -> List[int]:
-        """Promove itens da memória operacional para a memória de longo prazo."""
+        """Promotes items from working memory to long-term memory."""
         cursor = self._conn.cursor()
         if item_id:
             cursor.execute("SELECT id, content, category, metadata_json FROM working_memory WHERE id = ?;", (item_id,))
@@ -1299,7 +1299,7 @@ class OrbitaMemoryEngine:
         self,
         title: str,
         narrative: str,
-        location: Optional[str] = "não informado",
+        location: Optional[str] = "not informed",
         participants: Optional[List[str]] = None,
         emotional_intensity: float = 0.5,
         emotional_valence: float = 0.0,
@@ -1309,21 +1309,21 @@ class OrbitaMemoryEngine:
         tags: Optional[List[str]] = None,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> int:
-        """Grava um episódio narrativo completo com contexto espaço-temporal e carga afetiva."""
+        """Records a complete narrative episode with spatio-temporal context and affective charge."""
         title_clean = title.strip()
         narrative_clean = narrative.strip()
         if not title_clean or not narrative_clean:
             raise ValueError("Episode title and narrative cannot be empty.")
 
         ep_uuid = str(uuid.uuid4())
-        part_json = json.dumps(participants or ["Usuário", "Órbita"], ensure_ascii=False)
+        part_json = json.dumps(participants or ["User", "Órbita"], ensure_ascii=False)
         learn_json = json.dumps(key_learnings or [], ensure_ascii=False)
         tags_json = json.dumps(tags or [], ensure_ascii=False)
         meta_json = json.dumps(metadata or {}, ensure_ascii=False)
         now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         start_ts = started_at or now_str
 
-        # Vetor denso do resumo/narrativa do episódio
+        # Dense episode summary/narrative vector
         emb_text = f"{title_clean}: {narrative_clean}"
         emb_vec = generate_embedding(emb_text, dim=DEFAULT_DIMENSION)
         emb_blob = vector_to_blob(emb_vec)
@@ -1338,7 +1338,7 @@ class OrbitaMemoryEngine:
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
             (
-                ep_uuid, title_clean, narrative_clean, location or "não informado",
+                ep_uuid, title_clean, narrative_clean, location or "not informed",
                 part_json, float(emotional_intensity), float(emotional_valence),
                 start_ts, ended_at, learn_json, tags_json, meta_json, emb_blob
             )
@@ -1347,7 +1347,7 @@ class OrbitaMemoryEngine:
         return cursor.lastrowid
 
     def recall_episodes(self, query: str, limit: int = 5, threshold: float = 0.0) -> List[Dict[str, Any]]:
-        """Recupera episódios relevantes através de busca semântica vetorial e lexical."""
+        """Retrieves relevant episodes through vector and lexical semantic search."""
         query_clean = query.strip()
         if not query_clean:
             return []
@@ -1393,7 +1393,7 @@ class OrbitaMemoryEngine:
         return results[:limit]
 
     def get_timeline(self, limit: int = 20, offset: int = 0, min_intensity: float = 0.0) -> List[Dict[str, Any]]:
-        """Retorna uma linha do tempo unificada de episódios e memórias ordenados cronologicamente."""
+        """Returns a unified timeline of chronologically ordered episodes and memories."""
         cursor = self._conn.cursor()
         cursor.execute(
             """
@@ -1434,7 +1434,7 @@ class OrbitaMemoryEngine:
         attributes: Optional[Dict[str, Any]] = None,
         importance: float = 0.5,
     ) -> int:
-        """Cria ou atualiza uma entidade ontológica no grafo de conhecimento da Órbita."""
+        """Creates or updates an ontological entity in Órbita knowledge graph."""
         name_clean = name.strip()
         if not name_clean:
             raise ValueError("Entity name cannot be empty.")
@@ -1462,7 +1462,7 @@ class OrbitaMemoryEngine:
         return row["id"]
 
     def get_entity(self, name_or_id: Any) -> Optional[Dict[str, Any]]:
-        """Busca uma entidade por ID numérico ou nome exato."""
+        """Searches for an entity by numeric ID or exact name."""
         cursor = self._conn.cursor()
         if isinstance(name_or_id, int) or (isinstance(name_or_id, str) and str(name_or_id).isdigit()):
             cursor.execute("SELECT * FROM semantic_entities WHERE id = ?;", (int(name_or_id),))
@@ -1490,7 +1490,7 @@ class OrbitaMemoryEngine:
         weight: float = 1.0,
         evidence: Optional[str] = None,
     ) -> int:
-        """Conecta duas entidades semânticas na rede ontológica."""
+        """Connects two semantic entities in the ontological network."""
         s_ent = self.get_entity(source)
         t_ent = self.get_entity(target)
         if not s_ent:
@@ -1519,7 +1519,7 @@ class OrbitaMemoryEngine:
         return cursor.lastrowid
 
     def get_entity_network(self, name_or_id: Any, depth: int = 1) -> Dict[str, Any]:
-        """Extrai o subgrafo de conexões semânticas em torno de uma entidade."""
+        """Extracts the subgraph of semantic connections around an entity."""
         ent = self.get_entity(name_or_id)
         if not ent:
             return {"entity": None, "connections": []}
@@ -1547,7 +1547,7 @@ class OrbitaMemoryEngine:
         return {"entity": ent, "connections": connections}
 
     def list_entities(self, limit: int = 50, entity_type: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Lista entidades ontológicas catalogadas."""
+        """Lists cataloged ontological entities."""
         cursor = self._conn.cursor()
         if entity_type:
             cursor.execute(
@@ -1585,7 +1585,7 @@ class OrbitaMemoryEngine:
         raw_data: Optional[Dict[str, Any]] = None,
         emotional_snapshot: Optional[Dict[str, Any]] = None,
     ) -> int:
-        """Registra uma captura sensorial ou de tela com semântica e OCR associado."""
+        """Records a sensory or screen capture with semantics and associated OCR."""
         cursor = self._conn.cursor()
         cursor.execute(
             """
@@ -1604,7 +1604,7 @@ class OrbitaMemoryEngine:
         return cursor.lastrowid
 
     def recall_snapshots(self, query: str, limit: int = 5) -> List[Dict[str, Any]]:
-        """Busca snapshots sensoriais ou de tela por legenda ou texto OCR."""
+        """Search sensory or screen snapshots by caption or OCR text."""
         query_clean = query.strip()
         cursor = self._conn.cursor()
         cursor.execute(
@@ -1640,7 +1640,7 @@ class OrbitaMemoryEngine:
         emotional_resonance: float = 0.8,
         source_memory_ids: Optional[List[int]] = None,
     ) -> int:
-        """Registra uma iluminação / síntese criativa profunda gerada pela Órbita."""
+        """Records deep creative lighting/synthesis generated by Órbita."""
         text_clean = insight_text.strip()
         if not text_clean:
             raise ValueError("Insight text cannot be empty.")
@@ -1657,7 +1657,7 @@ class OrbitaMemoryEngine:
         return cursor.lastrowid
 
     def get_insights(self, limit: int = 10, domain: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Recupera os insights profundos catalogados pela Órbita."""
+        """Retrieves the deep insights cataloged by Órbita."""
         cursor = self._conn.cursor()
         if domain:
             cursor.execute(
@@ -1693,13 +1693,13 @@ class OrbitaMemoryEngine:
     # V5.0 OMNI-MIND: CONSOLIDATION & GLOBAL OMNI-STATS
     # =========================================================================
     def consolidate_memories(self, dry_run: bool = False) -> Dict[str, Any]:
-        """Consolida memórias, elimina nós órfãos, ajusta índices e otimiza o banco."""
+        """Consolidates memories, eliminates orphan nodes, adjusts indexes and optimizes the database."""
         cursor = self._conn.cursor()
-        # 1. Contagem de itens
+        # 1. Item Count
         cursor.execute("SELECT COUNT(*) as c FROM memories WHERE status = 'active';")
         active_count = cursor.fetchone()["c"]
 
-        # 2. Expiração de working memory
+        # 2. Working memory expiration
         now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         cursor.execute("UPDATE working_memory SET status = 'dropped' WHERE status = 'active' AND expires_at <= ?;", (now_ts,))
         expired_working = cursor.rowcount
@@ -1728,7 +1728,7 @@ class OrbitaMemoryEngine:
         ttl_seconds: int = 1800,
         priority: int = 10,
     ) -> Dict[str, Any]:
-        """Define o foco cognitivo de atenção imediata da Órbita."""
+        """Sets the immediate attention cognitive focus of Órbita."""
         topic_clean = topic.strip()
         if not topic_clean:
             raise ValueError("Focus topic cannot be empty.")
@@ -1760,7 +1760,7 @@ class OrbitaMemoryEngine:
         }
 
     def get_cognitive_focus(self) -> Optional[Dict[str, Any]]:
-        """Recupera o foco cognitivo ativo da Órbita."""
+        """Recovers the active cognitive focus of Órbita."""
         cursor = self._conn.cursor()
         now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         cursor.execute(
@@ -1777,7 +1777,7 @@ class OrbitaMemoryEngine:
         return dict(row)
 
     def clear_cognitive_focus(self) -> bool:
-        """Desativa o foco cognitivo atual."""
+        """Disables current cognitive focus."""
         cursor = self._conn.cursor()
         cursor.execute("UPDATE cognitive_focus SET active = 0 WHERE id = 1;")
         self._conn.commit()
@@ -1788,10 +1788,10 @@ class OrbitaMemoryEngine:
     # =========================================================================
     def reflect_and_synthesize(self) -> Dict[str, Any]:
         """
-        Processo autônomo de auto-reflexão profunda do córtex da Órbita:
-        - Mapeia correlações temáticas entre memórias recentes e entidades.
-        - Tece sinapses (arestas) no grafo ontológico.
-        - Gera um novo insight de sabedoria e síntese criativa.
+        Órbita Autonomous Cortex Deep Self-Reflection Process:
+        - Maps thematic correlations between recent memories and entities.
+        - Weaves synapses (edges) in the ontological graph.
+        - Generates new insight into wisdom and creative synthesis.
         """
         cursor = self._conn.cursor()
         cursor.execute("SELECT id, content, category, emotional_intensity FROM memories WHERE status = 'active' ORDER BY last_accessed_at DESC LIMIT 15;")
@@ -1800,7 +1800,7 @@ class OrbitaMemoryEngine:
         if len(active_sample) < 2:
             return {"status": "insufficient_memories", "synapses_woven": 0, "insight": None}
 
-        # Conecta pares com proximidade semântica
+        # Connects peers with semantic proximity
         woven_count = 0
         for i in range(len(active_sample)):
             for j in range(i + 1, min(i + 4, len(active_sample))):
@@ -1820,8 +1820,8 @@ class OrbitaMemoryEngine:
 
         categories = sorted({str(m["category"]) for m in active_sample if m["category"]})
         insight_text = (
-            f"Síntese automática de {len(active_sample)} memórias ativas "
-            f"(categorias: {', '.join(categories) or 'geral'}) com {woven_count} conexões criadas."
+            f"Automatic synthesis of {len(active_sample)} active memories "
+            f"(categorias: {', '.join(categories) or 'geral'}) com {woven_count} connections created."
         )
         iid = self.store_insight(
             insight_text=insight_text,
@@ -1839,11 +1839,11 @@ class OrbitaMemoryEngine:
         }
 
     def get_omni_stats(self) -> Dict[str, Any]:
-        """Retorna o panorama holístico completo de todos os núcleos da memória da Órbita."""
+        """Returns the complete holistic overview of all memory cores of Órbita."""
         stats = self.get_stats()
         cursor = self._conn.cursor()
 
-        # Episódios
+        # Episodes
         cursor.execute("SELECT COUNT(*) as c FROM episodic_memories;")
         total_episodes = cursor.fetchone()["c"]
 
@@ -1851,7 +1851,7 @@ class OrbitaMemoryEngine:
         cursor.execute("SELECT COUNT(*) as c FROM working_memory WHERE status = 'active';")
         active_working = cursor.fetchone()["c"]
 
-        # Entidades ontológicas
+        # Ontological entities
         cursor.execute("SELECT COUNT(*) as c FROM semantic_entities;")
         total_entities = cursor.fetchone()["c"]
 
@@ -1866,7 +1866,7 @@ class OrbitaMemoryEngine:
         cursor.execute("SELECT COUNT(*) as c FROM memory_snapshots;")
         total_snapshots = cursor.fetchone()["c"]
 
-        # Foco cognitivo ativo
+        # Active cognitive focus
         active_focus = self.get_cognitive_focus()
 
         stats["episodic_memories_count"] = total_episodes

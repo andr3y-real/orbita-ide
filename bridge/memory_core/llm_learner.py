@@ -7,24 +7,24 @@ from typing import Any, Dict, List, Optional
 
 LOG = logging.getLogger(__name__)
 
-EXTRACTOR_INSTRUCTIONS = """Você é o módulo de consolidação de memória da Órbita IDE.
-Analise a troca recente entre o usuário e o assistente e extraia APENAS informações duráveis, reais e úteis para lembrar no futuro.
+EXTRACTOR_INSTRUCTIONS = """You consolidate long-term memory for Órbita IDE.
+Analyze the recent exchange between the user and the assistant and extract ONLY durable, real and useful information to remember in the future.
 
-Regras estritas:
-1. Retorne SOMENTE um objeto JSON válido, sem markdown, sem explicações fora do JSON.
-2. Extraia fatos, preferências, decisões técnicas, regras, gostos implícitos, pessoas, projetos ou correções.
-3. IGNORE saudações vazias, perguntas genéricas, hipóteses não confirmadas ou papo descartável.
-4. Se uma informação nova ATUALIZA, CORRIGE ou SUBSTITUI uma das memórias existentes listadas, preencha "supersedes_id" com o ID numérico da memória antiga.
-5. Se a informação já estiver claramente coberta pelas memórias existentes sem novidade, NÃO duplique.
-6. Se não houver nada relevante para guardar, retorne listas vazias.
+Strict Rules:
+1. Return ONLY a valid JSON object, no markdown, no explanations outside of JSON.
+2. Extract facts, preferences, technical decisions, rules, implicit preferences, people, projects or fixes.
+3. IGNORE empty greetings, generic questions, unconfirmed hypotheses or small talk.
+4. If new information UPDATES, CORRECTS or REPLACES one of the existing memories listed, fill in "supersedes_id" with the numeric ID of the old memory.
+5. If the information is already clearly covered by existing memories without anything new, DO NOT duplicate it.
+6. If there is nothing relevant to save, return empty lists.
 
-Formato JSON esperado:
+Expected JSON format:
 {
   "memories": [
     {
-      "content": "fato claro e conciso",
+      "content": "clear and concise fact",
       "category": "preference|fact|rule|decision|tech|identity|relationship|project",
-      "subject": "tópico ou entidade principal",
+      "subject": "main topic or entity",
       "tags": ["tag1", "tag2"],
       "emotional_intensity": 0.5,
       "confidence": 0.95,
@@ -33,18 +33,18 @@ Formato JSON esperado:
   ],
   "episodes": [
     {
-      "title": "título curto de um marco/evento real",
-      "narrative": "resumo narrativo do que aconteceu",
+      "title": "short title of a real milestone/event",
+      "narrative": "narrative summary of what happened",
       "emotional_intensity": 0.7,
       "emotional_valence": 0.5,
-      "key_learnings": ["aprendizado"]
+      "key_learnings": ["learning"]
     }
   ],
   "entities": [
     {
-      "name": "Nome da Entidade",
+      "name": "Entity Name",
       "entity_type": "person|work|pet|concept|place|project",
-      "description": "descrição curta",
+      "description": "short description",
       "link_to": null,
       "relation_type": "relates_to"
     }
@@ -52,8 +52,8 @@ Formato JSON esperado:
   "focus": null
 }
 
-Campos opcionais:
-- "focus": {"topic": "assunto focal", "rationale": "motivo"} apenas se o usuário definiu uma missão/foco claro.
+Optional fields:
+- "focus": {"topic": "focus topic", "rationale": "reason"} only if the user has defined a clear mission/focus.
 """
 
 
@@ -149,14 +149,14 @@ def extract_with_gemini(
             existing_lines.append(f"- [id={mid} | {cat}] {content}")
 
     prompt_parts = [
-        "### Memórias existentes relevantes:",
-        "\n".join(existing_lines) if existing_lines else "(nenhuma)",
+        "### Relevant existing memories:",
+        "\n".join(existing_lines) if existing_lines else "(none)",
         "",
-        "### Mensagem do usuário:",
+        "### User message:",
         user_text[:4000],
     ]
     if assistant_text:
-        prompt_parts.extend(["", "### Resposta do assistente:", assistant_text[:2500]])
+        prompt_parts.extend(["", "### Assistant's response:", assistant_text[:2500]])
 
     history = [{"role": "user", "content": "\n".join(prompt_parts)}]
     try:
@@ -170,7 +170,7 @@ def extract_with_gemini(
             io_timeout=io_timeout,
         )
     except Exception as exc:
-        LOG.debug("Extrator Gemini Flash indisponível neste turno: %s", exc)
+        LOG.debug("Gemini Flash Extractor unavailable this shift: %s", exc)
         return None
 
     text = "".join(
