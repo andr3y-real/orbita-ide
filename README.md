@@ -5,7 +5,7 @@ IDE agêntica local para Android + Termux. Interface 100% nativa em Java (sem Gr
 ![Android API 26–34](https://img.shields.io/badge/Android-API%2026--34-111019?style=flat-square)
 ![UI Java Nativa](https://img.shields.io/badge/UI-Java%20Nativo-111019?style=flat-square)
 ![Bridge Python 3](https://img.shields.io/badge/Bridge-Python%203%20%2F%20Termux-111019?style=flat-square)
-![Versão 1.0.4](https://img.shields.io/badge/versão-1.0.4-111019?style=flat-square)
+![Versão 1.0.7](https://img.shields.io/badge/versão-1.0.7-111019?style=flat-square)
 ![Licença GPL-3.0](https://img.shields.io/badge/licença-GPL--3.0-111019?style=flat-square)
 
 <p align="center">
