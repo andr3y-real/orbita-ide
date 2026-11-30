@@ -38,7 +38,7 @@ import static com.orbita.ide.OrbitOnboardingMotion.MINT;
 
 final class OrbitOnboardingView extends FrameLayout {
     private static final String INSTALL_SCRIPT_URL =
-            "https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.11/install.sh";
+            "https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.12/install.sh";
     private static final String INSTALL_COMMAND = "curl -fsSL " + INSTALL_SCRIPT_URL + " | bash -s -- --allow-app";
     private static final int WHITE = 0xfffafafa;
     private static final int MUTED = 0xffadadad;
