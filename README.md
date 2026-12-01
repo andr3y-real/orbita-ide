@@ -36,7 +36,7 @@
 ## Quick start
 
 > [!IMPORTANT]
-> **Updating to v1.0.13? Update the Termux bridge too.** If **Import from phone** shows “Send the request as JSON” or “Envie o pedido como JSON”, an older bridge is still running. Follow the [upgrade steps](#updating-from-an-older-version) below.
+> **Update the Termux bridge every time you update the Android app.** The APK and bridge should come from the same release. [Follow the upgrade steps](#updating-from-an-older-version) for each new version.
 
 1. Install [Orbita-IDE-1.0.13.apk](https://github.com/andr3y-real/orbita-ide/releases/download/v1.0.13/Orbita-IDE-1.0.13.apk) on Android 8.0 or newer.
 2. Install [Termux](https://termux.dev/). Open Órbita, advance to the **Termux** step, tap **Copy command**, and paste it into Termux. You can also run it directly.
@@ -61,14 +61,9 @@ pkill -TERM -f "$bridge_pattern"
 while pgrep -f "$bridge_pattern" >/dev/null; do sleep 1; done
 ```
 
-Then go to the Termux home directory and run the installer for this release.
+Run `cd ~` in Termux, then use the install command in the [Quick start](#quick-start) for the release you just installed. This starts the matching bridge.
 
-```bash
-cd ~
-curl -fsSL https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.13/install.sh | bash -s -- --allow-app
-```
-
-Run this upgrade from your home directory because the installer uses the local source when you run it inside a checkout. If you maintain your own clone, update it to `v1.0.13` before running `bash install.sh` there.
+The installer uses the local source when you run it inside a checkout. If you maintain your own clone, check out the tag that matches your APK before running `bash install.sh` there.
 
 ### Install from a checkout
 
