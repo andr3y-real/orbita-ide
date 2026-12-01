@@ -8,6 +8,15 @@
 ![Version 1.0.14](https://img.shields.io/badge/Version-1.0.14-111019?style=flat-square)
 ![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-111019?style=flat-square)
 
+## Use your Codex or Google Antigravity subscription
+
+Already paying for either? Bring that account to Órbita and use its models from your Android phone.
+
+- **OpenAI Codex** uses your ChatGPT subscription with Codex access. Sign in with a device code and see your remaining quota and when it resets in the model picker.
+- **Google Antigravity** uses the Google account tied to your Antigravity subscription. Sign in with Google to see the models and quota available to that account.
+
+Connect either account during setup or under **Settings → Accounts and models**. Pick a model for Chat and another for Dev if you like.
+
 <p align="center">
   <img src="docs/demo.gif" width="320" alt="Órbita IDE demo on Android" />
 </p>
