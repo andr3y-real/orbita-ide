@@ -1,6 +1,10 @@
 """Local coverage for conversation folders, code execution and runtime project rules."""
 
+import base64
+import http.client
+import io
 import json
+import socket
 from pathlib import Path
 import sys
 import tempfile
@@ -8,11 +12,13 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlencode
+from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hermes_state import Conflict
 from local_engine import LocalEngine
-from orbita_server import Bridge
+from orbita_server import Bridge, LocalServer
 from workspace_ops import WorkspaceOps
 
 
@@ -241,6 +247,88 @@ class ChatExperienceTest(unittest.TestCase):
         followup = self.dispatch("chat", session_id=first["session_id"], text="E agora?")
         followup_history = json.loads(store.job(followup["id"])["payload"])["agent"]["history"]
         self.assertEqual(followup_history[0]["file_message_id"], retry["id"] + "-u")
+
+    def test_chat_uploads_python_and_image_over_http(self):
+        key = "fixture-token"
+        with LocalServer(0, self.bridge) as server:
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .05})
+            thread.start()
+            try:
+                def post(action, data, expected=200):
+                    connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=8)
+                    try:
+                        connection.request("POST", "/v1/orbita/" + action, json.dumps(data),
+                                           {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+                        response = connection.getresponse()
+                        body = json.load(response)
+                        self.assertEqual(response.status, expected, body)
+                        return body
+                    finally:
+                        connection.close()
+                text = "print('Olá')\n"
+                file = {"name": "example.py", "size": len(text.encode()), "content": text}
+                png = {"mime": "image/png", "data": (
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j9v0AAAAASUVORK5CYII=")}
+                job = post("chat", {"type": "chat", "text": "", "files": [file], "images": [png]}, 202)
+                self.assertEqual(job["files"], [{"name": "example.py", "size": file["size"]}])
+                self.assertEqual(post("chat.image.get", {"id": job["images"][0]["id"]})["data"], png["data"])
+
+                # Two images and a file fit the attachment limits but exceed the old HTTP limit.
+                jpeg = {"mime": "image/jpeg", "data": base64.b64encode(b"\xff\xd8\xff" + b"a" * 550000).decode()}
+                post("chat.steer", {"id": job["id"], "files": [file], "images": [jpeg, jpeg]})
+                history = post("chat.history", {"session_id": job["session_id"]})["items"]
+                self.assertEqual([len(item["images"]) for item in history], [1, 2])
+                self.assertEqual([item["files"][0]["name"] for item in history], ["example.py", "example.py"])
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_project_import_streams_binary_files_and_does_not_overwrite_or_publish_partial_uploads(self):
+        target = self.project / "portable"
+        target.mkdir()
+        workspace = self.focus()["focus_workspace"]
+        buffer = io.BytesIO()
+        with ZipFile(buffer, "w") as archive:
+            archive.writestr("item.txt", b"\x00" * (3 * 1024 * 1024))
+        zip_bytes = buffer.getvalue()
+        with LocalServer(0, self.bridge) as server:
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .05})
+            thread.start()
+            try:
+                def upload(name, content, *, folder="portable", declared=None, token="fixture-token"):
+                    connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=8)
+                    query = urlencode({"workspace": workspace, "folder": folder, "name": name})
+                    try:
+                        connection.request("POST", "/v1/orbita/files.import?" + query, content,
+                                           {"Authorization": "Bearer " + token,
+                                            "Content-Type": "application/octet-stream",
+                                            "Content-Length": str(len(content) if declared is None else declared)})
+                        if declared is not None:
+                            connection.sock.shutdown(socket.SHUT_WR)
+                        response = connection.getresponse()
+                        return response.status, json.load(response)
+                    finally:
+                        connection.close()
+
+                code, result = upload("cópia.zip", zip_bytes)
+                self.assertEqual(code, 201, result)
+                self.assertEqual(result["entry"]["path"], "portable/cópia.zip")
+                self.assertEqual((target / "cópia.zip").read_bytes(), zip_bytes)
+                self.assertEqual(upload("cópia.zip", b"replacement")[0], 409)
+                self.assertEqual((target / "cópia.zip").read_bytes(), zip_bytes)
+                self.assertEqual(upload("empty.bin", b"")[0], 201)
+                self.assertEqual((target / "empty.bin").stat().st_size, 0)
+                self.assertEqual(upload("partial.bin", b"part", declared=40)[0], 400)
+                self.assertFalse((target / "partial.bin").exists())
+                self.assertFalse(list(target.glob(".orbita-import-*")))
+                self.assertEqual(upload("secret.bin", b"sample", token="invalid")[0], 401)
+                self.assertEqual(upload("escape.bin", b"sample", folder="../")[0], 403)
+                self.workspace.set_permission({"workspace": workspace, "path": "portable", "access": "read", "confirm": True})
+                self.assertEqual(upload("blocked.bin", b"sample")[0], 403)
+                self.assertFalse((target / "blocked.bin").exists())
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_folder_is_scoped_to_a_single_conversation(self):
         (self.home / ".private").mkdir()

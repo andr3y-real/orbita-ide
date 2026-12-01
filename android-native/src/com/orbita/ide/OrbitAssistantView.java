@@ -61,6 +61,7 @@ public final class OrbitAssistantView {
         void navigate(String route);
         void request(String action, JSONObject payload, Result callback);
         void stream(String action, JSONObject payload, Stream callback);
+        void importFiles(String workspace, String folder, java.util.List<android.net.Uri> files, Result callback);
         void play(String text);
         default void chooseModel(Consumer<String> changed) { navigate("accounts"); }
         default void chooseModel(String scope, java.util.function.BiConsumer<String, String> changed) {
@@ -77,6 +78,7 @@ public final class OrbitAssistantView {
     final OrbitAssistantViewVisual ui;
     final OrbitAssistantViewWork work;
     final OrbitAssistantImages images;
+    final OrbitAssistantDocuments documents;
     final OrbitAssistantMemory memory;
     private final java.util.Map<String, ArrayList<JSONObject>> fileDrafts = new java.util.HashMap<>();
     private final java.util.Map<String, ArrayList<OrbitAssistantImages.Item>> attachmentDrafts = new java.util.HashMap<>();
@@ -155,6 +157,7 @@ public final class OrbitAssistantView {
         prefs = activity.getSharedPreferences("orbita-assistant-ui", Activity.MODE_PRIVATE);
         work = new OrbitAssistantViewWork(this);
         images = new OrbitAssistantImages(this);
+        documents = new OrbitAssistantDocuments(this);
         memory = new OrbitAssistantMemory(this);
         activeSession = prefs.getString("chat:personal", "");
         currentDraftKey = activeSession.isEmpty() ? "chat" : activeSession;
@@ -628,11 +631,14 @@ public final class OrbitAssistantView {
                 String text = item.optString("text");
                 String role = item.optString("role");
                 JSONArray files = item.optJSONArray("files");
-                if ((!text.isEmpty() || (files != null && files.length() > 0)) && (role.equals("assistant") || role.equals("user"))) {
+                JSONArray pictures = item.optJSONArray(role.equals("user") ? "images" : "generated_images");
+                boolean hasContent = !text.isEmpty() || (files != null && files.length() > 0)
+                        || (pictures != null && pictures.length() > 0);
+                if (hasContent && (role.equals("assistant") || role.equals("user"))) {
                     Message message = new Message(text, role.equals("user"), item.optLong("created_at"), item.optString("id"));
                     message.remoteFiles = files;
                     message.grounding = item.optJSONObject("grounding");
-                    message.remoteImages = item.optJSONArray(role.equals("user") ? "images" : "generated_images");
+                    message.remoteImages = pictures;
                     message.memories = item.optJSONObject("memories");
                     message.canUndo = item.optBoolean("can_undo");
                     messages.add(message);
@@ -1218,9 +1224,26 @@ public final class OrbitAssistantView {
     private void acceptSession(JSONObject result) {
         String id = result.optString("session_id");
         if (!id.isEmpty()) {
-            if (activeSession.isEmpty()) currentDraftKey = id;
+            if (activeSession.isEmpty()) {
+                moveUnboundAttachments(id);
+                currentDraftKey = id;
+            }
             activeSession = id;
             rememberSession();
+        }
+    }
+
+    private void moveUnboundAttachments(String session) {
+        if (session.isEmpty() || session.equals(currentDraftKey)) return;
+        ArrayList<JSONObject> files = fileDrafts.get(currentDraftKey);
+        ArrayList<OrbitAssistantImages.Item> pictures = attachmentDrafts.get(currentDraftKey);
+        ArrayList<JSONObject> savedFiles = fileDrafts.get(session);
+        ArrayList<OrbitAssistantImages.Item> savedPictures = attachmentDrafts.get(session);
+        if (files != null && !files.isEmpty() && (savedFiles == null || savedFiles.isEmpty())) {
+            fileDrafts.put(session, fileDrafts.remove(currentDraftKey));
+        }
+        if (pictures != null && !pictures.isEmpty() && (savedPictures == null || savedPictures.isEmpty())) {
+            attachmentDrafts.put(session, attachmentDrafts.remove(currentDraftKey));
         }
     }
 
@@ -1880,7 +1903,11 @@ public final class OrbitAssistantView {
                 focusChanging = false;
                 JSONObject session = object(result, "session");
                 String project = session.isNull("project_id") ? "" : session.optString("project_id");
-                if (!activeSession.equals(session.optString("id"))) switchChat(project, session.optString("id"));
+                String identity = session.optString("id");
+                if (activeSession.isEmpty() && focusWorkspace.isEmpty() && projectWorkspace.isEmpty()) {
+                    moveUnboundAttachments(identity);
+                }
+                if (!activeSession.equals(identity)) switchChat(project, identity);
                 rememberFolder(session);
                 ArrayList<String> paths = recentPaths();
                 paths.remove(focusPath);
@@ -1912,10 +1939,7 @@ public final class OrbitAssistantView {
                 menuItem(labels, icons, actions, localized(R.string.ui_gallery), "image", () -> images.gallery(imageCallback()));
                 menuItem(labels, icons, actions, localized(R.string.camera), "camera", () -> images.camera(imageCallback()));
                 menuItem(labels, icons, actions, localized(R.string.paste_image), "clipboard", () -> images.paste(imageCallback()));
-                if (devMode) menuItem(labels, icons, actions, localized(R.string.attach_file), "file", () -> {
-                    setTab(1, true);
-                    dev.attachFile();
-                });
+                menuItem(labels, icons, actions, localized(R.string.attach_file), "file", this::pickDocuments);
                 menuItem(labels, icons, actions, localized(R.string.new_conversation), "edit", this::newConversation);
                 menuItem(labels, icons, actions, localized(R.string.previous_conversations), "clock", OrbitAssistantView.this::sessionList);
                 if (devMode) {
@@ -1927,6 +1951,24 @@ public final class OrbitAssistantView {
             });
             ui.tactile(plus);
             return plus;
+        }
+
+        private void pickDocuments() {
+            long generation = chatGeneration;
+            String selected = currentDraftKey;
+            documents.pick(4 - fileAttachments().size(), file -> {
+                String target = generation == chatGeneration ? currentDraftKey : selected;
+                ArrayList<JSONObject> files = fileDrafts.computeIfAbsent(target, key -> new ArrayList<>());
+                if (files.size() >= 4) {
+                    toast(localized(R.string.attach_up_to_four_files));
+                    return;
+                }
+                files.add(file);
+                if (currentChat != null && target.equals(currentDraftKey)) {
+                    currentChat.rebuildAttachments(null);
+                    currentChat.updateComposer();
+                }
+            });
         }
 
         private ArrayList<JSONObject> fileAttachments() {
@@ -1947,9 +1989,9 @@ public final class OrbitAssistantView {
                 ArrayList<OrbitAssistantImages.Item> list = attachmentDrafts.computeIfAbsent(target, key -> new ArrayList<>());
                 if (list.size() >= 4) { toast(localized(R.string.attach_up_to_four_images)); return; }
                 list.add(item);
-                if (target.equals(currentDraftKey)) {
-                    rebuildAttachments(item);
-                    updateComposer();
+                if (currentChat != null && target.equals(currentDraftKey)) {
+                    currentChat.rebuildAttachments(item);
+                    currentChat.updateComposer();
                 }
             };
         }
@@ -2683,7 +2725,8 @@ public final class OrbitAssistantView {
         }
 
         private boolean resumeFromDraft() {
-            return !draft.getText().toString().trim().isEmpty() && resumePaused(true);
+            return attachments().isEmpty() && fileAttachments().isEmpty()
+                    && !draft.getText().toString().trim().isEmpty() && resumePaused(true);
         }
 
         private boolean resumePaused(boolean fromDraft) {
@@ -2714,7 +2757,8 @@ public final class OrbitAssistantView {
             if (resumeFromDraft()) return;
             if (!sending || pendingChatId.isEmpty() || cancelRequested) return;
             String rawText = draft.getText().toString().trim();
-            ArrayList<OrbitAssistantImages.Item> selected = new ArrayList<>(attachments());
+            ArrayList<OrbitAssistantImages.Item> imageDraft = attachments();
+            ArrayList<OrbitAssistantImages.Item> selected = new ArrayList<>(imageDraft);
             ArrayList<JSONObject> fileDraft = fileAttachments();
             ArrayList<JSONObject> files = new ArrayList<>(fileDraft);
             if (rawText.isEmpty() && selected.isEmpty() && files.isEmpty()) return;
@@ -2722,7 +2766,7 @@ public final class OrbitAssistantView {
             String id = pendingChatId;
             long generation = chatGeneration;
             draft.setText("");
-            attachments().clear();
+            imageDraft.clear();
             fileDraft.clear();
             Message steered = new Message(text, true, System.currentTimeMillis() / 1000L, "");
             steered.localImages.addAll(selected);
@@ -2749,11 +2793,12 @@ public final class OrbitAssistantView {
             request("chat.steer", payload, answer -> {
                 if (!id.equals(pendingChatId)) return;
                 toast(localized(R.string.instruction_sent_to_orbita));
+                if (currentChat == this && chatGeneration == generation) resumePaused(false);
             }, error -> {
-                fileDraft.addAll(files);
+                imageDraft.addAll(0, selected.subList(0, Math.min(selected.size(), 4 - imageDraft.size())));
+                fileDraft.addAll(0, files.subList(0, Math.min(files.size(), 4 - fileDraft.size())));
                 messages.remove(steered);
                 if (currentChat == this && chatGeneration == generation) {
-                    if (!selected.isEmpty()) attachments().addAll(selected);
                     render();
                     if (!rawText.isEmpty() && draft.getText().toString().trim().isEmpty()) {
                         draft.setText(rawText);

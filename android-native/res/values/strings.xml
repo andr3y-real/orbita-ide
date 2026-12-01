@@ -67,6 +67,8 @@
     <string name="ask_orbita">Ask Órbita...</string>
     <string name="ask_the_ai">Ask the AI</string>
     <string name="attach_a_text_file_of_up_to">Attach a text file of up to 256 KiB.</string>
+    <string name="chat_attachment_unreadable">This file could not be opened.</string>
+    <string name="chat_attachment_text_limit">Attach a UTF-8 text file of up to 256 KiB.</string>
     <string name="attach_file">Attach file</string>
     <string name="attach_up_to_four_files">Attach up to four files.</string>
     <string name="attach_up_to_four_images">Attach up to four images.</string>

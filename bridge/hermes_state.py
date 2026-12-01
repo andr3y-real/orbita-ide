@@ -928,6 +928,8 @@ class Store:
             identifier = new_id()
             if not content and not files:
                 raise ValueError("Enter a message or attach a file.")
+            if images and agent:
+                payload["agent"]["history"][-1]["media_message_id"] = identifier + "-u"
             if files:
                 self.save_files(db, identifier + "-u", files)
                 payload["agent"]["history"][-1]["file_message_id"] = identifier + "-u"

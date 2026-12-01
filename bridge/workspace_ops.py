@@ -975,6 +975,47 @@ class WorkspaceOps:
             self.event(ws, "files.write", {"path": self.entry(ws, path)["path"], "revision": revision})
         return {"entry": self.entry(ws, path), "revision": revision}
 
+    def import_file(self, workspace, folder, name, stream, length):
+        if not workspace or len(relative_parts(name)) != 1 or name in {".", ".."} or "/" in name:
+            raise ValueError("Choose a workspace and a single file name.")
+        if len(os.fsencode(name)) > 255:
+            raise ValueError("The file name is too long.")
+        path = "/".join(filter(None, (folder, name)))
+        ws = self.workspace({"workspace": workspace}, write=True)
+        target = self.resolve(ws, path, must_exist=False, allow_root=False)
+        self.check_file_policy(self.permission_paths(ws), target, FILE_LEVELS["edit"])
+        if not target.parent.is_dir():
+            raise FileNotFoundError("The destination folder does not exist.")
+        if target.exists():
+            raise FileExistsError("A file with this name already exists in the destination folder.")
+
+        with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".orbita-import-", delete=False) as output:
+            staging = Path(output.name)
+            try:
+                remaining = length
+                while remaining:
+                    block = stream.read(min(remaining, 256 * 1024))
+                    if not block:
+                        raise ValueError("The upload ended before the entire file arrived.")
+                    output.write(block)
+                    remaining -= len(block)
+                output.flush()
+                os.fsync(output.fileno())
+                with self.lock:
+                    current = self.workspace({"workspace": workspace}, write=True)
+                    if self.resolve(current, path, must_exist=False, allow_root=False) != target:
+                        raise PermissionError("The workspace destination changed during the upload.")
+                    self.check_file_policy(self.permission_paths(current), target, FILE_LEVELS["edit"])
+                    try:
+                        move_without_overwrite(staging, target)
+                    except FileExistsError:
+                        raise FileExistsError("A file with this name already exists in the destination folder.") from None
+                    entry = self.entry(current, target)
+                    self.event(current, "files.import", {"path": entry["path"], "size": length})
+                    return {"entry": entry}
+            finally:
+                staging.unlink(missing_ok=True)
+
     def publish_chat_file(self, ws, operation):
         name = operation["path"]
         if not name or name.startswith(".") or "/" in name:

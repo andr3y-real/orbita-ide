@@ -20,7 +20,6 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 final class OrbitBridgeRecovery {
-    static final int TERMUX_PERMISSION_REQUEST = 833;
     private static final String TERMUX = OrbitOnboarding.TERMUX_PACKAGE;
     private static final String PERMISSION = "com.termux.permission.RUN_COMMAND";
     private static final String HELPER = ".local/share/orbita-ide/recover.sh";
@@ -186,7 +185,7 @@ final class OrbitBridgeRecovery {
             return;
         }
         if (activity.checkSelfPermission(PERMISSION) != PackageManager.PERMISSION_GRANTED) {
-            activity.requestPermissions(new String[]{PERMISSION}, TERMUX_PERMISSION_REQUEST);
+            activity.requestPermissions(new String[]{PERMISSION}, OrbitActivityRequests.TERMUX_PERMISSION);
             return;
         }
         restart();

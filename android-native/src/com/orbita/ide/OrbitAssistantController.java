@@ -29,8 +29,6 @@ import java.util.function.Consumer;
 
 /** Coordinates navigation, bridge lifecycle, notifications, and audio playback for Órbita IDE. */
 final class OrbitAssistantController implements OrbitAssistantView.Host {
-    private static final int DICTATION = 830;
-    private static final int PAIR_DOCUMENT = 831;
     private final MainActivity activity;
     private final OrbitAssistantBridge bridge;
     private final OrbitAssistantView screens;
@@ -64,6 +62,7 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
     void destroyed() {
         accounts.destroy();
         screens.images.close();
+        screens.documents.close();
         destroyed = true;
         playRequest++;
         ui.removeCallbacksAndMessages(null);
@@ -203,6 +202,18 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         });
     }
 
+    @Override public void importFiles(String workspace, String folder, java.util.List<android.net.Uri> files,
+                                      OrbitAssistantView.Result callback) {
+        bridge.importFiles(workspace, folder, files, new OrbitAssistantBridge.Reply() {
+            @Override public void success(JSONObject result) {
+                if (!destroyed) callback.success(result);
+            }
+            @Override public void failure(String message) {
+                if (!destroyed) callback.failure(message);
+            }
+        });
+    }
+
     @Override public void stream(String action, JSONObject payload, OrbitAssistantView.Stream callback) {
         bridge.chat(action, payload, new OrbitAssistantBridge.ChatReply() {
             @Override public void started(JSONObject value) { if (!destroyed) callback.started(value); }
@@ -283,7 +294,7 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
                         speechLocale.toLanguageTag());
         try {
             dictation = listener;
-            activity.startActivityForResult(recognize, DICTATION);
+            activity.startActivityForResult(recognize, OrbitActivityRequests.DICTATION);
         } catch (ActivityNotFoundException error) {
             dictation = null;
             activity.toast(localized(R.string.the_voice_recognition_service_is_unavailable));
@@ -300,8 +311,9 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
     }
 
     boolean onActivityResult(int request, int result, Intent data) {
-        if (screens.images.handleResult(request, result, data)) return true;
-        if (request == DICTATION) {
+        if (screens.images.handleResult(request, result, data)
+                || screens.documents.handleResult(request, result, data)) return true;
+        if (request == OrbitActivityRequests.DICTATION) {
             Consumer<String> listener = dictation;
             dictation = null;
             if (result == Activity.RESULT_OK && listener != null && data != null) {
@@ -310,7 +322,7 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
             }
             return true;
         }
-        if (request != PAIR_DOCUMENT) return false;
+        if (request != OrbitActivityRequests.PAIR_DOCUMENT) return false;
         if (result == Activity.RESULT_OK && data != null && data.getData() != null) {
             try (InputStream input = activity.getContentResolver().openInputStream(data.getData())) {
                 JSONObject pair = new JSONObject(OrbitAssistantBridge.read(input));
@@ -373,7 +385,7 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         });
         settingsAction(connection, localized(R.string.import_connection_file), () -> {
             Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);
-            try { activity.startActivityForResult(picker, PAIR_DOCUMENT); }
+            try { activity.startActivityForResult(picker, OrbitActivityRequests.PAIR_DOCUMENT); }
             catch (ActivityNotFoundException error) { activity.toast(localized(R.string.the_file_chooser_is_unavailable)); }
         });
         settingsAction(connection, localized(R.string.reopen_initial_configuration), activity::openOnboarding);

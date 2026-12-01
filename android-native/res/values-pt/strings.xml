@@ -67,6 +67,8 @@
     <string name="ask_orbita">Perguntar à Órbita...</string>
     <string name="ask_the_ai">Perguntar à IA</string>
     <string name="attach_a_text_file_of_up_to">Anexe um arquivo de texto de até 256 KiB.</string>
+    <string name="chat_attachment_unreadable">Não foi possível abrir este arquivo.</string>
+    <string name="chat_attachment_text_limit">Anexe um arquivo de texto UTF-8 de até 256 KiB.</string>
     <string name="attach_file">Anexar arquivo</string>
     <string name="attach_up_to_four_files">Anexe até quatro arquivos.</string>
     <string name="attach_up_to_four_images">Anexe até quatro imagens.</string>

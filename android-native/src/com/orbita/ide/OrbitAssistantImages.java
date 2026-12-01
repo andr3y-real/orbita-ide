@@ -43,8 +43,6 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 public final class OrbitAssistantImages {
-    private static final int GALLERY = 832;
-    private static final int CAMERA = 833;
     private static final int SIDE = 1440;
     private static final int BYTES = 560_000;
     private final OrbitAssistantView owner;
@@ -85,7 +83,7 @@ public final class OrbitAssistantImages {
     void gallery(Consumer<Item> callback) {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
                 .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        launch(intent, GALLERY, callback);
+        launch(intent, OrbitActivityRequests.GALLERY, callback);
     }
 
     void camera(Consumer<Item> callback) {
@@ -96,7 +94,7 @@ public final class OrbitAssistantImages {
         Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)
                 .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
         intent.setClipData(ClipData.newRawUri(localized(R.string.photo_for_orbita_ide), uri));
-        if (!launch(intent, CAMERA, callback)) { cameraFile.delete(); cameraFile = null; }
+        if (!launch(intent, OrbitActivityRequests.CAMERA, callback)) { cameraFile.delete(); cameraFile = null; }
     }
 
     private boolean launch(Intent intent, int request, Consumer<Item> callback) {
@@ -122,10 +120,10 @@ public final class OrbitAssistantImages {
     }
 
     boolean handleResult(int request, int result, Intent data) {
-        if (request != GALLERY && request != CAMERA) return false;
+        if (request != OrbitActivityRequests.GALLERY && request != OrbitActivityRequests.CAMERA) return false;
         Consumer<Item> callback = picker;
         picker = null;
-        if (request == CAMERA) {
+        if (request == OrbitActivityRequests.CAMERA) {
             File file = cameraFile;
             cameraFile = null;
             if (result == Activity.RESULT_OK && callback != null && file != null) {
@@ -146,7 +144,10 @@ public final class OrbitAssistantImages {
     }
 
     private void decode(Uri uri, Consumer<Item> callback) {
-        if (uri == null || !"content".equals(uri.getScheme())) return;
+        if (uri == null || !"content".equals(uri.getScheme())) {
+            failure();
+            return;
+        }
         worker.execute(() -> {
             try { deliver(read(uri), callback); }
             catch (Exception error) { failure(); }

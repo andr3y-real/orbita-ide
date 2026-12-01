@@ -1058,15 +1058,23 @@ class AgentRunner:
         if not child and (root.get("has_images") or any(item.get("media_message_id") for item in history)):
             history = list(history)
             with self.store.database() as db:
-                if root.get("has_images"):
-                    images = self.store.media(db, job["id"] + "-u", contents=True)
+                original_id = job["id"] + "-u"
+                if root.get("has_images") and not any(item.get("media_message_id") == original_id for item in history):
+                    # Older jobs tracked the image on the run, without marking the source message.
                     target_user = next(
                         (index for index in range(len(history) - 1, -1, -1)
-                         if history[index].get("role") == "user" and not history[index].get("media_message_id")),
+                         if history[index].get("role") == "user" and history[index].get("content") == job["input"]
+                         and not history[index].get("media_message_id")),
                         None,
                     )
-                    if target_user is not None and images:
-                        history[target_user] = {**history[target_user], "images": images}
+                    if target_user is None:
+                        # File hydration appends the attachment contents to that message.
+                        target_user = next(
+                            (index for index, item in enumerate(history) if item.get("file_message_id") == original_id),
+                            None,
+                        )
+                    if target_user is not None:
+                        history[target_user] = {**history[target_user], "media_message_id": original_id}
                 for index, item in enumerate(history):
                     media_id = item.get("media_message_id")
                     if media_id:

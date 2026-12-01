@@ -79,7 +79,6 @@ final class OrbitAssistantDev {
     private boolean attached;
     private boolean previewPending;
     private boolean gitBusy;
-    private boolean selectingAttachment;
     private int tab;
     private int revision;
     private int fileRevision;
@@ -165,7 +164,6 @@ final class OrbitAssistantDev {
     }
 
     void hide() {
-        selectingAttachment = false;
         if (tab == 0) return;
         tab = 0;
         revision++;
@@ -240,6 +238,8 @@ final class OrbitAssistantDev {
         ui.add(toolbar, ui.pill("+ Novo", null, false, () -> createFile(false)), WRAP, 32);
         ui.gap(toolbar, 6);
         ui.add(toolbar, smallIcon("folder_add", localized(R.string.new_folder), () -> createFile(true)), 34, 32);
+        ui.gap(toolbar, 6);
+        ui.add(toolbar, importButton(directory), 34, 32);
         ui.add(surface, toolbar, MATCH, 36);
         ui.gap(surface, 6);
         ScrollView tree = ui.scroll();
@@ -314,6 +314,7 @@ final class OrbitAssistantDev {
             ui.single(label);
             ui.flex(row, label);
             if (modified.contains(path)) ui.add(row, ui.text("• M", 11, TEXT), WRAP, WRAP);
+            if (folder) ui.add(row, importButton(path), 30, 26);
             LinearLayout children = ui.column();
             boolean expanded = folder && expandedFolders.contains(path);
             children.setVisibility(expanded ? View.VISIBLE : View.GONE);
@@ -345,13 +346,46 @@ final class OrbitAssistantDev {
         }
     }
 
-    void attachFile() {
-        selectingAttachment = true;
+    private View importButton(String folder) {
+        String label = folder.equals(directory) ? localized(R.string.project_import_from_phone)
+                : owner.activity.getString(R.string.project_import_into, name(folder));
+        View control = smallIcon("download", label, () -> importFiles(folder));
+        control.setTooltipText(label);
+        return control;
+    }
+
+    private void importFiles(String folder) {
         if (workspace.isEmpty()) {
             chooseFolder.run();
-        } else if (!filePath.isEmpty()) {
-            readFile(filePath);
-        } else owner.toast(localized(R.string.select_a_file_in_the_tree));
+            return;
+        }
+        String destination = workspace;
+        int page = revision;
+        owner.documents.pickForProject(sources -> {
+            if (revision != page || tab != 1 || !workspace.equals(destination)) return;
+            owner.toast(localized(R.string.project_import_working));
+            owner.host.importFiles(destination, folder, sources, new OrbitAssistantView.Result() {
+                @Override public void success(JSONObject result) {
+                    int count = result.optInt("imported");
+                    JSONArray errors = result.optJSONArray("errors");
+                    if (count > 0 && revision == page && tab == 1 && workspace.equals(destination)) {
+                        if (!folder.equals(directory)) expandedFolders.add(folder);
+                        loadFiles();
+                    }
+                    String summary = count > 0 ? owner.activity.getResources().getQuantityString(
+                            R.plurals.project_import_count, count, count) : "";
+                    if (errors != null && errors.length() > 0) {
+                        String first = errors.optString(0);
+                        summary = summary.isEmpty() ? first : summary + "\n" + first;
+                    }
+                    if (!summary.isEmpty()) owner.toast(summary);
+                }
+
+                @Override public void failure(String message) {
+                    owner.toast(message);
+                }
+            });
+        });
     }
 
     private void createFile(boolean folder) {
@@ -464,10 +498,6 @@ final class OrbitAssistantDev {
             return true;
         });
         ui.add(filePreview, composer, MATCH, WRAP);
-        if (selectingAttachment) {
-            selectingAttachment = false;
-            attach.run();
-        }
     }
 
     private void editFile(String path, String raw, String version) {

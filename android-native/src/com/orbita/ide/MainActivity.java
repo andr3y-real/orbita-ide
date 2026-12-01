@@ -23,7 +23,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 
 public class MainActivity extends Activity {
-    private static final int ONBOARDING_PAIR_DOCUMENT = 832;
     private static final class PanelEntry {
         final String scene;
         final View view;
@@ -166,7 +165,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
-        if (request == OrbitBridgeRecovery.TERMUX_PERMISSION_REQUEST) {
+        if (request == OrbitActivityRequests.TERMUX_PERMISSION) {
             bridgeRecovery.permissionResult(results.length > 0
                     && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
         }
@@ -176,7 +175,7 @@ public class MainActivity extends Activity {
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json")
                 .addCategory(Intent.CATEGORY_OPENABLE);
         try {
-            startActivityForResult(picker, ONBOARDING_PAIR_DOCUMENT);
+            startActivityForResult(picker, OrbitActivityRequests.ONBOARDING_PAIR_DOCUMENT);
         } catch (ActivityNotFoundException error) {
             toast(localized(R.string.file_selector_unavailable_paste_the_link_or));
         }
@@ -184,7 +183,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == ONBOARDING_PAIR_DOCUMENT) {
+        if (requestCode == OrbitActivityRequests.ONBOARDING_PAIR_DOCUMENT) {
             if (showingOnboarding && resultCode == RESULT_OK && data != null && data.getData() != null) {
                 new Thread(() -> readPairingDocument(data), "orbita-pairing-import").start();
             }

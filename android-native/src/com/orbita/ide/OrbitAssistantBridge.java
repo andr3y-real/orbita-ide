@@ -3,6 +3,8 @@ package com.orbita.ide;
 import static com.orbita.ide.OrbitStrings.localized;
 
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
+import android.net.Uri;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,6 +19,8 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
+import java.io.OutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -24,6 +28,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -193,6 +198,85 @@ final class OrbitAssistantBridge {
         });
     }
 
+    void importFiles(String workspace, String folder, List<Uri> sources, Reply reply) {
+        workers.execute(() -> {
+            int count = 0;
+            JSONArray failures = new JSONArray();
+            for (Uri uri : sources) {
+                String name = OrbitAssistantDocuments.displayName(app.getContentResolver(), uri);
+                try {
+                    importFile(workspace, folder, name, uri);
+                    count++;
+                } catch (IOException | RuntimeException error) {
+                    failures.put(name + " · " + message(error));
+                }
+            }
+            JSONObject result = object("imported", count, "errors", failures);
+            ui.post(() -> reply.success(result));
+        });
+    }
+
+    private void importFile(String workspace, String folder, String name, Uri uri) throws IOException {
+        if (!"content".equals(uri.getScheme())) throw new IOException(localized(R.string.chat_attachment_unreadable));
+        ConnectionCredentials saved = credentials();
+        String route = new Uri.Builder().encodedPath("/v1/orbita/files.import")
+                .appendQueryParameter("workspace", workspace).appendQueryParameter("folder", folder)
+                .appendQueryParameter("name", name).build().toString();
+        AssetFileDescriptor descriptor = app.getContentResolver().openAssetFileDescriptor(uri, "r");
+        if (descriptor == null) throw new IOException(localized(R.string.chat_attachment_unreadable));
+        long length = descriptor.getLength();
+        // The stream returned by createInputStream owns the descriptor.
+        InputStream opened;
+        try {
+            opened = descriptor.createInputStream();
+        } catch (IOException | RuntimeException error) {
+            descriptor.close();
+            throw error;
+        }
+        try (InputStream input = opened) {
+            if (length >= 0) {
+                upload(saved, route, input, length);
+                return;
+            }
+            File temporary = File.createTempFile("orbita-import-", ".part", app.getCacheDir());
+            try {
+                try (FileOutputStream output = new FileOutputStream(temporary)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    for (int count; (count = input.read(buffer)) != -1;) output.write(buffer, 0, count);
+                }
+                try (FileInputStream staged = new FileInputStream(temporary)) {
+                    upload(saved, route, staged, temporary.length());
+                }
+            } finally {
+                temporary.delete();
+            }
+        }
+    }
+
+    private static void upload(ConnectionCredentials saved, String route, InputStream input, long length)
+            throws IOException {
+        HttpURLConnection connection = connect(saved.port, route, saved.token, 30_000);
+        try {
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setFixedLengthStreamingMode(length);
+            connection.setRequestProperty("Content-Type", "application/octet-stream");
+            try (OutputStream output = connection.getOutputStream()) {
+                byte[] buffer = new byte[64 * 1024];
+                long remaining = length;
+                while (remaining > 0) {
+                    int read = input.read(buffer, 0, (int) Math.min(remaining, buffer.length));
+                    if (read < 0) throw new IOException(localized(R.string.project_import_incomplete));
+                    output.write(buffer, 0, read);
+                    remaining -= read;
+                }
+            }
+            readResponse(connection, false);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
     void chat(String action, JSONObject payload, ChatReply reply) {
         if ("chat.poll".equals(action)) {
             pollChat(payload.optString("id"), 0, "", 0, reply);
@@ -316,22 +400,26 @@ final class OrbitAssistantBridge {
             connection.setFixedLengthStreamingMode(body.length);
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             try (java.io.OutputStream output = connection.getOutputStream()) { output.write(body); }
-            int status = connection.getResponseCode();
-            try (InputStream source = status < 400 ? connection.getInputStream() : connection.getErrorStream()) {
-                JSONObject result = new JSONObject(read(source));
-                if ((handshake ? status != 200 : status < 200 || status >= 300)
-                        || (result.has("ok") && !result.optBoolean("ok", true))) {
-                    JSONObject error = result.optJSONObject("error");
-                    String fallback = status == 401 ? localized(R.string.bridge_token_rejected) : localized(R.string.bridge_failure_http) + status + ").";
-                    throw new IOException(error == null ? result.optString("error", fallback) : error.optString("message", fallback));
-                }
-                JSONObject value = result.optJSONObject("result");
-                return value == null ? result : value;
-            } catch (JSONException error) {
-                throw new IOException(status == 401 ? localized(R.string.bridge_token_rejected) : localized(R.string.invalid_bridge_response_http) + status + ").");
-            }
+            return readResponse(connection, handshake);
         } finally {
             connection.disconnect();
+        }
+    }
+
+    private static JSONObject readResponse(HttpURLConnection connection, boolean handshake) throws IOException {
+        int status = connection.getResponseCode();
+        try (InputStream source = status < 400 ? connection.getInputStream() : connection.getErrorStream()) {
+            JSONObject result = new JSONObject(read(source));
+            if ((handshake ? status != 200 : status < 200 || status >= 300)
+                    || (result.has("ok") && !result.optBoolean("ok", true))) {
+                JSONObject error = result.optJSONObject("error");
+                String fallback = status == 401 ? localized(R.string.bridge_token_rejected) : localized(R.string.bridge_failure_http) + status + ").";
+                throw new IOException(error == null ? result.optString("error", fallback) : error.optString("message", fallback));
+            }
+            JSONObject value = result.optJSONObject("result");
+            return value == null ? result : value;
+        } catch (JSONException error) {
+            throw new IOException(status == 401 ? localized(R.string.bridge_token_rejected) : localized(R.string.invalid_bridge_response_http) + status + ").");
         }
     }
 

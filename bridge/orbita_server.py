@@ -38,6 +38,7 @@ DEFAULT_PORT = int(os.environ.get("ORBITA_PORT", "8766"))
 WORKSPACE_ACTIVITY = {
     "files.rules.apply": ("files", "Organized file"),
     "files.write": ("files", "Updated file"),
+    "files.import": ("files", "Imported file"),
     "files.move": ("files", "File moved"),
     "files.archive": ("files", "Compressed file"),
     "files.extract": ("files", "Extracted files"),
@@ -671,7 +672,7 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
         except ValueError:
             n = -1
         path = urllib.parse.urlsplit(self.path).path
-        max_bytes = 7 * 1024 * 1024 if path in {POST_PREFIX + name for name in ("files.review", "files.write", "chat", "chat.rewind")} else 1024 * 1024
+        max_bytes = 7 * 1024 * 1024 if path in {POST_PREFIX + name for name in ("files.review", "files.write", "chat", "chat.rewind", "chat.steer")} else 1024 * 1024
         if not 1 <= n <= max_bytes:
             self.close_connection = True
             raise BridgeError(413, "invalid_body_size", "Invalid order size.")
@@ -680,10 +681,27 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
             raise ValueError("The order must be a JSON object.")
         return payload
 
+    def _import_file(self, target):
+        self.close_connection = True
+        if self.headers.get_content_type() != "application/octet-stream" or self.headers.get("Transfer-Encoding"):
+            raise BridgeError(415, "invalid_content_type", "Send the file as application/octet-stream.")
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,19}", lengths[0]) or int(lengths[0]) > sys.maxsize:
+            raise BridgeError(411, "invalid_body_size", "Provide the size of the file in bytes.")
+        if not self.bridge.workspace:
+            raise BridgeError(503, "workspace_unavailable", "Local workspace unavailable.")
+        fields = urllib.parse.parse_qs(target.query, keep_blank_values=True, max_num_fields=3,
+                                       strict_parsing=True, errors="strict")
+        if set(fields) != {"workspace", "folder", "name"} or any(len(value) != 1 for value in fields.values()):
+            raise ValueError("Provide the workspace, destination folder and file name.")
+        return self.bridge.workspace.import_file(fields["workspace"][0], fields["folder"][0],
+                                                 fields["name"][0], self.rfile, int(lengths[0]))
+
     def do_POST(self):
         if not self._authorized():
             return
-        path = urllib.parse.urlsplit(self.path).path
+        target = urllib.parse.urlsplit(self.path)
+        path = target.path
         if not path.startswith(POST_PREFIX):
             self.close_connection = True
             self._error(404, "not_found", "Route not found.")
@@ -692,6 +710,9 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
             action = path[len(POST_PREFIX):]
             if not re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*", action):
                 raise KeyError("Route not found.")
+            if action == "files.import":
+                self._write_json(201, self._import_file(target))
+                return
             data = self.bridge.dispatch(action, self._payload(), port=self.server.server_port)
             self._write_json(202 if action in {"chat", "chat.rewind", "tasks.create"} else 200, data)
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
@@ -702,6 +723,8 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
             self._error(409, "conflict", str(exc))
         except PermissionError as exc:
             self._error(403, "forbidden", str(exc))
+        except FileExistsError as exc:
+            self._error(409, "file_exists", str(exc))
         except (FileNotFoundError, KeyError) as exc:
             self._error(404, "not_found", str(exc.args[0]) if exc.args else "Not found.")
         except (TypeError, ValueError, RecursionError) as exc:

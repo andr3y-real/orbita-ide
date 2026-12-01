@@ -5,18 +5,41 @@
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-111019?style=flat-square)
 ![Native Java UI](https://img.shields.io/badge/UI-Native%20Java-111019?style=flat-square)
 ![Python 3 bridge](https://img.shields.io/badge/Bridge-Python%203%20%2F%20Termux-111019?style=flat-square)
-![Version 1.0.12](https://img.shields.io/badge/Version-1.0.12-111019?style=flat-square)
+![Version 1.0.13](https://img.shields.io/badge/Version-1.0.13-111019?style=flat-square)
 ![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-111019?style=flat-square)
 
-**The v1.0.12 APK defaults to English.** The Android interface switches to Portuguese automatically when your device language is Portuguese. The Termux installer uses English.
+<p align="center">
+  <img src="docs/demo.gif" width="320" alt="Órbita IDE demo on Android" />
+</p>
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center">
+        <img src="docs/print-dev.png" width="240" alt="Dev mode" /><br />
+        <sub><b>Dev mode</b></sub>
+      </td>
+      <td align="center">
+        <img src="docs/print-preview.png" width="240" alt="Local preview" /><br />
+        <sub><b>Local preview</b></sub>
+      </td>
+      <td align="center">
+        <img src="docs/print-modelos.png" width="240" alt="Providers and quotas" /><br />
+        <sub><b>Providers and quotas</b></sub>
+      </td>
+    </tr>
+  </table>
+</div>
+
+**The v1.0.13 APK defaults to English.** The Android interface switches to Portuguese automatically when your device language is Portuguese. The Termux installer uses English.
 
 ## Quick start
 
-1. Install [Orbita-IDE-1.0.12.apk](https://github.com/andr3y-real/orbita-ide/releases/download/v1.0.12/Orbita-IDE-1.0.12.apk) on Android 8.0 or newer.
+1. Install [Orbita-IDE-1.0.13.apk](https://github.com/andr3y-real/orbita-ide/releases/download/v1.0.13/Orbita-IDE-1.0.13.apk) on Android 8.0 or newer.
 2. Install [Termux](https://termux.dev/). Open Órbita, advance to the **Termux** step, tap **Copy command**, and paste it into Termux. You can also run it directly.
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.12/install.sh | bash -s -- --allow-app
+   curl -fsSL https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.13/install.sh | bash -s -- --allow-app
    ```
 
 3. Under **Providers**, import a provider from `models.dev`, enter an OpenAI-compatible base URL, or connect an Antigravity account. You can skip provider setup and open the IDE. Chat and Dev can use separate models.
@@ -40,7 +63,13 @@ You can also run `bridge/orbita_server.py` directly.
 
 ## Features
 
-### What’s new in v1.0.12
+### What’s new in v1.0.13
+
+- Fixed a callback collision that discarded gallery selections.
+- **Attach file** opens the Android document picker in Chat and Dev. It sends UTF-8 text files, including Python scripts, as chat context.
+- **Import from phone** copies ZIP archives and other file formats into the selected Dev workspace folder. It preserves the original bytes and refuses to overwrite an existing file.
+
+### Agent tools
 
 - **Plan mode** adds a read-only planning phase with multi-step questions, Markdown review, revision requests, and explicit approval before implementation. The execution checklist uses the available chat width and updates without replaying its entrance animation.
 - **Monitor** streams shell output or WebSocket events in the background. Events wake the agent as they arrive. Open the live log from chat, set a timeout, or stop the watch when you have what you need.
@@ -111,17 +140,20 @@ Set the signing environment variables or put them in `~/.config/orbita-ide-build
 bash android-native/build-apk.sh
 ```
 
-The build aligns and signs the APK, then checks it with `apksigner verify` and `aapt2 dump badging`. The output is `android-native/build/Orbita-IDE-1.0.12.apk`.
+The build aligns and signs the APK, then checks it with `apksigner verify` and `aapt2 dump badging`. The output is `android-native/build/Orbita-IDE-1.0.13.apk`.
 
 ## Tests
 
 ```bash
 python3 -m unittest discover -s bridge/tests -v
 javac -d /tmp/orbita-md-test \
+  android-native/src/com/orbita/ide/OrbitActivityRequests.java \
   android-native/src/com/orbita/ide/OrbitChatMarkdown.java \
   android-native/src/com/orbita/ide/OrbitUnifiedDiff.java \
+  android-native/tests/ActivityRequestsTest.java \
   android-native/tests/ChatMarkdownTest.java \
   android-native/tests/UnifiedDiffTest.java
+java -cp /tmp/orbita-md-test com.orbita.ide.ActivityRequestsTest
 java -cp /tmp/orbita-md-test com.orbita.ide.ChatMarkdownTest
 java -cp /tmp/orbita-md-test com.orbita.ide.UnifiedDiffTest
 ```

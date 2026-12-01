@@ -1,0 +1,10 @@
+<resources>
+    <string name="project_import_from_phone">Importar do celular</string>
+    <string name="project_import_into">Importar para %1$s</string>
+    <string name="project_import_working">Importando arquivos…</string>
+    <string name="project_import_incomplete">O arquivo terminou antes de concluir o envio.</string>
+    <plurals name="project_import_count">
+        <item quantity="one">%d arquivo importado</item>
+        <item quantity="other">%d arquivos importados</item>
+    </plurals>
+</resources>

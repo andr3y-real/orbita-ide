@@ -108,12 +108,14 @@ class SessionPreviewTest(unittest.TestCase):
         runner = AgentRunner(self.store, self.work, FakeProvider(), threading.Event())
         self.addCleanup(runner.close)
         payload = json.loads(job["payload"])
+        payload["agent"]["history"].append({"role": "user", "content": "[PostToolUse hook output]"})
         runner.model_turn(job, payload, payload["agent"], set(), child=None)
         self.assertEqual(len(captured_histories), 1)
         user_msgs = [item for item in captured_histories[0] if item.get("role") == "user"]
-        self.assertEqual(len(user_msgs), 2)
+        self.assertEqual(len(user_msgs), 3)
         self.assertEqual(user_msgs[0]["images"][0]["data"], png_a)
-        self.assertEqual(user_msgs[1]["images"][0]["data"], png_b)
+        self.assertNotIn("images", user_msgs[1])
+        self.assertEqual(user_msgs[2]["images"][0]["data"], png_b)
 
         history = self.store.sessions("history", {"session_id": job["session_id"]})["items"]
         self.assertEqual(len(history[0]["images"]), 1)
