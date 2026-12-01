@@ -35,6 +35,9 @@
 
 ## Quick start
 
+> [!IMPORTANT]
+> **Updating to v1.0.13? Update the Termux bridge too.** If **Import from phone** shows “Send the request as JSON” or “Envie o pedido como JSON”, an older bridge is still running. Follow the [upgrade steps](#updating-from-an-older-version) below.
+
 1. Install [Orbita-IDE-1.0.13.apk](https://github.com/andr3y-real/orbita-ide/releases/download/v1.0.13/Orbita-IDE-1.0.13.apk) on Android 8.0 or newer.
 2. Install [Termux](https://termux.dev/). Open Órbita, advance to the **Termux** step, tap **Copy command**, and paste it into Termux. You can also run it directly.
 
@@ -46,7 +49,26 @@
 
 The installer downloads the matching bridge source, installs Python and Git if needed, and opens Órbita when the bridge is ready. If Android does not open the app, choose **Manual pairing** and paste the link or JSON printed in Termux.
 
-With `--allow-app`, Órbita can restart the bridge from the app. Android may ask for permission on the first restart. If you use an older setup with automatic recovery disabled, enable it from the recovery dialog and follow the Termux instructions. When updating from an older APK, rerun the installer for this version. If the old bridge is already running, stop it in Termux before running the installer to load the updated prompts.
+With `--allow-app`, Órbita can restart the bridge from the app. Android may ask for permission on the first restart. If you use an older setup with automatic recovery disabled, enable it from the recovery dialog and follow the Termux instructions.
+
+### Updating from an older version
+
+Finish any workspace tasks that are still running. If you started the bridge in a Termux tab, stop it there with **Ctrl+C**. If the installer started it in the background with the default settings, run this in Termux to stop it and wait for it to exit.
+
+```bash
+bridge_pattern='[/]orbita_server[.]py --state .*/[.]local/share/orbita-ide/state( |$)'
+pkill -TERM -f "$bridge_pattern"
+while pgrep -f "$bridge_pattern" >/dev/null; do sleep 1; done
+```
+
+Then go to the Termux home directory and run the installer for this release.
+
+```bash
+cd ~
+curl -fsSL https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.13/install.sh | bash -s -- --allow-app
+```
+
+Run this upgrade from your home directory because the installer uses the local source when you run it inside a checkout. If you maintain your own clone, update it to `v1.0.13` before running `bash install.sh` there.
 
 ### Install from a checkout
 
