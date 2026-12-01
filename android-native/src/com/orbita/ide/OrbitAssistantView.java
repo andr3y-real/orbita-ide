@@ -1250,38 +1250,13 @@ public final class OrbitAssistantView {
     private void sessionList() {
         boolean development = devMode;
         long generation = chatGeneration;
-        boolean scoped = development && (!activeSession.isEmpty() || !chatProject.isEmpty());
-        JSONObject input = json("type", development ? "dev" : "chat");
-        if (scoped) {
-            if (!activeSession.isEmpty()) put(input, "folder_session_id", activeSession);
-            else put(input, "project_id", chatProject);
-        }
-        request("chat.sessions", input, response -> {
+        new OrbitConversationHistory(this, development, activeSession, chatProject, session -> {
             if (generation != chatGeneration || development != devMode) return;
-            JSONArray sessions = array(response, "items");
-            if (sessions.length() == 0) {
-                toast(scoped ? localized(R.string.no_conversations_in_this_folder) : localized(R.string.no_previous_conversations));
-                return;
-            }
-            ArrayList<JSONObject> options = new ArrayList<>();
-            ArrayList<String> labels = new ArrayList<>();
-            for (int i = 0; i < sessions.length(); i++) {
-                JSONObject session = sessions.optJSONObject(i);
-                if (session == null) continue;
-                options.add(session);
-                String path = session.optString("folderPath");
-                String folder = path.isEmpty() ? session.optString("project_title", localized(R.string.project))
-                        : path.substring(path.lastIndexOf('/') + 1);
-                labels.add((development && !scoped ? folder + " · " : "") + session.optString("title", localized(R.string.conversation))
-                        + " · " + ui.ago(session.optLong("updated_at")));
-            }
-            ui.choose(scoped ? localized(R.string.conversations_in_this_folder) : localized(R.string.conversations), labels.toArray(new String[0]), i -> {
-                if (generation != chatGeneration || development != devMode) return;
-                JSONObject session = options.get(i);
-                String project = session.isNull("project_id") ? "" : session.optString("project_id");
-                if (!activeSession.equals(session.optString("id"))) switchChat(project, session.optString("id"));
-                if (development && currentChat != null) currentChat.setTab(0, true);
-            });
+            String project = session.isNull("project_id") ? "" : session.optString("project_id");
+            if (!activeSession.equals(session.optString("id"))) switchChat(project, session.optString("id"));
+            if (development && currentChat != null) currentChat.setTab(0, true);
+        }, () -> {
+            if (generation == chatGeneration && development == devMode) switchChat("", "");
         });
     }
 

@@ -290,11 +290,12 @@ class AgentWorkspace:
                 self.workspace.git(repo, cmd)
             return {"state": "completed", "worktree": prepared["name"], "action": prepared["action"]}
 
-    def terminal_execute(self, scope, prepared):
+    def terminal_execute(self, scope, prepared, *, kind="terminal"):
         current, _ = self.terminal_plan(scope, prepared)
         if current != prepared:
             raise ValueError("The program has changed since approval.")
         ws, _, cwd, _ = self.folder(scope, prepared["path"], write=True)
         self.workspace.check_resources(ws)
+        title = "Tests" if kind == "test" else prepared["argv"][0]
         return self.workspace.spawn(ws, [prepared["program"], *prepared["argv"][1:]],
-                                    "terminal", cwd, title=prepared["argv"][0], redact_output=True)
+                                    kind, cwd, title=title, redact_output=True)

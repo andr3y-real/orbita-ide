@@ -53,13 +53,21 @@ final class OrbitAssistantViewVisual {
     final Activity activity;
     private final Typeface font;
     private final Typeface bold;
+    private final Typeface inputFont;
     OrbitAssistantViewVisual(Activity activity) {
         this.activity = activity;
+        Typeface original;
+        try {
+            original = Typeface.createFromAsset(activity.getAssets(), "fonts/OrbitInter.ttf");
+        } catch (RuntimeException unavailable) {
+            original = Typeface.create("sans-serif", Typeface.NORMAL);
+        }
+        inputFont = original;
         Typeface regular;
         try {
-            regular = Typeface.createFromAsset(activity.getAssets(), "fonts/OrbitInter.ttf");
+            regular = activity.getResources().getFont(R.font.geist);
         } catch (RuntimeException unavailable) {
-            regular = Typeface.create("sans-serif", Typeface.NORMAL);
+            regular = inputFont;
         }
         font = regular;
         bold = android.os.Build.VERSION.SDK_INT >= 28 ? Typeface.create(font, 550, false)
@@ -490,7 +498,7 @@ final class OrbitAssistantViewVisual {
         padding(view, 13, 11);
         view.setInputType(InputType.TYPE_CLASS_TEXT | (multiline ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0));
         view.setSingleLine(!multiline);
-        view.setTypeface(font);
+        view.setTypeface(inputFont);
         view.setSelectAllOnFocus(!multiline);
         if (multiline) {
             view.setMinLines(3);

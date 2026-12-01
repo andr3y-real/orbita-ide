@@ -132,6 +132,8 @@ class Bridge:
             return {"restarting": True}
         if action.startswith("google."):
             return self._google(action, payload, port)
+        if action.startswith("codex."):
+            return self._codex(action, payload)
         if action.startswith("providers."):
             return self._providers(action, payload)
         if action.startswith("models_dev."):
@@ -192,7 +194,7 @@ class Bridge:
             scope = result.get("session", {}).get("type", "chat")
             result["usage"] = self._enrich_usage(result.get("usage"), scope=scope)
             return result
-        if action in {"chat.rename", "chat.archive"}:
+        if action in {"chat.rename", "chat.archive", "chat.unarchive"}:
             return self.store.sessions(action[5:], payload)
         if action == "tasks.list":
             return self.store.task_list(string(payload, "project_id", 128) or None)
@@ -264,6 +266,9 @@ class Bridge:
             return self.google.start(port)
         if action == "google.login.poll":
             return self.google.login_result(string(payload, "attempt", 100, required=True))
+        if action == "google.reasoning":
+            return self.google.detect_reasoning(string(payload, "account_id", 180, required=True),
+                                                string(payload, "model", 180, required=True))
         operation = {
             "google.models": self.google.load, "google.quotas": self.google.quotas,
             "google.select": self.google.select, "google.disconnect": self.google.disconnect,
@@ -273,7 +278,22 @@ class Bridge:
         identifier = string(payload, "account_id", 180, required=True)
         if action == "google.select":
             return operation(identifier, string(payload, "model", 180), string(payload, "thinking_level", 24))
+        if action == "google.models" and payload.get("force") is False:
+            return self.google.load(identifier, force=False)
         return operation(identifier)
+
+    def _codex(self, action, payload):
+        codex = self.external_providers.codex
+        if action == "codex.status":
+            return codex.status()
+        if action == "codex.login.start":
+            return codex.start()
+        if action in ("codex.login.poll", "codex.login.cancel"):
+            return codex.poll(string(payload, "attempt", 100, required=True), cancel=action.endswith(".cancel"))
+        operation = {"codex.quotas": codex.quotas, "codex.disconnect": codex.disconnect}.get(action)
+        if operation is None:
+            raise KeyError("Codex route not found.")
+        return operation(string(payload, "account_id", 128, required=True))
 
     def _providers(self, action, payload):
         if action == "providers.list":
@@ -284,6 +304,9 @@ class Bridge:
             return self.external_providers.delete_provider(string(payload, "id", 128, required=True))
         if action == "providers.fetch_models":
             return self.external_providers.fetch_models_for(payload)
+        if action == "providers.reasoning":
+            return self.external_providers.detect_reasoning(string(payload, "provider_id", 128, required=True),
+                                                            string(payload, "model", 240, required=True))
         if action == "providers.select":
             scope = string(payload, "scope", 16, required=True)
             return self.external_providers.select_model(scope, payload, self.google)
@@ -336,13 +359,9 @@ class Bridge:
         if not self.workspace:
             raise BridgeError(503, "workspace_unavailable", "Local workspace unavailable.")
         if action == "chat.folders":
-            result = self.workspace.chat_folders(string(payload, "path", 2048) or "", string(payload, "query", 120) or "")
-            ignored = {"__pycache__", "node_modules", "build", "dist", "target", "venv", "env", "out", "bin", "obj"}
-            result["folders"] = [
-                item for item in result.get("folders", [])
-                if not any(part.startswith(".") or part.casefold() in ignored for part in item.get("path", "").split("/"))
-            ]
-            return result
+            return self.workspace.chat_folders(string(payload, "path", 2048) or "",
+                                               string(payload, "query", 200) or "",
+                                               string(payload, "cursor", 64))
         if action == "chat.folder.create":
             return self.workspace.create_chat_folder(string(payload, "path", 2048) or "", string(payload, "name", 120, required=True))
         session_id = string(payload, "session_id", 128) or None

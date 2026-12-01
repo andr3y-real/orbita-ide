@@ -13,11 +13,13 @@ import secrets
 import sqlite3
 import threading
 import time
+import uuid
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from local_services import BridgeError
+from reasoning_options import levels_from
 from token_usage import extract_context_length
 
 AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -29,6 +31,9 @@ CALLBACK_PATH = "/v1/orbita/google/callback"
 START_PATH = "/v1/orbita/google/browser"
 TTL = 600
 ID_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,180}")
+# Values defined by the Gemini ThinkingLevel request field. The server validates them per model.
+THINKING_LEVELS = ("minimal", "low", "medium", "high")
+THINKING_CACHE_SECONDS = 24 * 60 * 60
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -150,10 +155,44 @@ def quota_groups(data):
     return result
 
 
-# This exact Cloud Code model accepted LOW, MEDIUM and HIGH in generation requests.
-# The same endpoint returned an unsupported-level error for XHIGH on this model ID.
-EXPLICIT_THINKING_LEVELS = {"gemini-4-hydrogen-sonar": ("low", "medium", "high")}
+def check_thinking_level(access, project, model, level):
+    body = {"project": project, "model": model, "requestId": uuid.uuid4().hex, "request": {
+        "contents": [{"role": "user", "parts": [{"text": "Reply OK."}]}],
+        "generationConfig": {"maxOutputTokens": 8, "thinkingConfig": {"thinkingLevel": level.upper()}},
+    }}
+    request = Request(CLOUD + "/v1internal:streamGenerateContent?alt=sse", json.dumps(body).encode(), {
+        "Authorization": "Bearer " + access, "Content-Type": "application/json",
+        "Accept": "text/event-stream", "User-Agent": "antigravity/2.8.0",
+    })
 
+    def rejected(code, message):
+        detail = str(message).casefold().replace("_", " ")
+        if code in (400, "400", "INVALID_ARGUMENT") and "thinking" in detail and any(
+                word in detail for word in ("not supported", "unsupported", "invalid", "unknown", "cannot")):
+            return False
+        raise BridgeError(502, "google_reasoning_probe_failed", f"Google did not confirm this reasoning level (HTTP {code}).")
+
+    try:
+        with GOOGLE_HTTP.open(request, timeout=12) as stream:
+            for raw in stream:
+                if not raw.startswith(b"data:"):
+                    continue
+                value = json.loads(raw[5:])
+                if isinstance(value.get("error"), dict):
+                    return rejected(value["error"].get("code"), value["error"].get("message"))
+                response = value.get("response")
+                if isinstance(response, dict) and response.get("candidates"):
+                    return True
+    except HTTPError as error:
+        with error:
+            try:
+                message = json.loads(error.read(32_000)).get("error", {}).get("message")
+            except (ValueError, AttributeError):
+                message = ""
+        return rejected(error.code, message)
+    except (OSError, ValueError) as error:
+        raise BridgeError(502, "google_reasoning_probe_failed", "Could not verify reasoning with Google. Try again.") from error
+    raise BridgeError(502, "google_reasoning_probe_failed", "Google returned no answer for the test.")
 
 def cached_thinking_level(selected, model, models):
     if selected is None or not model:
@@ -206,24 +245,55 @@ def vision_capability(model, identifier):
             and not any(term in identifier for term in ("tts", "embedding", "audio-only")))
 
 
-def ide_models(data):
+def catalog_ids(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for child in value.values():
+            yield from catalog_ids(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from catalog_ids(child)
+
+
+def enabled_model(model):
+    return (isinstance(model, dict) and not model.get("disabled") and not model.get("hidden")
+            and model.get("available") is not False and model.get("isAvailable") is not False)
+
+
+def ide_models(data, *, include_service_models=False):
     models = data.get("models") or {}
+    if not isinstance(models, dict):
+        return []
     default = data.get("defaultAgentModelId")
     variants = thinking_variants(data.get("groupedModels"), models)
     order = [identifier for section in data.get("agentModelSorts", [])
-             for group in section.get("groups", []) for identifier in group.get("modelIds", [])]
-    # The IDE agent menu uses the agent model sorts, not every backend-specific model.
-    if not order:
-        tiers = data.get("tieredModelIds") or {}
-        order = [default, tiers.get("flashLite"), tiers.get("flash"), tiers.get("pro")]
-        if not any(order):
-            order = list(models)
+             if isinstance(section, dict) for group in section.get("groups", [])
+             if isinstance(group, dict) for identifier in catalog_ids(group.get("modelIds"))]
+    tiers = list(catalog_ids(data.get("tieredModelIds")))
+    has_order = bool(order or tiers)
+    order.extend(catalog_ids(default))
+    order.extend(tiers)
+    if include_service_models:
+        order.extend(models)
+    else:
+        dedicated = set(catalog_ids(data.get("imageGenerationModelIds")))
+        dedicated.update(catalog_ids(data.get("audioTranscriptionModelIds")))
+        # Ranking and subscription tiers can omit models the catalog marks as chat-capable.
+        order.extend(identifier for identifier, model in models.items()
+                     if identifier not in dedicated and enabled_model(model) and (
+                         model.get("recommended") is True or isinstance(model.get("supportsThinking"), bool)
+                         or (model.get("displayName") and model.get("quotaInfo"))))
+        if not has_order or not any(enabled_model(models.get(identifier)) for identifier in order):
+            helpers = dedicated | set(catalog_ids({key: data.get(key) for key in (
+                "commandModelIds", "mqueryModelIds", "webSearchModelIds", "commitMessageModelIds")}))
+            order.extend(identifier for identifier in models if identifier not in helpers)
     result = []
-    for identifier in dict.fromkeys(order + list(models)):
-        if not isinstance(identifier, str) or not ID_PATTERN.fullmatch(identifier):
+    for identifier in dict.fromkeys(order):
+        if not ID_PATTERN.fullmatch(identifier):
             continue
         model = models.get(identifier)
-        if not isinstance(model, dict) or model.get("disabled"):
+        if not enabled_model(model):
             continue
         entry = {"id": identifier, "name": model.get("displayName") or identifier,
                  "default": identifier == default, "description": model.get("description") or "",
@@ -234,8 +304,12 @@ def ide_models(data):
             entry["context_length"] = ctx
         if identifier in variants:
             entry["thinking"] = variants[identifier]
-        elif entry["supports_thinking"] and identifier in EXPLICIT_THINKING_LEVELS:
-            entry["thinking_levels"] = list(EXPLICIT_THINKING_LEVELS[identifier])
+        elif entry["supports_thinking"]:
+            levels = levels_from(model.get("supportedThinkingLevels") or model.get("thinkingLevels"))
+            if not levels and model.get("thinkingLevel") is not None:
+                entry["can_detect_reasoning"] = True
+            if levels:
+                entry["thinking_levels"] = levels
         result.append(entry)
     return result
 
@@ -247,11 +321,13 @@ class GoogleAccounts:
         self.path = state / "google-accounts.sqlite3"
         self.lock = threading.RLock()
         self.attempts = {}
+        self.catalog_at = {}
+        self.reasoning_checks = set()
         with self.db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS accounts (
                     id TEXT PRIMARY KEY, email TEXT NOT NULL, access TEXT NOT NULL, refresh TEXT NOT NULL,
-                    expires REAL NOT NULL, project TEXT, models TEXT, model TEXT
+                    expires REAL NOT NULL, project TEXT, models TEXT, model TEXT, image_models TEXT
                 );
                 CREATE TABLE IF NOT EXISTS selection (slot INTEGER PRIMARY KEY CHECK(slot=1), account TEXT);
                 CREATE TABLE IF NOT EXISTS failover_settings (
@@ -262,6 +338,9 @@ class GoogleAccounts:
                     PRIMARY KEY(account,model)
                 );
             """)
+        with self.db() as db:
+            if not any(column["name"] == "image_models" for column in db.execute("PRAGMA table_info(accounts)")):
+                db.execute("ALTER TABLE accounts ADD COLUMN image_models TEXT")
         os.chmod(self.path, 0o600)
 
     @contextmanager
@@ -378,8 +457,10 @@ class GoogleAccounts:
             accounts.append({"id": row["id"], "email": row["email"], "model": row["model"], "models": models,
                              "thinking_level": cached_thinking_level(row["level"], row["model"], models),
                              "service_ready": bool(row["project"] and row["model"])})
-        return {"configured": bool(self.config), "accounts": accounts,
-                "active_account": selection["account"] if selection else None}
+        active_id = selection["account"] if selection else None
+        active = next((account for account in accounts if account["id"] == active_id), {})
+        return {"configured": bool(self.config), "accounts": accounts, "active_account": active_id,
+                "active_model": active.get("model"), "thinking_level": active.get("thinking_level")}
 
     def get(self, identifier):
         with self.db() as db:
@@ -435,24 +516,76 @@ class GoogleAccounts:
                        (project, project, project, identifier))
         return project
 
-    def load(self, identifier):
+    def load(self, identifier, *, force=True):
+        if not force and time.monotonic() - self.catalog_at.get(identifier, float("-inf")) < 300:
+            account = next((item for item in self.status()["accounts"] if item["id"] == identifier), None)
+            if account is not None:
+                return {**account, "account_id": identifier}
         project = self.load_project(identifier)
-        models = ide_models(self.cloud(identifier, "fetchAvailableModels", {"project": project}))
+        catalog = self.cloud(identifier, "fetchAvailableModels", {"project": project})
+        models = ide_models(catalog)
+        available = {model["id"] for model in ide_models(catalog, include_service_models=True)}
+        image_models = [identifier for identifier in dict.fromkeys(catalog_ids(catalog.get("imageGenerationModelIds")))
+                        if identifier in available]
+        if not image_models:
+            image_models = [identifier for identifier in sorted(available) if "image" in identifier.casefold()]
         available = {model["id"] for model in models}
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT project,model FROM accounts WHERE id=?", (identifier,)).fetchone()
+            row = db.execute("SELECT project,model,models FROM accounts WHERE id=?", (identifier,)).fetchone()
             if not row or row["project"] != project:
                 raise BridgeError(409, "google_project_changed", "The account has changed. Update the catalogue.")
+            cached = {model["id"]: model for model in json.loads(row["models"] or "[]")}
+            for model in models:
+                saved = cached.get(model["id"], {})
+                checked = saved.get("reasoning_checked_at", 0)
+                if model.get("can_detect_reasoning") and time.time() - checked < THINKING_CACHE_SECONDS:
+                    model.update(thinking_levels=saved["thinking_levels"], reasoning_checked_at=checked)
             selected = row["model"] if row["model"] in available else next(
                 (model["id"] for model in models if model["default"]), models[0]["id"] if models else None,
             )
-            db.execute("UPDATE accounts SET models=?,model=? WHERE id=?",
-                       (json.dumps(models, ensure_ascii=False), selected, identifier))
+            db.execute("UPDATE accounts SET models=?,model=?,image_models=? WHERE id=?",
+                       (json.dumps(models, ensure_ascii=False), selected, json.dumps(image_models), identifier))
             level = db.execute("SELECT level FROM model_thinking WHERE account=? AND model=?",
                                (identifier, selected)).fetchone()
+        self.catalog_at[identifier] = time.monotonic()
         return {"account_id": identifier, "models": models, "model": selected,
                 "thinking_level": cached_thinking_level(level["level"] if level else None, selected, models)}
+
+    def detect_reasoning(self, identifier, model):
+        key = (identifier, model)
+        with self.lock:
+            if key in self.reasoning_checks:
+                raise BridgeError(409, "google_reasoning_busy", "Reasoning detection is already running for this model.")
+            self.reasoning_checks.add(key)
+        try:
+            row = self.get(identifier)
+            entry = next((item for item in json.loads(row["models"] or "[]") if item["id"] == model), None)
+            if not entry or not entry.get("supports_thinking") or not row["project"]:
+                raise BridgeError(400, "google_thinking_invalid", "This account does not advertise reasoning for this model.")
+            checked = entry.get("reasoning_checked_at", 0)
+            if (entry.get("thinking_levels") and not checked) or time.time() - checked < THINKING_CACHE_SECONDS:
+                return {"model": model, "thinking_levels": entry.get("thinking_levels", [])}
+            if not entry.get("can_detect_reasoning"):
+                return {"model": model, "thinking_levels": []}
+            access = self.access(identifier)
+            levels = [level for level in THINKING_LEVELS if check_thinking_level(access, row["project"], model, level)]
+            with self.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current = db.execute("SELECT project,models FROM accounts WHERE id=?", (identifier,)).fetchone()
+                if not current or current["project"] != row["project"]:
+                    raise BridgeError(409, "google_project_changed", "This account changed during detection. Refresh its models.")
+                models = json.loads(current["models"] or "[]")
+                target = next((item for item in models if item["id"] == model), None)
+                if not target:
+                    raise BridgeError(409, "google_model_changed", "This model is no longer available on this account.")
+                if target.get("can_detect_reasoning"):
+                    target.update(thinking_levels=levels, reasoning_checked_at=int(time.time()))
+                    db.execute("UPDATE accounts SET models=? WHERE id=?", (json.dumps(models, ensure_ascii=False), identifier))
+                return {"model": model, "thinking_levels": target.get("thinking_levels", [])}
+        finally:
+            with self.lock:
+                self.reasoning_checks.remove(key)
 
     def quotas(self, identifier):
         project = self.get(identifier)["project"] or self.load_project(identifier)
@@ -472,7 +605,7 @@ class GoogleAccounts:
                     raise BridgeError(400, "google_model_invalid", "The model is not in the catalog for this account.")
                 if thinking_level is not None:
                     levels = models[selected].get("thinking_levels", [])
-                    if not levels or (thinking_level and thinking_level not in levels):
+                    if thinking_level and thinking_level not in levels:
                         raise BridgeError(400, "google_thinking_invalid",
                                           "This level of reasoning is not available for the selected model.")
                     if thinking_level:

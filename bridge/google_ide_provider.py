@@ -11,14 +11,13 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request
 from urllib.parse import urlsplit
 
-from google_accounts import CLOUD, EXPLICIT_THINKING_LEVELS, GOOGLE_HTTP
+from google_accounts import CLOUD, GOOGLE_HTTP
 from local_services import BridgeError
 from provider_errors import ProviderError, ProviderQuotaError, ProviderUncertainQuotaError
 from token_usage import normalize_google_usage
 
 
 RETRYABLE_HTTP = {502, 503, 504}
-IMAGE_MODELS = ("gemini-3-pro-image", "gemini-2.5-flash-image")
 LOG = logging.getLogger(__name__)
 
 
@@ -191,7 +190,9 @@ class GoogleIDEProvider:
         }
         level = selected.get("thinking_level")
         if level is not None:
-            if level not in EXPLICIT_THINKING_LEVELS.get(selected["model"], ()):
+            models = json.loads(row.get("models") or "[]")
+            model = next((item for item in models if item["id"] == selected["model"]), {})
+            if level not in model.get("thinking_levels", []):
                 raise ProviderError("The selected reasoning level is not available for this model.")
             body["request"]["generationConfig"] = {"thinkingConfig": {"thinkingLevel": level.upper()}}
         request = Request(CLOUD + "/v1internal:streamGenerateContent?alt=sse", json.dumps(body).encode(),
@@ -417,21 +418,13 @@ class GoogleIDEProvider:
                  **({"grounding": grounding} if any(grounding.values()) else {})}]
 
     def image_models(self, row):
-        catalog = []
         try:
-            raw = row["models"]
-        except (KeyError, TypeError):
-            raw = None
-        if isinstance(raw, str) and raw:
-            try:
-                parsed = json.loads(raw)
-                if isinstance(parsed, list):
-                    catalog = [item.get("id") for item in parsed
-                               if isinstance(item, dict) and isinstance(item.get("id"), str)
-                               and "image" in item["id"].lower()]
-            except ValueError:
-                catalog = []
-        return list(dict.fromkeys(catalog + list(IMAGE_MODELS)))
+            if row.get("image_models") is not None:
+                return json.loads(row["image_models"])
+            models = json.loads(row.get("models") or "[]")
+            return [model["id"] for model in models if "image" in model["id"].casefold()]
+        except (AttributeError, KeyError, ValueError, TypeError):
+            return []
 
     def generate_image(self, selected, prompt, *, aspect_ratio="", cancelled=None, on_account=None, io_timeout=90):
         is_cancelled = cancelled or (lambda: False)
@@ -463,7 +456,11 @@ class GoogleIDEProvider:
         if not row["project"]:
             raise ProviderError("Upload your Google account catalog before generating images.")
         last_error = None
-        for model_id in self.image_models(row):
+        models = self.image_models(row)
+        if not models and hasattr(self.accounts, "load"):
+            self.accounts.load(selected["account_id"], force=False)
+            models = self.image_models(self.accounts.get(selected["account_id"]))
+        for model_id in models:
             if is_cancelled():
                 raise ProviderError("Image generation canceled.")
             configs = [{"responseModalities": ["TEXT", "IMAGE"]}]

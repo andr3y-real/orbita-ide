@@ -214,10 +214,10 @@ def normalize_openai_usage(usage):
     """Normalize OpenAI-compatible usage (including prompt caching & reasoning tokens)."""
     if not isinstance(usage, dict):
         return None
-    prompt_details = usage.get("prompt_tokens_details")
+    prompt_details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details")
     if not isinstance(prompt_details, dict):
         prompt_details = {}
-    comp_details = usage.get("completion_tokens_details")
+    comp_details = usage.get("completion_tokens_details") or usage.get("output_tokens_details")
     if not isinstance(comp_details, dict):
         comp_details = {}
 

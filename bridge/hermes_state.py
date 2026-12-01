@@ -10,6 +10,7 @@ import json
 import os
 import sqlite3
 import time
+import unicodedata
 import uuid
 
 from token_usage import DEFAULT_CONTEXT_LIMIT, estimate_history_tokens, estimate_tokens
@@ -61,6 +62,26 @@ class Conflict(ValueError):
 
 def now():
     return time.time()
+
+
+def conversation_search_text(value):
+    return "".join(character for character in unicodedata.normalize("NFKD", " ".join((value or "").split()).casefold())
+                   if not unicodedata.combining(character))
+
+
+def conversation_excerpt(value, query):
+    text = " ".join(value.split())
+    offset = conversation_search_text(text).find(query)
+    if offset < 0:
+        return ""
+    for position, character in enumerate(text):
+        folded = unicodedata.normalize("NFKD", character.casefold())
+        offset -= sum(not unicodedata.combining(part) for part in folded)
+        if offset < 0:
+            break
+    start = max(0, position - 32)
+    end = min(len(text), start + max(126, len(query) + 40))
+    return ("…" if start else "") + text[start:end].strip() + ("…" if end < len(text) else "")
 
 
 def active_subagent(payload):
@@ -159,6 +180,9 @@ class Store:
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY, project_id TEXT, title TEXT NOT NULL,
                     archived INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS session_title_state (
+                    session_id TEXT PRIMARY KEY, status TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS chat_focus (
                     session_id TEXT PRIMARY KEY, workspace TEXT NOT NULL, path TEXT NOT NULL
@@ -552,13 +576,16 @@ class Store:
             return self._session(db, session["id"], project_id, "")
 
     def sessions(self, action, data):
-        with self.database(write=action in {"rename", "archive"}) as db:
+        with self.database(write=action in {"rename", "archive", "unarchive"}) as db:
             if action == "list":
                 project = string(data, "project_id", 128)
                 mode = data.get("type")
                 if mode not in (None, "chat", "dev"):
                     raise ValueError("Invalid conversation type.")
-                where, params = [], []
+                archived = data.get("archived", False)
+                if not isinstance(archived, bool):
+                    raise ValueError("Invalid conversation archive filter.")
+                where, params = ["s.archived=?"], [int(archived)]
                 if project is not None:
                     where.append("s.project_id=?")
                     params.append(project)
@@ -577,17 +604,40 @@ class Store:
                         params.extend((selected["root"], selected["path"]))
                     else:
                         raise Conflict("Choose a folder to view your conversations.")
+                query = conversation_search_text((string(data, "query", 200) or "").strip())
+                match_column = ""
+                if query:
+                    db.create_function("conversation_match", 1, lambda value: query in conversation_search_text(value))
+                    message_match = ("FROM messages m WHERE m.session_id=s.id "
+                                     "AND m.role IN ('user','assistant') AND conversation_match(m.content)")
+                    where.append(
+                        "(conversation_match(s.title) OR conversation_match(COALESCE(f.path,p.path,'')) "
+                        f"OR EXISTS (SELECT 1 {message_match}))"
+                    )
+                    match_column = (f", (SELECT m.content {message_match} "
+                                    "ORDER BY m.created_at DESC,m.rowid DESC LIMIT 1) AS matched_message")
                 rows = db.execute(
                     "SELECT s.*, f.workspace AS focus_workspace, f.path AS focus_path, "
                     "CASE WHEN f.session_id IS NOT NULL OR s.project_id IS NOT NULL THEN 'dev' ELSE 'chat' END AS type, "
-                    "COALESCE(f.path,p.path,'') AS folderPath, p.title AS project_title "
+                    "COALESCE(f.path,p.path,'') AS folderPath, p.title AS project_title" + match_column + " "
                     "FROM sessions s LEFT JOIN chat_focus f ON f.session_id=s.id "
-                    "LEFT JOIN projects p ON p.id=s.project_id WHERE s.archived=0" +
-                    "".join(" AND " + condition for condition in where) +
+                    "LEFT JOIN projects p ON p.id=s.project_id WHERE " + " AND ".join(where) +
                     " ORDER BY s.updated_at DESC,s.rowid DESC LIMIT 200", params,
                 ).fetchall()
-                return {"items": [dict(row) for row in rows]}
+                items = []
+                for row in rows:
+                    item = dict(row)
+                    message = item.pop("matched_message", None)
+                    if message:
+                        item["match_excerpt"] = conversation_excerpt(message, query)
+                    items.append(item)
+                return {"items": items}
             identifier = string(data, "session_id", 128, default=data.get("id"), required=True)
+            if action in {"archive", "unarchive"}:
+                archived = action == "archive"
+                if not db.execute("UPDATE sessions SET archived=? WHERE id=?", (archived, identifier)).rowcount:
+                    raise KeyError("Conversation not found.")
+                return {"id": identifier, "archived": archived}
             session = self._session(db, identifier, None, "")
             if action == "history":
                 limit = int(number(data, "limit", minimum=1, maximum=250, default=100))
@@ -619,12 +669,28 @@ class Store:
             if action == "rename":
                 title = string(data, "title", 90, required=True).strip()
                 db.execute("UPDATE sessions SET title=? WHERE id=?", (title, identifier))
+                db.execute("INSERT OR REPLACE INTO session_title_state VALUES (?, 'manual')", (identifier,))
                 session["title"] = title
                 return session
-            if action == "archive":
-                db.execute("UPDATE sessions SET archived=1 WHERE id=?", (identifier,))
-                return {"id": identifier, "archived": True}
         raise KeyError("Conversation action not found.")
+
+    def needs_session_title(self, session_id):
+        with self.database() as db:
+            return db.execute(
+                "SELECT 1 FROM session_title_state t JOIN sessions s ON s.id=t.session_id "
+                "WHERE s.id=? AND s.archived=0 AND t.status='pending'", (session_id,),
+            ).fetchone() is not None
+
+    def save_session_title(self, session_id, answer_id, title):
+        with self.database(write=True) as db:
+            updated = db.execute(
+                "UPDATE sessions SET title=? WHERE id=? AND archived=0 "
+                "AND EXISTS (SELECT 1 FROM session_title_state WHERE session_id=sessions.id AND status='pending') "
+                "AND EXISTS (SELECT 1 FROM messages WHERE id=? AND session_id=sessions.id)",
+                (title, session_id, answer_id),
+            ).rowcount
+            if updated:
+                db.execute("UPDATE session_title_state SET status='generated' WHERE session_id=?", (session_id,))
 
     @staticmethod
     def get_job(db, identifier):
@@ -907,8 +973,12 @@ class Store:
                         payload["project_binding"] = [project["root"], project["path"]]
                     payload.update(workspace_id=session["focus_workspace"], project_path="",
                                    focus_path=session["focus_path"])
-                if kind == "chat" and session["title"] in {"New conversation", "Nova conversa"} and not recent:
-                    db.execute("UPDATE sessions SET title=? WHERE id=?", (title, session["id"]))
+                if kind == "chat" and not recent:
+                    status = "manual" if data.get("title") else "pending"
+                    added = db.execute("INSERT OR IGNORE INTO session_title_state VALUES (?, ?)",
+                                       (session["id"], status)).rowcount
+                    if added and (data.get("title") or session["title"] in {"New conversation", "Nova conversa"}):
+                        db.execute("UPDATE sessions SET title=? WHERE id=?", (title, session["id"]))
                 if kind == "chat" and mode == "dev" and session_id and not rewind_id and re.match(
                     r"^(?:(?:orbita|órbita|please|now|can you|could you|pode|agora|bora)[, ]+)*"
                     r"(?:continue|resume|carry on|continuar?|retomar?|retome|segue|prossegue)\b",

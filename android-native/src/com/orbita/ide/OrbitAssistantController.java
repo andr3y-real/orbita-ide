@@ -390,6 +390,7 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         });
         settingsAction(connection, localized(R.string.reopen_initial_configuration), activity::openOnboarding);
         settingsAction(connection, localized(R.string.accounts_and_models), () -> navigate("accounts"));
+        settingsAction(connection, localized(R.string.codex_accounts), accounts::showCodex);
         settingsAction(connection, localized(R.string.memory_orbita_memory), screens::openMemorySettings);
         settingsAction(connection, localized(R.string.check_connection), () -> {
             status.setText(localized(R.string.ui_checking));

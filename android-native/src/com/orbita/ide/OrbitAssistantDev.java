@@ -59,6 +59,7 @@ final class OrbitAssistantDev {
     private final Set<String> expandedFolders = new HashSet<>();
     private final Set<String> modified = new HashSet<>();
     private final LinkedHashMap<String, JSONObject> sessions = new LinkedHashMap<>();
+    private final LinkedHashMap<String, String[]> editorDrafts = new LinkedHashMap<>();
     private final LinkedHashMap<String, String> terminalDrafts = new LinkedHashMap<>();
     private final ArrayList<String> terminalHistory = new ArrayList<>();
     private final StringBuilder terminalLog = new StringBuilder();
@@ -75,6 +76,7 @@ final class OrbitAssistantDev {
     private String activeProcess = "";
     private String previewProcess = "";
     private String cursor = "0";
+    private String sendingTerminalInput = "";
     private boolean terminalActive;
     private boolean attached;
     private boolean previewPending;
@@ -235,7 +237,7 @@ final class OrbitAssistantDev {
         EditText search = compactField(localized(R.string.search_file), fileQuery);
         ui.flex(toolbar, search);
         ui.gap(toolbar, 7);
-        ui.add(toolbar, ui.pill("+ Novo", null, false, () -> createFile(false)), WRAP, 32);
+        ui.add(toolbar, ui.pill(localized(R.string.new_file_short), "plus", false, () -> createFile(false)), WRAP, 32);
         ui.gap(toolbar, 6);
         ui.add(toolbar, smallIcon("folder_add", localized(R.string.new_folder), () -> createFile(true)), 34, 32);
         ui.gap(toolbar, 6);
@@ -315,6 +317,14 @@ final class OrbitAssistantDev {
             ui.flex(row, label);
             if (modified.contains(path)) ui.add(row, ui.text("• M", 11, TEXT), WRAP, WRAP);
             if (folder) ui.add(row, importButton(path), 30, 26);
+            else if (previewable(entry)) {
+                String previewLabel = owner.activity.getString(R.string.preview_named_file, entry.optString("name"));
+                View preview = smallIcon("play", previewLabel, () -> previewFile(path));
+                preview.setTooltipText(previewLabel);
+                ui.add(row, preview, 30, 26);
+            }
+            ui.add(row, smallIcon("dots", localized(R.string.file_actions), () -> fileActions(entry)), 30, 26);
+            row.setOnLongClickListener(view -> { fileActions(entry); return true; });
             LinearLayout children = ui.column();
             boolean expanded = folder && expandedFolders.contains(path);
             children.setVisibility(expanded ? View.VISIBLE : View.GONE);
@@ -431,6 +441,10 @@ final class OrbitAssistantDev {
         ui.single(title);
         ui.flex(header, title);
         String raw = result.isNull("text") ? "" : result.optString("text");
+        if (previewable(data(result, "entry"))) {
+            ui.add(header, ui.pill(localized(R.string.preview), "play", false, () -> previewFile(path)), WRAP, 27);
+            ui.gap(header, 5);
+        }
         if (result.optBoolean("editable")) {
             ui.add(header, ui.pill(localized(R.string.edit), "edit", false, () -> editFile(path, raw, result.optString("version"))), WRAP, 27);
             ui.gap(header, 5);
@@ -502,23 +516,165 @@ final class OrbitAssistantDev {
 
     private void editFile(String path, String raw, String version) {
         String selectedWorkspace = workspace;
-        EditText editor = ui.field(localized(R.string.content), raw, true);
-        editor.setTypeface(Typeface.MONOSPACE);
-        editor.setMaxLines(18);
-        OrbitAssistantSheet dialog = new OrbitAssistantSheet.Builder(ui).setTitle(name(path)).setView(editor)
-                .setNegativeButton(localized(R.string.cancel), null).setPositiveButton(localized(R.string.save), null).create();
-        dialog.setOnShowListener(visible -> dialog.getButton(-1).setOnClickListener(view -> {
-            view.setEnabled(false);
-            owner.request("files.write", json("workspace", selectedWorkspace, "path", path, "text", text(editor),
-                    "version", version, "confirm", true), result -> {
-                dialog.dismiss();
-                if (tab == 1 && selectedWorkspace.equals(workspace)) readFile(path);
-            }, error -> {
-                view.setEnabled(true);
-                editor.setError(error);
-            });
-        }));
-        dialog.show();
+        String key = workspace + "|" + path;
+        String[] draft = editorDrafts.get(key);
+        String initial = draft != null && version.equals(draft[0]) ? draft[1] : raw;
+        if (draft != null && !version.equals(draft[0])) {
+            ui.confirm(localized(R.string.editor_draft_conflict), localized(R.string.editor_draft_conflict_detail),
+                    localized(R.string.editor_use_draft), () -> openEditor(path, raw, version, selectedWorkspace, key, draft[1]));
+            return;
+        }
+        openEditor(path, raw, version, selectedWorkspace, key, initial);
+    }
+
+    private void openEditor(String path, String raw, String version, String selectedWorkspace, String key, String initial) {
+        new OrbitCodeEditor(ui, name(path), raw, initial,
+                (value, ok, fail) -> owner.request("files.write", json("workspace", selectedWorkspace, "path", path,
+                        "text", value, "version", version, "confirm", true), result -> {
+                    ok.run();
+                    if (tab == 1 && selectedWorkspace.equals(workspace)) readFile(path);
+                }, fail),
+                (question, content, bytes) -> askFile.ask(name(path), question, content, bytes),
+                value -> {
+                    if (raw.equals(value)) editorDrafts.remove(key);
+                    else {
+                        editorDrafts.put(key, new String[]{version, value});
+                        if (editorDrafts.size() > 12) editorDrafts.remove(editorDrafts.keySet().iterator().next());
+                    }
+                }).show();
+    }
+
+    private boolean previewable(JSONObject entry) {
+        return !entry.optString("preview_mime").isEmpty();
+    }
+
+    private void fileActions(JSONObject entry) {
+        String path = entry.optString("path");
+        String label = entry.optString("name");
+        boolean folder = "directory".equals(entry.optString("kind"));
+        java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
+        if (!folder) {
+            boolean preview = previewable(entry);
+            labels.add(localized(preview ? R.string.preview : R.string.open));
+            actions.add(() -> { if (preview) previewFile(path); else readFile(path); });
+        }
+        labels.add(localized(R.string.rename));
+        actions.add(() -> ui.ask(localized(R.string.rename), localized(R.string.file_new_name), label, false,
+                value -> {
+                    if (!value.trim().equals(label)) changeFile("files.rename", path, "name", value.trim());
+                }));
+        labels.add(localized(R.string.file_move));
+        actions.add(() -> ui.ask(localized(R.string.file_move), localized(R.string.file_destination), projectRelative(path), false,
+                value -> {
+                    String destination = value.trim();
+                    if (!directory.isEmpty() && !destination.isEmpty()) destination = directory + "/" + destination;
+                    changeFile("files.move", path, "destination", destination);
+                }));
+        labels.add(localized(R.string.file_trash));
+        actions.add(() -> ui.confirm(localized(R.string.file_trash), label, localized(R.string.file_trash),
+                () -> changeFile("files.trash", path, "", "")));
+        ui.choose(label, labels.toArray(new String[0]), index -> actions.get(index).run());
+    }
+
+    private void changeFile(String action, String path, String key, String value) {
+        String selectedWorkspace = workspace;
+        String selectedDirectory = directory;
+        JSONObject input = json("workspace", selectedWorkspace, "path", path, "confirm", true);
+        if (!key.isEmpty()) put(input, key, value);
+        owner.request(action, input, result -> {
+            if (!workspace.equals(selectedWorkspace) || !directory.equals(selectedDirectory) || tab != 1) return;
+            JSONObject entry = result.optJSONObject("entry");
+            String replacement = action.equals("files.trash") ? "" : (entry == null ? result.optString("path") : entry.optString("path"));
+            String draftKey = selectedWorkspace + "|" + path;
+            for (String old : new ArrayList<>(editorDrafts.keySet())) {
+                if (!old.equals(draftKey) && !old.startsWith(draftKey + "/")) continue;
+                String[] draft = editorDrafts.remove(old);
+                if (!replacement.isEmpty())
+                    editorDrafts.put(selectedWorkspace + "|" + replacement + old.substring(draftKey.length()), draft);
+            }
+            if (filePath.equals(path) || filePath.startsWith(path + "/")) {
+                String selected = filePath;
+                filePath = "";
+                fileDraft = "";
+                filePreview.removeAllViews();
+                if (!replacement.isEmpty()) readFile(replacement + selected.substring(path.length()));
+            }
+            loadFiles();
+            if (action.equals("files.trash")) {
+                String id = result.optString("id");
+                if (!id.isEmpty()) ui.confirm(localized(R.string.file_trashed), name(path), localized(R.string.undo),
+                        () -> owner.request("files.restore", json("workspace", selectedWorkspace, "id", id, "confirm", true),
+                                restored -> {
+                                    if (workspace.equals(selectedWorkspace) && tab == 1) loadFiles();
+                                }));
+            }
+        });
+    }
+
+    private void previewFile(String path) {
+        owner.request("workspace.preview.file", json("workspace", workspace, "path", path, "root", directory), result -> {
+            Uri address = Uri.parse(result.optString("url"));
+            if (!"http".equals(address.getScheme()) || !"127.0.0.1".equals(address.getHost())) return;
+            if ("application/pdf".equals(result.optString("mime"))) {
+                OrbitPreviewPdf.show(ui, address, name(path), this::pickAnotherPreview);
+            } else {
+                showWebPreview(address, name(path));
+            }
+        });
+    }
+
+    private void pickAnotherPreview(OrbitAssistantSheet previous) {
+        String selectedWorkspace = workspace;
+        String projectRoot = directory;
+        if (selectedWorkspace.isEmpty()) return;
+        ScrollView scroll = ui.scroll();
+        LinearLayout content = ui.column();
+        scroll.addView(content);
+        OrbitAssistantSheet picker = new OrbitAssistantSheet.Builder(ui)
+                .setTitle(localized(R.string.preview_choose_file)).setView(scroll)
+                .setNegativeButton(localized(R.string.cancel), null).show();
+        showPreviewFolder(picker, content, selectedWorkspace, projectRoot, projectRoot, path -> {
+            if (!workspace.equals(selectedWorkspace) || !directory.equals(projectRoot)) return;
+            picker.dismiss();
+            if (previous != null) previous.dismiss();
+            previewFile(path);
+        });
+    }
+
+    private void showPreviewFolder(OrbitAssistantSheet picker, LinearLayout content, String scope,
+                                   String root, String folder, Consumer<String> open) {
+        content.removeAllViews();
+        if (!folder.equals(root)) {
+            int separator = folder.lastIndexOf('/');
+            String parent = separator < 0 ? "" : folder.substring(0, separator);
+            ui.add(content, ui.pill(localized(R.string.preview_parent_folder), "arrow_left", false,
+                    () -> showPreviewFolder(picker, content, scope, root, parent, open)), MATCH, 37);
+            ui.gap(content, 7);
+        }
+        TextView status = ui.text(localized(R.string.preview_loading), 12, MUTED);
+        ui.add(content, status, MATCH, WRAP);
+        owner.request("files.list", json("workspace", scope, "path", folder, "limit", 500), result -> {
+            if (!picker.isShowing() || status.getParent() != content) return;
+            content.removeView(status);
+            JSONArray entries = items(result, "entries");
+            int visible = 0;
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject entry = entries.optJSONObject(i);
+                if (entry == null) continue;
+                String path = entry.optString("path");
+                boolean isFolder = "directory".equals(entry.optString("kind"));
+                if (!isFolder && !previewable(entry)) continue;
+                Runnable action = isFolder ? () -> showPreviewFolder(picker, content, scope, root, path, open)
+                        : () -> open.accept(path);
+                ui.add(content, ui.pill(entry.optString("name"), isFolder ? "folder" : "play", false, action), MATCH, 40);
+                ui.gap(content, 5);
+                visible++;
+            }
+            if (visible == 0) {
+                ui.add(content, ui.text(localized(R.string.preview_no_files), 13, MUTED), MATCH, WRAP);
+            }
+        }, status::setText);
     }
 
     View diffView(String diff, int height) { return new OrbitDiffView(ui, diff).content(height); }
@@ -569,6 +725,8 @@ final class OrbitAssistantDev {
         if (id.equals(activeProcess)) return;
         activeProcess = id;
         clearTerminal();
+        String status = process.optString("status", process.optString("state"));
+        terminalActive = status.equals("running") || status.equals("paused") || status.equals("stopping");
         if (tab == 2) draw();
     }
 
@@ -691,13 +849,32 @@ final class OrbitAssistantDev {
         terminalLabel.setText(activeProcess.isEmpty() ? localized(R.string.sessions) : sessionTitle(process));
         stop.setEnabled(terminalActive);
         stop.setAlpha(terminalActive ? 1 : .5f);
-        boolean interactive = terminalActive && (process.optString("kind").equals("terminal") || process.optString("kind").equals("build"));
+        boolean interactive = acceptsTerminalInput(process) && (terminalActive || finishedCode(process));
         command.setEnabled(interactive);
-        terminalSend.setEnabled(interactive);
-        terminalSend.setAlpha(interactive ? 1 : .5f);
+        boolean canSend = interactive && !activeProcess.equals(sendingTerminalInput);
+        terminalSend.setEnabled(canSend);
+        terminalSend.setAlpha(canSend ? 1 : .5f);
         boolean hasPreview = process.optBoolean("preview_ready") || !previewProcess.isEmpty();
         previewButton.setEnabled(hasPreview);
         previewButton.setAlpha(hasPreview ? 1 : .5f);
+    }
+
+    private boolean acceptsTerminalInput(JSONObject process) {
+        String kind = process.optString("kind");
+        return process.optBoolean("accepts_input", kind.equals("terminal") || kind.equals("build"));
+    }
+
+    private boolean finishedCode(JSONObject process) {
+        if (!process.optString("kind").equals("run") || !process.optBoolean("accepts_input")) return false;
+        switch (process.optString("status", process.optString("state"))) {
+            case "succeeded":
+            case "failed":
+            case "canceled":
+            case "interrupted":
+                return true;
+            default:
+                return false;
+        }
     }
 
     private boolean polling;
@@ -763,25 +940,43 @@ final class OrbitAssistantDev {
 
     private void interrupt() {
         if (!terminalActive || activeProcess.isEmpty()) return;
-        if (command.isEnabled()) input("\u0003", false);
+        if (acceptsTerminalInput(currentProcess())) input("\u0003", false);
         else owner.request("workspace.terminal.interrupt", json("id", activeProcess), result -> { });
     }
 
     private void input(String value, boolean enter) {
-        if (!terminalActive || activeProcess.isEmpty()) return;
+        if (!terminalActive || activeProcess.isEmpty() || !acceptsTerminalInput(currentProcess())) return;
         owner.request("workspace.terminal.input", json("id", activeProcess, "input", value, "enter", enter), result -> { });
     }
 
     private void sendCommand() {
-        String value = text(command);
-        if (value.trim().isEmpty() || !terminalActive) return;
         String id = activeProcess;
-        owner.request("workspace.terminal.input", json("id", id, "input", value, "enter", true), result -> {
+        if (id.isEmpty() || !command.isEnabled() || !sendingTerminalInput.isEmpty()) return;
+        String value = text(command);
+        JSONObject process = currentProcess();
+        boolean openShell = !terminalActive && finishedCode(process);
+        if (openShell && value.trim().isEmpty()) return;
+        sendingTerminalInput = id;
+        terminalControls();
+        String action = openShell ? "workspace.terminal.start" : "workspace.terminal.input";
+        JSONObject payload = openShell
+                ? json("workspace", process.optString("workspace", workspace), "after_code_id", id, "input", value)
+                : json("id", id, "input", value, "enter", true);
+        owner.request(action, payload, result -> {
+            sendingTerminalInput = "";
+            if (tab == 2) terminalControls();
             if (!id.equals(activeProcess) || tab != 2) return;
-            terminalHistory.add(value);
-            if (terminalHistory.size() > 60) terminalHistory.remove(0);
-            selectedHistory = terminalHistory.size();
+            if (!value.isEmpty()) {
+                terminalHistory.add(value);
+                if (terminalHistory.size() > 60) terminalHistory.remove(0);
+                selectedHistory = terminalHistory.size();
+            }
             if (text(command).equals(value)) command.setText("");
+            if (openShell) showProcess(data(result, "process"));
+        }, error -> {
+            sendingTerminalInput = "";
+            if (tab == 2) terminalControls();
+            owner.toast(error);
         });
     }
 
@@ -808,62 +1003,81 @@ final class OrbitAssistantDev {
 
     void runMenu() {
         if (workspace.isEmpty()) { chooseFolder.run(); return; }
+        ArrayList<String> labels = new ArrayList<>();
+        ArrayList<Runnable> actions = new ArrayList<>();
         if (!previewProcess.isEmpty()) {
-            String id = previewProcess;
-            owner.request("workspace.terminal.poll", json("id", id, "cursor", 0), result -> {
-                if (!id.equals(previewProcess)) return;
-                updatePreview(data(result, "process"));
-                if (previewProcess.isEmpty()) runActions();
-                else showPreview();
-            });
-            return;
+            labels.add(localized(R.string.see_preview));
+            actions.add(this::showPreview);
         }
-        runActions();
+        labels.add(localized(R.string.preview_choose_file));
+        actions.add(() -> pickAnotherPreview(null));
+        labels.add(localized(R.string.start_preview_server));
+        actions.add(() -> runForm("run", localized(R.string.start_preview_server)));
+        labels.add(localized(R.string.ui_run_tests));
+        actions.add(() -> runForm("test", localized(R.string.ui_run_tests)));
+        labels.add(localized(R.string.compile_project));
+        actions.add(() -> runForm("build", localized(R.string.compile_project)));
+        ui.choose(localized(R.string.run_project), labels.toArray(new String[0]), index -> actions.get(index).run());
     }
 
-    private void runActions() {
-        String[] labels = {localized(R.string.start_preview_server), localized(R.string.ui_run_tests), localized(R.string.compile_project)};
-        ui.choose(localized(R.string.run_project), labels, new String[]{"play", "check", "box"}, index -> {
-            if (index == 0) {
-                runForm();
-            } else {
-                JSONObject payload = put(scoped(directory), "confirm", true);
-                ui.confirm(labels[index], localized(R.string.use_the_recipe_for_this_paste), localized(R.string.ui_run),
-                        () -> start(index == 1 ? "workspace.test.start" : "workspace.build.start", payload));
-            }
-        });
-    }
-
-    private void runForm() {
+    private void runForm(String kind, String title) {
+        boolean server = "run".equals(kind);
+        String scope = workspace;
+        String root = directory;
         LinearLayout form = ui.column();
-        EditText shell = ui.field(localized(R.string.server_command), "", false);
+        TextView recipe = ui.text(localized(R.string.project_detecting_command), 12, MUTED);
+        ui.add(form, recipe, MATCH, WRAP);
+        ui.gap(form, 8);
+        EditText shell = ui.field(localized(R.string.project_command), "", false);
+        ui.add(form, shell, MATCH, WRAP);
         EditText port = ui.field(localized(R.string.ui_local_port_optional), "", false);
         port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        ui.add(form, shell, MATCH, WRAP);
-        ui.gap(form, 8);
-        ui.add(form, port, MATCH, WRAP);
-        JSONObject payload = put(scoped(directory), "confirm", true);
-        OrbitAssistantSheet dialog = new OrbitAssistantSheet.Builder(ui).setTitle(localized(R.string.start_preview_server))
-                .setView(form).setNegativeButton(localized(R.string.cancel), null).setPositiveButton(localized(R.string.ui_run_2), null).create();
+        if (server) {
+            ui.gap(form, 8);
+            ui.add(form, port, MATCH, WRAP);
+        }
+        JSONObject payload = put(scoped(root), "confirm", true);
+        final JSONObject[] staticRecipe = {new JSONObject()};
+        OrbitAssistantSheet dialog = new OrbitAssistantSheet.Builder(ui).setTitle(title).setView(form)
+                .setNegativeButton(localized(R.string.cancel), null).setPositiveButton(localized(R.string.ui_run), null).create();
         dialog.setOnShowListener(visible -> dialog.getButton(-1).setOnClickListener(view -> {
-            if (text(shell).trim().isEmpty()) { shell.setError(localized(R.string.enter_the_command)); return; }
-            int number;
-            try { number = Integer.parseInt(text(port)); }
-            catch (NumberFormatException error) { number = 0; }
-            if (!text(port).trim().isEmpty() && (number < 1024 || number > 65535)) {
-                port.setError(localized(R.string.enter_a_port_from_1024_to_65535));
-                return;
+            String command = text(shell).trim();
+            if (command.isEmpty()) { shell.setError(localized(R.string.enter_the_command)); return; }
+            int number = 0;
+            if (server && !text(port).trim().isEmpty()) {
+                try { number = Integer.parseInt(text(port).trim()); }
+                catch (NumberFormatException ignored) { }
+                if (number < 1024 || number > 65535) {
+                    port.setError(localized(R.string.enter_a_port_from_1024_to_65535));
+                    return;
+                }
             }
             dialog.dismiss();
+            if (!workspace.equals(scope) || !directory.equals(root)) return;
+            String previewPath = staticRecipe[0].optString("preview_path");
+            if (server && !previewPath.isEmpty() && command.equals(staticRecipe[0].optString("command"))
+                    && (number == 0 || number == staticRecipe[0].optInt("port"))) {
+                previewFile(root.isEmpty() ? previewPath : root + "/" + previewPath);
+                return;
+            }
             if (number > 0) put(payload, "port", number);
-            start("workspace.run.start", put(put(payload, "name", localized(R.string.preview)), "command", text(shell)));
+            start("workspace." + kind + ".start", put(put(payload, "name", title), "command", command));
         }));
         dialog.show();
-        owner.request("workspace.run.suggest", scoped(directory), result -> {
+        owner.request("workspace.recipe.suggest", scoped(root), result -> {
             if (!dialog.isShowing()) return;
-            if (text(shell).isEmpty()) shell.setText(result.optString("command"));
-            if (text(port).isEmpty() && result.optInt("port") > 0) port.setText(result.optString("port"));
-        }, error -> { });
+            JSONObject recipeData = data(data(result, "recipes"), kind);
+            String command = recipeData.optString("command");
+            if (command.isEmpty()) {
+                recipe.setText(localized(R.string.project_no_command_detected));
+                return;
+            }
+            if (recipeData.optBoolean("static")) staticRecipe[0] = recipeData;
+            recipe.setText((recipeData.optBoolean("available") ? localized(R.string.project_detected)
+                    : localized(R.string.project_tool_missing)) + " · " + recipeData.optString("source"));
+            if (text(shell).isEmpty()) shell.setText(command);
+            if (server && text(port).isEmpty() && recipeData.optInt("port") > 0) port.setText(recipeData.optString("port"));
+        }, recipe::setText);
     }
 
     private void discoverPreview() {
@@ -926,28 +1140,105 @@ final class OrbitAssistantDev {
                 discoverPreview();
                 return;
             }
-            WebView web = new WebView(owner.activity);
-            web.getSettings().setAllowFileAccess(false);
-            web.getSettings().setAllowContentAccess(false);
-            web.getSettings().setJavaScriptEnabled(true);
-            web.setWebViewClient(new WebViewClient() {
-                @Override public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
-                    Uri url = request.getUrl();
-                    return !address.getScheme().equals(url.getScheme()) || !address.getHost().equals(url.getHost()) || address.getPort() != url.getPort();
-                }
-            });
-            LinearLayout panel = ui.column();
-            FrameLayout viewport = new FrameLayout(owner.activity);
-            viewport.addView(web, new FrameLayout.LayoutParams(MATCH, MATCH));
-            ui.add(panel, viewport, MATCH, 450);
-            OrbitAssistantSheet sheet = new OrbitAssistantSheet.Builder(ui).setTitle(localized(R.string.local_preview)).setView(panel)
-                    .setPositiveButton(localized(R.string.close), null).show();
-            TextView capture = ui.pill(localized(R.string.send_print_to_agent), "capture", true,
-                    () -> capturePreview(sheet, viewport, web));
-            panel.addView(capture, 0, new LinearLayout.LayoutParams(MATCH, ui.dp(34)));
-            sheet.setOnDismissListener(dialog -> { viewport.removeView(web); web.destroy(); });
-            web.loadUrl(fragment == null ? address.toString() : address.buildUpon().encodedFragment(fragment).build().toString());
+            showWebPreview(fragment == null ? address : address.buildUpon().encodedFragment(fragment).build(),
+                    localized(R.string.local_preview));
         }, error -> { previewPending = false; owner.toast(error); });
+    }
+
+    private void showWebPreview(Uri address, String title) {
+        WebView web = new WebView(owner.activity);
+        web.getSettings().setAllowFileAccess(false);
+        web.getSettings().setAllowContentAccess(false);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        web.getSettings().setBuiltInZoomControls(true);
+        web.getSettings().setDisplayZoomControls(false);
+        web.getSettings().setMediaPlaybackRequiresUserGesture(true);
+        LinearLayout panel = ui.column();
+        LinearLayout navigation = ui.row();
+        navigation.setGravity(Gravity.CENTER_VERTICAL);
+        TextView addressBar = ui.text("", 11, MUTED);
+        ui.single(addressBar);
+        ui.flex(navigation, addressBar);
+        ui.add(navigation, smallIcon("arrow_left", localized(R.string.back), () -> {
+            if (web.canGoBack()) web.goBack();
+        }), 34, 38);
+        ui.add(navigation, smallIcon("sync", localized(R.string.refresh), web::reload), 34, 38);
+        ui.add(panel, navigation, MATCH, 38);
+        TextView loading = ui.text(localized(R.string.preview_loading), 12, MUTED);
+        ui.add(panel, loading, MATCH, WRAP);
+        FrameLayout viewport = new FrameLayout(owner.activity);
+        viewport.setBackground(ui.background(TERMINAL, 12, BORDER));
+        viewport.setClipToOutline(true);
+        viewport.addView(web, new FrameLayout.LayoutParams(MATCH, MATCH));
+        int height = owner.activity.getResources().getConfiguration().screenHeightDp;
+        ui.add(panel, viewport, MATCH, Math.max(190, (int) (height * .64)));
+        LinearLayout controls = ui.row();
+        ui.add(panel, controls, MATCH, 43);
+        OrbitAssistantSheet sheet = new OrbitAssistantSheet.Builder(ui).setTitle(title).setView(panel).show();
+        if (!workspace.isEmpty()) {
+            View choose = smallIcon("folder", localized(R.string.preview_choose_file), () -> pickAnotherPreview(sheet));
+            choose.setTooltipText(localized(R.string.preview_choose_file));
+            ui.add(navigation, choose, 34, 38);
+        }
+        ui.add(controls, ui.pill(localized(R.string.send_print_to_agent), "capture", true,
+                () -> capturePreview(sheet, viewport, web)), WRAP, 35);
+        ui.gap(controls, 6);
+        TextView desktop = ui.pill(localized(R.string.preview_desktop), "device", false, () -> {});
+        desktop.setOnClickListener(view -> {
+            boolean active = !web.getSettings().getUseWideViewPort();
+            web.getSettings().setUseWideViewPort(active);
+            web.getSettings().setLoadWithOverviewMode(active);
+            desktop.setText(localized(active ? R.string.preview_mobile : R.string.preview_desktop));
+            web.reload();
+        });
+        ui.add(controls, desktop, WRAP, 35);
+        final boolean[] failed = {false};
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                Uri url = request.getUrl();
+                return !address.getScheme().equals(url.getScheme()) || !address.getHost().equals(url.getHost())
+                        || address.getPort() != url.getPort();
+            }
+
+            @Override public void onPageStarted(WebView view, String target, android.graphics.Bitmap favicon) {
+                failed[0] = false;
+                Uri page = Uri.parse(target);
+                String path = page.getPath();
+                addressBar.setText("localhost:" + page.getPort()
+                        + (path == null || path.equals("/_orbita_preview") ? "/" : path));
+                loading.setVisibility(View.VISIBLE);
+                loading.setText(localized(R.string.preview_loading));
+            }
+
+            @Override public void onPageFinished(WebView view, String target) {
+                if (!failed[0]) loading.setVisibility(View.GONE);
+            }
+
+            @Override public void onReceivedError(WebView view, android.webkit.WebResourceRequest request,
+                    android.webkit.WebResourceError error) {
+                if (request.isForMainFrame()) {
+                    failed[0] = true;
+                    loading.setVisibility(View.VISIBLE);
+                    loading.setText(error.getDescription());
+                }
+            }
+
+            @Override public void onReceivedHttpError(WebView view, android.webkit.WebResourceRequest request,
+                    android.webkit.WebResourceResponse error) {
+                if (request.isForMainFrame()) {
+                    failed[0] = true;
+                    loading.setVisibility(View.VISIBLE);
+                    loading.setText("HTTP " + error.getStatusCode());
+                }
+            }
+        });
+        sheet.setOnDismissListener(dialog -> {
+            web.stopLoading();
+            viewport.removeView(web);
+            web.destroy();
+        });
+        web.loadUrl(address.toString());
     }
 
     private void capturePreview(OrbitAssistantSheet sheet, FrameLayout viewport, WebView web) {

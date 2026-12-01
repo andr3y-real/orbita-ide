@@ -23,9 +23,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.BiConsumer;
@@ -61,6 +60,10 @@ final class OrbitModelPicker {
     private String searchQuery = "";
     private String filterMode = "all"; // all | free | fav
     private JSONObject catalogData;
+    private final Set<String> refreshed = new HashSet<>();
+    private final HashMap<String, JSONObject> quotaCache = new HashMap<>();
+    private final HashMap<String, Consumer<JSONObject>> quotaTargets = new HashMap<>();
+    private final Set<String> pendingQuotas = new HashSet<>();
     private Runnable pendingFilter;
 
     private OrbitModelPicker(OrbitAssistantViewVisual ui, Requester requester, String initialScope,
@@ -134,7 +137,9 @@ final class OrbitModelPicker {
             }
         }
         String shortId = model.contains("/") ? model.substring(model.lastIndexOf('/') + 1) : model;
-        return pname.isEmpty() ? shortId : pname + " · " + shortId;
+        String label = pname.isEmpty() ? shortId : pname + " · " + shortId;
+        String level = sel.isNull("thinking_level") ? "" : sel.optString("thinking_level", "");
+        return level.isEmpty() ? label : label + " · " + thinkingLabel(level);
     }
 
     private void open() {
@@ -293,13 +298,14 @@ final class OrbitModelPicker {
             String pid = p.optString("id");
             String name = p.optString("name");
             int count = p.optInt("model_count", 0);
-            String label = count > 0 ? name + " (" + count + ")" : name;
+            boolean codex = "codex".equals(p.optString("kind"));
+            String label = !codex && count > 0 ? name + " (" + count + ")" : name;
             boolean active = pid.equals(selectedProviderId);
             ui.add(providerStrip, ui.pill(label, "cloud", active, () -> selectProviderTab(pid)), WRAP, 36);
             ui.gap(providerStrip, 6);
         }
 
-        ui.add(providerStrip, ui.pill(localized(R.string.add_provider), "plus", false, () -> openEditor(null)), WRAP, 36);
+        ui.add(providerStrip, ui.pill(localized(R.string.add_provider), null, false, () -> openEditor(null)), WRAP, 36);
     }
 
     private void selectProviderTab(String pid) {
@@ -320,7 +326,7 @@ final class OrbitModelPicker {
             renderExternalModels(provider);
         }), WRAP, 32);
         ui.gap(filterBar, 6);
-        ui.add(filterBar, ui.pill(localized(R.string.free_free), "", "free".equals(filterMode), () -> {
+        if (!"codex".equals(provider.optString("kind"))) ui.add(filterBar, ui.pill(localized(R.string.free_free), "", "free".equals(filterMode), () -> {
             filterMode = "free";
             renderFilterBar(provider);
             renderExternalModels(provider);
@@ -332,9 +338,10 @@ final class OrbitModelPicker {
             renderExternalModels(provider);
         }), WRAP, 32);
         ui.gap(filterBar, 6);
-        ui.add(filterBar, ui.iconButton("refresh", localized(R.string.update_templates), 16, () -> refreshExternalModels(provider)), 32, 32);
+        ui.add(filterBar, ui.iconButton("sync", localized(R.string.update_templates), 16, () -> refreshExternalModels(provider)), 32, 32);
         ui.gap(filterBar, 4);
-        ui.add(filterBar, ui.iconButton("edit", localized(R.string.edit_provider), 16, () -> openEditor(provider)), 32, 32);
+        if (!"codex".equals(provider.optString("kind")))
+            ui.add(filterBar, ui.iconButton("edit", localized(R.string.edit_provider), 16, () -> openEditor(provider)), 32, 32);
     }
 
     private void renderModels() {
@@ -354,6 +361,12 @@ final class OrbitModelPicker {
             searchContainer.setVisibility(View.VISIBLE);
             renderFilterBar(provider);
             renderExternalModels(provider);
+            if ("codex".equals(provider.optString("kind")) && refreshed.add(selectedProviderId)) {
+                final String pid = selectedProviderId;
+                requester.request("providers.fetch_models", OrbitAssistantBridge.object("provider_id", pid, "force", false),
+                        value -> { if (pid.equals(selectedProviderId)) loadCatalog(false); },
+                        error -> { if (pid.equals(selectedProviderId)) onToast.accept(error); });
+            }
         }
         scroll.scrollTo(0, 0);
     }
@@ -384,7 +397,10 @@ final class OrbitModelPicker {
             return;
         }
 
-        String activeAccId = google.optString("active_account");
+        JSONObject selections = catalogData.optJSONObject("selections");
+        JSONObject scopeSel = selections == null ? null : selections.optJSONObject(activeScope);
+        boolean googleSelected = scopeSel != null && "google".equals(scopeSel.optString("provider_id"));
+        String activeAccId = googleSelected ? scopeSel.optString("account_id") : google.optString("active_account");
         JSONObject activeAcc = null;
         for (int i = 0; i < accounts.length(); i++) {
             JSONObject acc = accounts.optJSONObject(i);
@@ -406,158 +422,130 @@ final class OrbitModelPicker {
         ui.add(list, accRow, MATCH, WRAP);
         ui.gap(list, 8);
 
-        JSONObject selections = catalogData.optJSONObject("selections");
-        JSONObject scopeSel = selections == null ? null : selections.optJSONObject(activeScope);
-        String selectedModel = (scopeSel != null && "google".equals(scopeSel.optString("provider_id")))
-                ? scopeSel.optString("model") : activeAcc.optString("model");
-        String selectedLevel = (scopeSel != null && "google".equals(scopeSel.optString("provider_id")))
-                ? (scopeSel.isNull("thinking_level") ? "" : scopeSel.optString("thinking_level"))
-                : (activeAcc.isNull("thinking_level") ? "" : activeAcc.optString("thinking_level"));
+        String selectedModel = googleSelected ? scopeSel.optString("model") : activeAcc.optString("model");
+        JSONObject levelSource = googleSelected ? scopeSel : activeAcc;
+        String selectedLevel = levelSource.isNull("thinking_level") ? "" : levelSource.optString("thinking_level", "");
 
+        Runnable refresh = () -> {
+            quotaCache.remove("google.quotas:" + accId);
+            requester.request("google.models", OrbitAssistantBridge.object("account_id", accId),
+                    value -> loadCatalog(false), onToast);
+        };
+        ui.add(accRow, ui.iconButton("sync", localized(R.string.update_templates), 16, refresh), 34, 32);
+        if (refreshed.add("google:" + accId)) {
+            requester.request("google.models", OrbitAssistantBridge.object("account_id", accId, "force", false),
+                    value -> { if ("google".equals(selectedProviderId)) loadCatalog(false); }, onToast);
+        }
         JSONArray models = activeAcc.optJSONArray("models");
         if (models == null || models.length() == 0) {
-            ui.add(list, ui.text(localized(R.string.loading_google_catalog), 12, MUTED), MATCH, WRAP);
-            JSONObject req = new JSONObject();
-            try { req.put("account_id", accId); } catch (JSONException ignored) { }
-            requester.request("google.models", req, res -> loadCatalog(false), err -> { });
+            ui.add(list, ui.text(localized(R.string.live_catalog_empty), 12, MUTED), MATCH, WRAP);
         } else {
-            LinkedHashMap<String, ArrayList<JSONObject>> families = new LinkedHashMap<>();
-            for (int i = 0; i < models.length(); i++) {
-                JSONObject m = models.optJSONObject(i);
-                if (m == null) continue;
-                JSONObject thinking = m.optJSONObject("thinking");
-                String key = thinking == null ? "model:" + m.optString("id") : "family:" + thinking.optString("family");
-                families.computeIfAbsent(key, k -> new ArrayList<>()).add(m);
-            }
-            for (ArrayList<JSONObject> family : families.values()) {
-                JSONObject m = family.get(0);
-                JSONArray explicit = m.optJSONArray("thinking_levels");
-                if (explicit != null && explicit.length() > 0) {
-                    ArrayList<JSONObject> opts = new ArrayList<>();
-                    opts.add(makeGoogleOpt(m.optString("id"), ""));
-                    for (int i = 0; i < explicit.length(); i++) {
-                        String lvl = explicit.optString(i);
-                        if (!lvl.isEmpty()) opts.add(makeGoogleOpt(m.optString("id"), lvl));
-                    }
-                    renderGoogleThinkingCard(accId, opts, m.optString("name", m.optString("id")), selectedModel, selectedLevel);
-                } else if (family.size() == 1) {
-                    boolean active = selectedModel.equals(m.optString("id"));
-                    ui.gap(list, 6);
-                    ui.add(list, ui.tile("ai", m.optString("name", m.optString("id")), m.optString("id"),
-                            active ? "✓" : "", TEXT, () -> selectModel("google", accId, m.optString("id"), null)), MATCH, WRAP);
-                } else {
-                    family.sort(Comparator.comparingInt(variant -> {
-                        JSONObject th = variant.optJSONObject("thinking");
-                        return th == null ? 0 : th.optInt("order");
-                    }));
-                    JSONObject thinking = family.get(0).optJSONObject("thinking");
-                    String famName = thinking != null ? thinking.optString("family_name", m.optString("name")) : m.optString("name");
-                    renderGoogleThinkingCard(accId, family, famName, selectedModel, selectedLevel);
-                }
+            for (ArrayList<JSONObject> family : OrbitReasoningSheet.googleFamilies(models)) {
+                JSONObject model = family.get(0);
+                boolean active = false;
+                for (JSONObject option : family) active |= selectedModel.equals(option.optString("id"));
+                String caption = OrbitReasoningSheet.googleHasReasoning(family)
+                        ? localized(R.string.reasoning) : model.optString("id");
+                ui.gap(list, 6);
+                ui.add(list, ui.tile("ai", OrbitReasoningSheet.googleTitle(family), caption,
+                        active ? "✓" : "", TEXT, () -> OrbitReasoningSheet.chooseGoogle(
+                                ui, requester, accId, family, selectedModel, selectedLevel,
+                                (id, level) -> selectModel("google", accId, id, level))), MATCH, WRAP);
             }
         }
 
+        renderQuotaSection(accId, "google.quotas");
+    }
+
+    private void renderQuotaSection(String account, String route) {
         ui.gap(list, 14);
         ui.add(list, ui.title(localized(R.string.account_quotas), 14), MATCH, WRAP);
         LinearLayout quotaBox = ui.column();
         ui.add(list, quotaBox, MATCH, WRAP);
-        TextView qStatus = ui.text(localized(R.string.ui_checking_quotas), 12, MUTED);
-        ui.add(quotaBox, qStatus, MATCH, WRAP);
-        JSONObject qReq = new JSONObject();
-        try { qReq.put("account_id", accId); } catch (JSONException ignored) { }
-        requester.request("google.quotas", qReq, quotas -> {
-            if (sheet == null || !sheet.isShowing() || !"google".equals(selectedProviderId)) return;
-            quotaBox.removeAllViews();
-            JSONArray groups = quotas.optJSONArray("groups");
-            for (int i = 0; groups != null && i < groups.length(); i++) {
-                JSONObject group = groups.optJSONObject(i);
-                if (group == null) continue;
-                JSONArray buckets = group.optJSONArray("buckets");
-                if (buckets == null || buckets.length() == 0) continue;
-                ui.gap(quotaBox, 8);
-                LinearLayout card = ui.boxed(12);
-                card.setBackground(ui.background(SURFACE, 10, BORDER));
-                ui.add(quotaBox, card, MATCH, WRAP);
-                ui.add(card, ui.title(group.optString("name", localized(R.string.quotas)), 13), MATCH, WRAP);
-                for (int j = 0; j < buckets.length(); j++) {
-                    JSONObject bucket = buckets.optJSONObject(j);
-                    if (bucket == null) continue;
-                    ui.gap(card, 8);
-                    LinearLayout row = ui.row();
-                    String label = bucket.optString("name", localized(R.string.quota));
-                    String window = bucket.optString("window");
-                    if (!window.isEmpty()) label += " · " + window;
-                    ui.flex(row, ui.text(label, 12, TEXT));
-                    double percent = bucket.optDouble("remaining_percent", Double.NaN);
-                    boolean measured = !bucket.optBoolean("disabled") && Double.isFinite(percent);
-                    String value = measured ? String.format(new Locale("pt", "BR"), "%.0f%%", percent)
-                            : bucket.optBoolean("disabled") || bucket.isNull("remaining_amount")
-                            ? localized(R.string.unavailable) : bucket.optString("remaining_amount");
-                    ui.gap(row, 8);
-                    ui.add(row, ui.title(value, 12), WRAP, WRAP);
-                    ui.add(card, row, MATCH, WRAP);
-                    if (measured) {
-                        ProgressBar bar = new ProgressBar(ui.activity, null, android.R.attr.progressBarStyleHorizontal);
-                        bar.setMax(1000);
-                        bar.setProgress((int) Math.round(Math.max(0, Math.min(100, percent)) * 10));
-                        bar.setProgressTintList(ColorStateList.valueOf(percent < 20 ? ACCENT : GREEN));
-                        bar.setProgressBackgroundTintList(ColorStateList.valueOf(BORDER));
-                        ui.add(card, bar, MATCH, 9);
-                    }
+        String key = route + ":" + account;
+        JSONObject cached = quotaCache.get(key);
+        if (cached != null) {
+            renderQuotaWindows(quotaBox, cached);
+            return;
+        }
+        TextView status = ui.text(localized(R.string.ui_checking_quotas), 12, MUTED);
+        ui.add(quotaBox, status, MATCH, WRAP);
+        quotaTargets.put(key, result -> {
+            if (result.has("request_error")) status.setText(result.optString("request_error"));
+            else renderQuotaWindows(quotaBox, result);
+        });
+        if (!pendingQuotas.add(key)) return;
+        requester.request(route, OrbitAssistantBridge.object("account_id", account),
+                result -> completeQuotaRequest(key, result),
+                error -> completeQuotaRequest(key, OrbitAssistantBridge.object("request_error", error)));
+    }
+
+    private void completeQuotaRequest(String key, JSONObject result) {
+        pendingQuotas.remove(key);
+        quotaCache.put(key, result);
+        Consumer<JSONObject> target = quotaTargets.remove(key);
+        if (target != null && sheet != null && sheet.isShowing()) target.accept(result);
+    }
+
+    private void renderQuotaWindows(LinearLayout quotaBox, JSONObject quotas) {
+        if (quotas.has("request_error")) {
+            ui.add(quotaBox, ui.text(quotas.optString("request_error"), 12, MUTED), MATCH, WRAP);
+            return;
+        }
+        quotaBox.removeAllViews();
+        JSONArray groups = quotas.optJSONArray("groups");
+        for (int i = 0; groups != null && i < groups.length(); i++) {
+            JSONObject group = groups.optJSONObject(i);
+            if (group == null) continue;
+            JSONArray buckets = group.optJSONArray("buckets");
+            if (buckets == null || buckets.length() == 0) continue;
+            ui.gap(quotaBox, 8);
+            LinearLayout card = ui.boxed(12);
+            card.setBackground(ui.background(SURFACE, 10, BORDER));
+            ui.add(quotaBox, card, MATCH, WRAP);
+            ui.add(card, ui.title(group.optString("name", localized(R.string.quotas)), 13), MATCH, WRAP);
+            for (int j = 0; j < buckets.length(); j++) {
+                JSONObject bucket = buckets.optJSONObject(j);
+                if (bucket == null) continue;
+                ui.gap(card, 8);
+                LinearLayout row = ui.row();
+                String label = bucket.optString("name", localized(R.string.quota));
+                String window = bucket.optString("window");
+                if (!window.isEmpty()) label += " · " + window;
+                ui.flex(row, ui.text(label, 12, TEXT));
+                double percent = bucket.optDouble("remaining_percent", Double.NaN);
+                boolean measured = !bucket.optBoolean("disabled") && Double.isFinite(percent);
+                String value = measured ? String.format(new Locale("pt", "BR"), "%.0f%%", percent)
+                        : bucket.optBoolean("disabled") || bucket.isNull("remaining_amount")
+                        ? localized(R.string.unavailable) : bucket.optString("remaining_amount");
+                ui.gap(row, 8);
+                ui.add(row, ui.title(value, 12), WRAP, WRAP);
+                ui.add(card, row, MATCH, WRAP);
+                if (measured) {
+                    ProgressBar bar = new ProgressBar(ui.activity, null, android.R.attr.progressBarStyleHorizontal);
+                    bar.setMax(1000);
+                    bar.setProgress((int) Math.round(Math.max(0, Math.min(100, percent)) * 10));
+                    bar.setProgressTintList(ColorStateList.valueOf(percent < 20 ? ACCENT : GREEN));
+                    bar.setProgressBackgroundTintList(ColorStateList.valueOf(BORDER));
+                    ui.add(card, bar, MATCH, 9);
                 }
+                String reset = OrbitAssistantAccounts.formatDate(bucket.opt("reset_at"));
+                if (!reset.isEmpty())
+                    ui.add(card, ui.text(localized(R.string.renew_in) + reset, 10, MUTED), MATCH, WRAP);
             }
-            if (quotaBox.getChildCount() == 0) {
-                ui.add(quotaBox, ui.text(localized(R.string.the_account_has_no_quota_windows), 12, MUTED), MATCH, WRAP);
-            }
-        }, qStatus::setText);
-    }
-
-    private JSONObject makeGoogleOpt(String id, String level) {
-        JSONObject o = new JSONObject();
-        try {
-            o.put("id", id);
-            o.put("request_level", level);
-        } catch (JSONException ignored) { }
-        return o;
-    }
-
-    private void renderGoogleThinkingCard(String accId, ArrayList<JSONObject> variants, String name,
-                                          String selectedModel, String selectedLevel) {
-        ui.gap(list, 8);
-        LinearLayout card = ui.boxed(12);
-        card.setBackground(ui.background(SURFACE, 10, BORDER));
-        ui.add(list, card, MATCH, WRAP);
-        ui.add(card, ui.title(name, 14), MATCH, WRAP);
-        for (int start = 0; start < variants.size(); start += 4) {
-            ui.gap(card, 6);
-            LinearLayout row = ui.row();
-            for (int i = start; i < Math.min(start + 4, variants.size()); i++) {
-                JSONObject v = variants.get(i);
-                boolean hasReqLevel = v.has("request_level");
-                String reqLevel = hasReqLevel ? v.optString("request_level") : null;
-                String lvl = hasReqLevel ? reqLevel
-                        : (v.optJSONObject("thinking") != null ? v.optJSONObject("thinking").optString("level") : "");
-                String label = thinkingLabel(lvl);
-                boolean active = selectedModel.equals(v.optString("id"))
-                        && (!hasReqLevel || selectedLevel.equals(reqLevel));
-                if (i > start) ui.gap(row, 4);
-                TextView chip = ui.title(label, 12);
-                chip.setGravity(Gravity.CENTER);
-                chip.setMinHeight(ui.dp(38));
-                ui.padding(chip, 3, 6);
-                chip.setSingleLine();
-                chip.setTextColor(active ? BG : TEXT);
-                ui.clickable(chip, active ? TEXT : ITEM, 8, active ? 0 : BORDER,
-                        () -> selectModel("google", accId, v.optString("id"), reqLevel));
-                ui.flex(row, chip);
-            }
-            ui.add(card, row, MATCH, WRAP);
+        }
+        if (quotaBox.getChildCount() == 0) {
+            ui.add(quotaBox, ui.text(localized(R.string.the_account_has_no_quota_windows), 12, MUTED), MATCH, WRAP);
         }
     }
 
     private void renderExternalModels(JSONObject provider) {
         list.removeAllViews();
         String pid = provider.optString("id");
+        if ("codex".equals(provider.optString("kind"))) {
+            renderQuotaSection(pid, "codex.quotas");
+            ui.gap(list, 16);
+        }
         JSONArray models = provider.optJSONArray("models");
         if (models == null || models.length() == 0) {
             LinearLayout empty = ui.boxed(16);
@@ -605,7 +593,7 @@ final class OrbitModelPicker {
             row.setBackground(ui.ripple(active ? SURFACE : ITEM, 12, active ? ACCENT : BORDER));
             ui.padding(row, 12, 10);
             ui.clickable(row, active ? SURFACE : ITEM, 12, active ? ACCENT : BORDER,
-                    () -> selectModel(pid, null, id, null));
+                    () -> selectExternalModel(pid, m));
 
             LinearLayout info = ui.column();
             LinearLayout titleRow = ui.row();
@@ -634,6 +622,10 @@ final class OrbitModelPicker {
             if (m.optBoolean("reasoning", false)) {
                 if (sub.length() > 0) sub.append(" · ");
                 sub.append(localized(R.string.reasoning));
+            }
+            if (m.optBoolean("vision", false)) {
+                if (sub.length() > 0) sub.append(" · ");
+                sub.append(localized(R.string.vision_model));
             }
             if (m.optBoolean("tool_call", false)) {
                 if (sub.length() > 0) sub.append(" · ");
@@ -668,6 +660,8 @@ final class OrbitModelPicker {
     }
 
     private void refreshExternalModels(JSONObject provider) {
+        if ("codex".equals(provider.optString("kind")))
+            quotaCache.remove("codex.quotas:" + provider.optString("id"));
         showLoading(localized(R.string.updating_templates) + provider.optString("name") + "…");
         JSONObject payload = new JSONObject();
         try { payload.put("provider_id", provider.optString("id")); } catch (JSONException ignored) { }
@@ -692,6 +686,16 @@ final class OrbitModelPicker {
             }
             renderModels();
         }, onToast);
+    }
+
+    private void selectExternalModel(String provider, JSONObject model) {
+        JSONObject selections = catalogData == null ? null : catalogData.optJSONObject("selections");
+        JSONObject current = selections == null ? null : selections.optJSONObject(activeScope);
+        boolean selectedProvider = current != null && provider.equals(current.optString("provider_id"));
+        String selectedModel = selectedProvider ? current.optString("model") : "";
+        String selectedLevel = selectedProvider && !current.isNull("thinking_level") ? current.optString("thinking_level") : "";
+        OrbitReasoningSheet.chooseExternal(ui, requester, provider, model, selectedModel, selectedLevel,
+                (id, level) -> selectModel(provider, null, id, level));
     }
 
     private void selectModel(String providerId, String accountId, String modelId, String thinkingLevel) {
@@ -730,14 +734,6 @@ final class OrbitModelPicker {
     }
 
     private static String thinkingLabel(String level) {
-        switch (level == null ? "" : level) {
-            case "": return localized(R.string.action_default);
-            case "minimal": return localized(R.string.minimum);
-            case "low": return localized(R.string.low);
-            case "medium": return localized(R.string.medium);
-            case "high": return localized(R.string.high);
-            case "xhigh": return "Extra";
-            default: return level;
-        }
+        return OrbitReasoningSheet.label(level, "");
     }
 }

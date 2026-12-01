@@ -1,5 +1,6 @@
 """Local, permission-scoped Termux operations used by the Órbita bridge."""
 
+from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -13,12 +14,14 @@ import fnmatch
 import hashlib
 import http.client
 import ipaddress
+import io
 import json
 import mimetypes
 import os
 import pty
 import re
 import shutil
+import shlex
 import signal
 import socket
 import sqlite3
@@ -38,6 +41,9 @@ from urllib import request as urlrequest
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 
+from project_preview import ProjectPreview, STATIC_TYPES, standalone_preview_mime
+from project_recipes import discover
+
 
 CHAT_HOME = "_chat-home"
 MODES = {"observer", "collaborative", "autonomous"}
@@ -52,6 +58,9 @@ BLOCKED = {".git", ".ssh", ".gnupg", ".codex", ".hermes", ".gemini",
            "credentials.json", "google-services.json", "keystore.properties", "local.properties",
            "signing", "id_rsa", "id_ed25519", "id_ecdsa"}
 SKIP_WALK = {"node_modules", "__pycache__", ".venv", ".gradle", ".cache"}
+CHAT_FOLDER_SKIP = SKIP_WALK | {"build", "dist", "target", "venv", "env", "out", "bin", "obj"}
+FOLDER_SCAN_SLICE = 1.25
+FOLDER_CURSOR_TTL = 120
 TEXT_TYPES = {".txt", ".md", ".markdown", ".java", ".kt", ".py", ".js", ".jsx",
               ".ts", ".tsx", ".html", ".css", ".json", ".jsonl", ".yaml", ".yml", ".xml",
               ".csv", ".log", ".sh", ".toml", ".properties", ".rs", ".c", ".cpp", ".h",
@@ -98,6 +107,8 @@ ACTIONS = {
     "workspace.metrics": "metrics",
     "workspace.audit": "audit",
     "workspace.preview": "preview",
+    "workspace.preview.file": "preview_file",
+    "workspace.recipe.suggest": "suggest_recipe",
     "workspace.run.suggest": "suggest_run",
     "workspace.environments": "list_workspaces",
     "workspace.terminal.start": "start_terminal",
@@ -130,6 +141,7 @@ ACTIONS = {
     "workspace.download.stop": "stop_process",
     "files.list": "list_files",
     "files.read": "read_file",
+    "files.read_image": "read_image",
     "files.attachment": "attachment",
     "files.write": "write_file",
     "files.diff": "diff_file",
@@ -359,6 +371,8 @@ class WorkspaceOps:
         self.db = self.state / "workspace.sqlite"
         self.lock = threading.RLock()
         self.processes = {}
+        self.previews = {}
+        self.folder_searches = {}
         self.capture_threads = set()
         self.closed = threading.Event()
         if roots is None:
@@ -408,6 +422,9 @@ class WorkspaceOps:
                     exit_code INTEGER, started INTEGER NOT NULL, finished INTEGER,
                     port INTEGER, destination TEXT, total INTEGER
                 );
+                CREATE TABLE IF NOT EXISTS interactive_chat_runs(
+                    process_id TEXT PRIMARY KEY
+                );
                 CREATE TABLE IF NOT EXISTS rules(
                     id TEXT PRIMARY KEY, workspace TEXT NOT NULL, source TEXT NOT NULL,
                     extension TEXT NOT NULL, destination TEXT NOT NULL, enabled INTEGER NOT NULL
@@ -448,6 +465,14 @@ class WorkspaceOps:
         with self.lock:
             sessions = list(self.processes.values())
             threads = list(self.capture_threads)
+            previews = list(self.previews.values())
+            self.previews.clear()
+            folder_scans = list(self.folder_searches.values())
+            self.folder_searches.clear()
+        for _, _, _, scan in folder_scans:
+            scan.close()
+        for preview in previews:
+            preview.close()
         for session in sessions:
             self.signal_session(session, signal.SIGCONT)
             self.signal_session(session, signal.SIGTERM)
@@ -505,10 +530,14 @@ class WorkspaceOps:
         base = self.resolve(ws)
         relative = path.relative_to(base).as_posix()
         relative = "" if relative == "." else relative
-        return {"name": path.name, "path": relative, "kind": "directory" if path.is_dir() else "file",
-                "size": metadata.st_size if path.is_file() else None,
+        regular_file = stat.S_ISREG(metadata.st_mode)
+        result = {"name": path.name, "path": relative, "kind": "directory" if stat.S_ISDIR(metadata.st_mode) else "file",
+                "size": metadata.st_size if regular_file else None,
                 "modified": int(metadata.st_mtime), "modifiedAt": age_text(metadata.st_mtime),
                 "favorite": relative in (favorites or ())}
+        if regular_file and (mime := standalone_preview_mime(path)):
+            result["preview_mime"] = mime
+        return result
 
     def event(self, ws, action, fields, actor=None):
         with self.connection() as db:
@@ -572,42 +601,78 @@ class WorkspaceOps:
             raise FileNotFoundError("The selected folder does not exist.")
         return identifier, path, directory
 
-    def chat_folders(self, path, query=""):
-        _, path, directory = self.chat_folder(path)
-        needle = (query or "").strip().casefold()
-        children = []
-        if not needle:
-            for child in directory.iterdir():
-                if (child.name.startswith(".") or blocked_segment(child.name) or "\\" in child.name
-                        or child.is_symlink() or not child.is_dir() or child.is_relative_to(self.state.parent)):
-                    continue
-                children.append({"name": child.name, "path": child.relative_to(self.chat_output).as_posix()})
-            children.sort(key=lambda item: item["name"].casefold())
-            return {"path": path, "folders": children}
-        queue = [(directory, 0)]
-        while queue and len(children) < 60:
-            current, depth = queue.pop(0)
+    def walk_chat_folders(self, directory, recursive):
+        queue = deque([directory])
+        while queue:
+            current = queue.popleft()
             try:
-                entries = sorted(current.iterdir(), key=lambda item: item.name.casefold())
+                if current.resolve(strict=True) != current:
+                    continue
+                with os.scandir(current) as entries:
+                    for item in entries:
+                        name = item.name
+                        try:
+                            child = Path(item.path)
+                            visible = (not name.startswith(".") and name.casefold() not in CHAT_FOLDER_SKIP
+                                       and "\\" not in name and not blocked_segment(name)
+                                       and not child.is_relative_to(self.state.parent)
+                                       and item.is_dir(follow_symlinks=False))
+                        except OSError:
+                            visible = False
+                        if visible:
+                            if recursive:
+                                queue.append(child)
+                            yield {"name": name, "path": child.relative_to(self.chat_output).as_posix()}
+                        else:
+                            yield None
             except OSError:
                 continue
-            for child in entries:
-                if (child.name.startswith(".") or blocked_segment(child.name) or "\\" in child.name
-                        or child.is_symlink() or not child.is_dir() or child.is_relative_to(self.state.parent)):
-                    continue
-                rel = child.relative_to(self.chat_output).as_posix()
-                if needle in child.name.casefold() or needle in rel.casefold():
-                    children.append({"name": child.name, "path": rel})
-                    if len(children) >= 60:
-                        break
-                if depth < 4:
-                    queue.append((child, depth + 1))
+
+    def chat_folders(self, path, query="", cursor=None):
+        _, path, directory = self.chat_folder(path)
+        query = (query or "").strip()
+        needle = clean_search(query.removeprefix("~/").strip("/"))
+        now_scan = time.monotonic()
+        with self.lock:
+            for key, (_, _, used, scan) in list(self.folder_searches.items()):
+                if now_scan - used > FOLDER_CURSOR_TTL:
+                    self.folder_searches.pop(key)
+                    scan.close()
+            if cursor:
+                saved = self.folder_searches.get(cursor)
+                if not saved or saved[:2] != (path, needle):
+                    raise ValueError("The folder search expired. Try again to refresh results.")
+                _, _, _, scan = self.folder_searches.pop(cursor)
+            else:
+                scan = self.walk_chat_folders(directory, bool(needle))
+        children = []
+        page_size = 60 if needle else 150
+        deadline = now_scan + FOLDER_SCAN_SLICE
+        more = False
+        for item in scan:
+            if item is not None and (not needle or needle in clean_search(item["path"])):
+                children.append(item)
+            if len(children) >= page_size or time.monotonic() >= deadline:
+                more = True
+                break
         children.sort(key=lambda item: (
-            0 if item["name"].casefold().startswith(needle) else 1,
-            item["path"].count("/"),
-            item["path"].casefold(),
+            not clean_search(item["name"]).startswith(needle),
+            item["path"].count("/") if needle else 0,
+            clean_search(item["path"]),
         ))
-        return {"path": path, "query": query.strip(), "folders": children}
+        result = {"path": path, "folders": children}
+        if query:
+            result["query"] = query
+        with self.lock:
+            if more and not self.closed.is_set():
+                while len(self.folder_searches) >= 12:
+                    self.folder_searches.pop(next(iter(self.folder_searches)))[3].close()
+                next_cursor = uuid4().hex
+                self.folder_searches[next_cursor] = (path, needle, time.monotonic(), scan)
+                result["next_cursor"] = next_cursor
+            else:
+                scan.close()
+        return result
 
     def create_chat_folder(self, parent_path, name):
         _, parent_path, directory = self.chat_folder(parent_path)
@@ -651,7 +716,7 @@ class WorkspaceOps:
         self.check_resources(ws)
         cwd = self.resolve(ws, path)
         self.check_file_policy(self.permission_paths(ws), cwd, FILE_LEVELS["edit"], include_descendants=True)
-        return self.spawn(ws, [executable, "-c", code], "run", cwd, title=f"Code · {language}")
+        return self.spawn(ws, [executable, "-c", code], "run", cwd, title=f"Code · {language}", accepts_input=True)
 
     def workspace_settings(self, data, *, existing=None):
         if not isinstance(data, dict):
@@ -850,6 +915,50 @@ class WorkspaceOps:
                 result.update(text=excerpt[:150_000], start_line=start, end_line=min(end, len(lines)),
                               total_lines=len(lines), truncated=len(excerpt) > 150_000)
             return result
+
+    def read_image(self, payload):
+        ws = self.workspace(payload)
+        path = self.resolve(ws, payload.get("path", ""), allow_root=False)
+        self.check_file_policy(self.permission_paths(ws), path, FILE_LEVELS["read"], share=True)
+        if not path.is_file():
+            raise ValueError("Choose an image file.")
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError("Choose an image file.")
+            raw = stream.read(12 * READ_LIMIT + 1)
+        if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            mime = "image/png"
+        elif raw.startswith(b"\xff\xd8\xff"):
+            mime = "image/jpeg"
+        elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+            mime = "image/webp"
+        else:
+            raise ValueError("Choose a PNG, JPEG, or WebP image.")
+        if len(raw) > 12 * READ_LIMIT:
+            raise ValueError("Choose an image up to 12 MiB.")
+        if len(raw) > 750_000 or mime == "image/webp":
+            try:
+                from PIL import Image, ImageOps
+            except ImportError:
+                if mime == "image/webp" and len(raw) <= 750_000:
+                    return {"path": payload["path"], "mime": mime, "data": base64.b64encode(raw).decode("ascii")}
+                raise ValueError("Resize the image to 750 KB or install Pillow for the bridge Python.") from None
+            with Image.open(io.BytesIO(raw)) as source:
+                if source.width * source.height > 40_000_000:
+                    raise ValueError("The image resolution is too large.")
+                image = ImageOps.exif_transpose(source).convert("RGB")
+            image.thumbnail((1800, 1800))
+            buffer = io.BytesIO()
+            image.save(buffer, format="JPEG", quality=80, optimize=True)
+            raw, mime = buffer.getvalue(), "image/jpeg"
+            if len(raw) > 750_000:
+                image.thumbnail((1280, 1280))
+                buffer = io.BytesIO()
+                image.save(buffer, format="JPEG", quality=70, optimize=True)
+                raw = buffer.getvalue()
+            if len(raw) > 750_000:
+                raise ValueError("Resize this image before opening it.")
+        return {"path": payload["path"], "mime": mime, "data": base64.b64encode(raw).decode("ascii")}
 
     @staticmethod
     def read_editor_bytes(path):
@@ -1739,6 +1848,7 @@ class WorkspaceOps:
 
     def process_view(self, row):
         data = dict(row)
+        data["accepts_input"] = self.process_accepts_input(data)
         data["state"] = data["status"]
         data["name"] = data["title"]
         data["elapsed"] = (data["finished"] or now()) - data["started"]
@@ -1760,6 +1870,15 @@ class WorkspaceOps:
             if data.get("bytes") is not None:
                 data["bytesPerSecond"] = data["bytes"] / max(1, data["elapsed"])
         return data
+
+    def process_accepts_input(self, process):
+        if process["kind"] in {"terminal", "build"}:
+            return True
+        if process["kind"] != "run":
+            return False
+        with self.connection() as db:
+            return db.execute("SELECT 1 FROM interactive_chat_runs WHERE process_id=?",
+                              (process["id"],)).fetchone() is not None
 
     def process_row(self, identity):
         if not isinstance(identity, str) or not re.fullmatch("[0-9a-f]{32}", identity):
@@ -1862,12 +1981,14 @@ class WorkspaceOps:
                                                 or battery["temperature"] > settings["maxTemperature"]):
             raise PermissionError("The current temperature is above the configured threshold or is unavailable.")
 
-    def spawn(self, ws, args, kind, cwd, *, title=None, port=None, staged=None, destination=None, redact_output=False):
+    def spawn(self, ws, args, kind, cwd, *, title=None, port=None, staged=None, destination=None,
+              redact_output=False, accepts_input=False):
         if not cwd.is_dir():
             raise ValueError("The session needs a workbook.")
         identity = uuid4().hex
         label = title or Path(args[0]).name
         relative = self.entry(ws, cwd)["path"]
+        accepts_input = accepts_input or kind in {"terminal", "build"}
         environment = dict(os.environ)
         environment.update({"TERM": "xterm-256color"})
         environment.pop("GIT_DIR", None)
@@ -1904,6 +2025,8 @@ class WorkspaceOps:
                     db.execute("INSERT INTO processes VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                                (identity, ws["id"], kind, label, relative, "running", None, now(), None,
                                 port, destination.relative_to(self.resolve(ws)).as_posix() if destination else None, None))
+                    if kind == "run" and accepts_input:
+                        db.execute("INSERT INTO interactive_chat_runs VALUES (?)", (identity,))
             except BaseException:
                 try:
                     os.killpg(child.pid, signal.SIGTERM)
@@ -1913,6 +2036,7 @@ class WorkspaceOps:
                 raise
             runtime = {"child": child, "master": master, "staged": staged, "destination": destination,
                        "kind": kind, "workspace": ws, "cwd": cwd, "canceled": False, "actor": ACTOR.get(),
+                       "accepts_input": accepts_input,
                        "redact_output": redact_output or ACTOR.get() == "assistant"}
             self.processes[identity] = runtime
             thread = threading.Thread(target=self.capture, args=(identity, runtime, log), daemon=True,
@@ -2013,7 +2137,19 @@ class WorkspaceOps:
         ws = self.workspace(payload, write=True)
         cwd = self.resolve(ws, payload.get("path", ""))
         name = clean_text(payload.get("name", "Terminal"), "Session name")
-        return self.spawn(ws, [shutil.which("sh") or "/bin/sh", "-i"], "terminal", cwd, title=name)
+        source_id = payload.get("after_code_id")
+        if source_id is None:
+            return self.spawn(ws, [shutil.which("sh") or "/bin/sh", "-i"], "terminal", cwd, title=name)
+        source = self.process_row(source_id)
+        if (source["workspace"] != ws["id"] or source["kind"] != "run" or not self.process_accepts_input(source)
+                or source["status"] in {"running", "paused", "stopping"}):
+            raise ValueError("The code session has not finished or belongs to another workspace.")
+        cwd = self.resolve(ws, source["path"])
+        self.check_file_policy(self.permission_paths(ws), cwd, FILE_LEVELS["edit"], include_descendants=True)
+        entry = self.terminal_entry(payload.get("input"), True)
+        result = self.spawn(ws, [shutil.which("sh") or "/bin/sh", "-i"], "terminal", cwd, title=name)
+        self.write_process_input(result["process"]["id"], entry)
+        return result
 
     def start_run(self, payload):
         confirm(payload)
@@ -2033,48 +2169,29 @@ class WorkspaceOps:
         return self.spawn(ws, args, "run", cwd, title=clean_text(payload.get("name", "Application"), "Name"), port=port)
 
     def recipe(self, cwd, is_test):
-        sh = shutil.which("bash") or shutil.which("sh") or "/bin/sh"
-        if (cwd / "android-native/build-apk.sh").is_file():
-            path = self.check_recipe(cwd, "android-native/tests/run-rhythm-tests.sh" if is_test else "android-native/build-apk.sh")
-            if is_test and (cwd / "android-native/tools/orbita-build.py").is_file():
-                return [sys.executable, str(self.check_recipe(cwd, "android-native/tools/orbita-build.py")), "--test"]
-            return [sh, str(path)]
-        if (cwd / "build-apk.sh").is_file():
-            path = self.check_recipe(cwd, "tests/run-rhythm-tests.sh" if is_test else "build-apk.sh")
-            if is_test and (cwd / "tools/orbita-build.py").is_file():
-                return [sys.executable, str(self.check_recipe(cwd, "tools/orbita-build.py")), "--test"]
-            return [sh, str(path)]
-        if (cwd / "gradlew").is_file():
-            return [sh, str(self.check_recipe(cwd, "gradlew")), "test" if is_test else "assembleDebug"]
-        if (cwd / "package.json").is_file():
-            self.check_recipe(cwd, "package.json")
-            return ["npm", "run", "test" if is_test else "build"]
-        if (cwd / "Cargo.toml").is_file():
-            self.check_recipe(cwd, "Cargo.toml")
-            return ["cargo", "test" if is_test else "build"]
-        if is_test and ((cwd / "tests").is_dir() or (cwd / "pyproject.toml").is_file()):
-            if (cwd / "tests").is_symlink() or (cwd / "pyproject.toml").is_symlink():
-                raise PermissionError("The project uses links outside the authorized scope.")
-            return [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
-        raise ValueError("No build or test recipes were recognized in this folder.")
-
-    def check_recipe(self, cwd, value):
-        file = cwd
-        for part in relative_parts(value):
-            file /= part
-            if file.is_symlink():
-                raise PermissionError("The recipe cannot point to a symbolic link.")
-        if not file.is_file():
-            raise FileNotFoundError("Project revenue is not available.")
-        return file
+        kind = "test" if is_test else "build"
+        recipe = discover(cwd).get(kind)
+        if not recipe:
+            raise ValueError("No build or test command was found in this folder.")
+        if not recipe["available"]:
+            raise ValueError(f"Install {recipe['argv'][0]} in Termux or choose an available command.")
+        return recipe["argv"]
 
     def start_recipe(self, payload, is_test):
         confirm(payload)
         ws = self.workspace(payload, write=True)
         self.check_resources(ws)
         cwd = self.resolve(ws, payload.get("path", ""))
-        return self.spawn(ws, self.recipe(cwd, is_test), "test" if is_test else "build", cwd,
-                          title="Testes" if is_test else "Build")
+        self.check_file_policy(self.permission_paths(ws), cwd, FILE_LEVELS["edit"], include_descendants=True)
+        command = payload.get("command")
+        if command and ACTOR.get() == "user":
+            args = [shutil.which("sh") or "/bin/sh", "-c", clean_text(command, "Comando", 1800)]
+        else:
+            args = self.recipe(cwd, is_test)
+        if is_test and "expected_argv" in payload and args != payload["expected_argv"]:
+            raise ValueError("The test recipe changed after review. Request a new approval for the current command.")
+        return self.spawn(ws, args, "test" if is_test else "build", cwd,
+                          title="Tests" if is_test else "Build")
 
     def start_build(self, payload):
         return self.start_recipe(payload, False)
@@ -2117,19 +2234,24 @@ class WorkspaceOps:
         return identity, session
 
     def input_process(self, payload):
-        content = payload.get("input", payload.get("text"))
-        if not isinstance(content, str) or not content or len(content.encode("utf-8")) > 8192:
+        content = self.terminal_entry(payload.get("input", payload.get("text")), payload.get("enter") is True)
+        return self.write_process_input(payload.get("id"), content)
+
+    @staticmethod
+    def terminal_entry(content, enter):
+        if not isinstance(content, str) or (not content and not enter) or len(content.encode("utf-8")) > 8192:
             raise ValueError("Terminal entry is empty or too long.")
-        if payload.get("enter", False) is True:
-            content += "\n"
+        return (content + ("\n" if enter else "")).encode("utf-8")
+
+    def write_process_input(self, process_id, content):
         with self.lock:
-            identity, session = self.active(payload)
-            if session["kind"] not in {"terminal", "build"}:
+            identity, session = self.active({"id": process_id})
+            if not session["accepts_input"]:
                 raise PermissionError("Only interactive sessions receive entry.")
             self.workspace({"workspace": session["workspace"]["id"]}, write=True)
             if session["master"] is None:
                 raise ValueError("The terminal has been closed.")
-            os.write(session["master"], content.encode("utf-8"))
+            os.write(session["master"], content)
         return {"id": identity}
 
     def resize_process(self, payload):
@@ -2246,16 +2368,62 @@ class WorkspaceOps:
             raise ValueError("The local port must be between 1024 and 65535.")
         return int(value)
 
-    def suggest_run(self, payload):
+    def suggest_recipe(self, payload):
         ws = self.workspace(payload)
         cwd = self.resolve(ws, payload.get("path", ""))
-        package = cwd / "package.json"
-        index = cwd / "index.html"
-        if package.is_file() and not package.is_symlink():
-            return {"command": "npm run dev"}
-        if index.is_file() and not index.is_symlink():
-            return {"command": "python3 -m http.server 8000", "port": 8000}
-        return {}
+        if not cwd.is_dir():
+            raise ValueError("Choose the project folder.")
+        recipes = {}
+        for kind, recipe in discover(cwd).items():
+            args = recipe["argv"]
+            recipes[kind] = {**recipe, "command": shlex.join(args)}
+        return {"recipes": recipes, "path": self.entry(ws, cwd)["path"]}
+
+    def suggest_run(self, payload):
+        recipe = self.suggest_recipe(payload)["recipes"].get("run")
+        return recipe or {}
+
+    def preview_file(self, payload):
+        ws = self.workspace(payload)
+        folder = "/".join(relative_parts(payload.get("root", "")))
+        root = self.resolve(ws, folder)
+        if not root.is_dir():
+            raise ValueError("Choose the project folder.")
+        path = self.resolve(ws, payload.get("path", ""), allow_root=False)
+        mime = standalone_preview_mime(path)
+        if not path.is_relative_to(root) or not path.is_file() or not mime:
+            raise ValueError("Choose a previewable file in the project folder.")
+
+        def resolve_asset(relative):
+            current = self.workspace({"workspace": ws["id"]})
+            current_root = self.resolve(current, folder)
+            if current_root != root:
+                raise PermissionError("The preview folder changed.")
+            asset = self.resolve(current, "/".join(relative_parts(folder) + relative_parts(relative)))
+            if asset.is_dir():
+                asset = self.resolve(current, asset.relative_to(self.resolve(current)).as_posix() + "/index.html")
+            if not asset.is_file() or not self.visible(asset) or asset.suffix.lower() not in STATIC_TYPES:
+                raise FileNotFoundError
+            self.check_file_policy(self.permission_paths(current), asset, FILE_LEVELS["read"])
+            return asset
+
+        relative = path.relative_to(root).as_posix()
+        resolve_asset(relative)
+        key = ws["id"], folder
+        with self.lock:
+            if self.closed.is_set():
+                raise ValueError("The bridge has stopped.")
+            stale = [ident for ident, item in self.previews.items()
+                     if time.monotonic() - item.last_used > 900]
+            for ident in stale:
+                self.previews.pop(ident).close()
+            if key not in self.previews:
+                if len(self.previews) >= 8:
+                    oldest = min(self.previews, key=lambda ident: self.previews[ident].last_used)
+                    self.previews.pop(oldest).close()
+                self.previews[key] = ProjectPreview(resolve_asset)
+            url = self.previews[key].url(relative)
+        return {"url": url, "path": relative, "mime": mime}
 
     def preview(self, payload):
         self.workspace(payload)
@@ -2267,7 +2435,15 @@ class WorkspaceOps:
         if (not isinstance(path, str) or len(path) > 8192 or path.startswith("//")
                 or "\\" in path or not path.startswith("/") or any(ord(c) < 32 for c in path)):
             raise ValueError("The preview path must be local.")
-        return {"url": f"http://127.0.0.1:{port}{path}", "reachable": loopback_ready(port, timeout=1)}
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1.5)
+        try:
+            connection.request("HEAD", path)
+            status = connection.getresponse().status
+        except (OSError, http.client.HTTPException, UnicodeEncodeError):
+            status = None
+        finally:
+            connection.close()
+        return {"url": f"http://127.0.0.1:{port}{path}", "reachable": status is not None, "status": status}
 
     def git(self, cwd, args, timeout=20, accepted=(0,)):
         binary = shutil.which("git")
@@ -2534,7 +2710,7 @@ class WorkspaceOps:
 
     def authorize_task(self, action, payload, workspace_id, project_path=""):
         """Rebase a pre-authorized assistant operation into its project directory."""
-        allow_read = {"files.list", "files.read", "files.search"}
+        allow_read = {"files.list", "files.read", "files.read_image", "files.search"}
         allow_write = {"files.mkdir", "files.write", "files.move", "files.delete", "workspace.build.start", "workspace.test.start"}
         if action not in allow_read | allow_write or not isinstance(payload, dict) or not workspace_id:
             raise PermissionError("The action is not available for Órbita tasks.")
@@ -2548,18 +2724,19 @@ class WorkspaceOps:
         allowed_fields = {
             "files.list": {"path", "limit", "filter", "glob"},
             "files.read": {"path", "start_line", "end_line"},
+            "files.read_image": {"path"},
             "files.search": {"path", "query", "content", "limit", "exact", "regex", "case_insensitive", "glob", "output_mode", "context_lines", "multiline"},
             "files.mkdir": {"path", "parents"},
             "files.write": {"path", "text", "expected_version"},
             "files.move": {"path", "destination"},
             "files.delete": {"path"},
             "workspace.build.start": {"path"},
-            "workspace.test.start": {"path"},
+            "workspace.test.start": {"path", "expected_argv"},
         }
         operation.update({key: value for key, value in payload.items() if key in allowed_fields[action]})
         for field in (("path", "destination") if action == "files.move" else ("path",)):
             user_path = relative_parts(operation.get(field, ""))
-            if operation.get("filter") in {"favorites"} or (action in {"files.read", "files.mkdir", "files.write", "files.move", "files.delete"} and not user_path):
+            if operation.get("filter") in {"favorites"} or (action in {"files.read", "files.read_image", "files.mkdir", "files.write", "files.move", "files.delete"} and not user_path):
                 raise ValueError("Specify a project file or folder.")
             scoped = "/".join(user_path if base and user_path[:len(base)] == base else base + user_path)
             resolved = self.resolve(ws, scoped, must_exist=False)

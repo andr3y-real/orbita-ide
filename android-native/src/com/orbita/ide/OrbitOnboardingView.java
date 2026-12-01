@@ -38,7 +38,7 @@ import static com.orbita.ide.OrbitOnboardingMotion.MINT;
 
 final class OrbitOnboardingView extends FrameLayout {
     private static final String INSTALL_SCRIPT_URL =
-            "https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.13/install.sh";
+            "https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.14/install.sh";
     private static final String INSTALL_COMMAND = "curl -fsSL " + INSTALL_SCRIPT_URL + " | bash -s -- --allow-app";
     private static final int WHITE = 0xfffafafa;
     private static final int MUTED = 0xffadadad;
@@ -58,6 +58,7 @@ final class OrbitOnboardingView extends FrameLayout {
     private final OrbitAssistantBridge bridge;
     private final OrbitAssistantViewVisual ui;
     private final OrbitGoogleLogin login;
+    private final OrbitCodexLogin codexLogin;
     private final OrbitOnboardingMotion.Horizon horizon;
     private final LinearLayout strip;
     private final FrameLayout stage;
@@ -86,6 +87,7 @@ final class OrbitOnboardingView extends FrameLayout {
         bridge = OrbitAssistantBridge.get(activity);
         ui = new OrbitAssistantViewVisual(activity);
         login = new OrbitGoogleLogin(activity, this::request, bridge::port);
+        codexLogin = new OrbitCodexLogin(ui, this::request);
         setBackgroundColor(BLACK);
 
         horizon = new OrbitOnboardingMotion.Horizon(activity);
@@ -136,6 +138,7 @@ final class OrbitOnboardingView extends FrameLayout {
 
     void stop() {
         login.cancel();
+        codexLogin.cancel();
         ++catalogRequest;
     }
 
@@ -408,6 +411,8 @@ final class OrbitOnboardingView extends FrameLayout {
         renderCatalog(false);
         LinearLayout footer = footer(content);
         action(footer, localized(R.string.configure_providers), null, "arrow_right", true, () -> editProvider(null));
+        action(footer, localized(R.string.codex_sign_in), "ai", null, false,
+                () -> codexLogin.start(this::codexConnected));
         action(footer, localized(R.string.set_up_account_antigravity), "wand", null, false,
                 () -> changeStep(Step.ANTIGRAVITY, true));
         action(footer, localized(R.string.go_straight_to_the_ide), null, null, false, activity::finishOnboarding);
@@ -514,7 +519,11 @@ final class OrbitOnboardingView extends FrameLayout {
                     : localized(R.string.saved_models_not_yet_loaded);
             LinearLayout row = info(group, "layers", provider.optString("name", localized(R.string.provider)), detail,
                     ui.icon("chevron", 15, MUTED));
-            ui.clickable(row, Color.TRANSPARENT, 10, 0, () -> editProvider(provider));
+            if ("codex".equals(provider.optString("kind"))) {
+                ui.clickable(row, Color.TRANSPARENT, 10, 0, this::chooseModels);
+            } else {
+                ui.clickable(row, Color.TRANSPARENT, 10, 0, () -> editProvider(provider));
+            }
         }
         if (hasProviders && !ready) {
             action(group, localized(R.string.continue_with_these_providers), null, "arrow_right", false, this::goReady);
@@ -525,6 +534,13 @@ final class OrbitOnboardingView extends FrameLayout {
         OrbitProviderEditor.showInOnboarding(ui, this::request, existing, saved -> {
             if (isAttachedToWindow() && state == OrbitOnboarding.State.PAIRED) goReady();
         }, id -> refreshCatalog(), activity::toast);
+    }
+
+    private void codexConnected(String id) {
+        request("providers.fetch_models", OrbitAssistantBridge.object("provider_id", id), value -> goReady(), error -> {
+            activity.toast(error);
+            goReady();
+        });
     }
 
     private void chooseModels() {

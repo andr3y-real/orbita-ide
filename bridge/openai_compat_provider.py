@@ -5,10 +5,11 @@ import json
 import ssl
 import uuid
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import OpenerDirector, HTTPSHandler, HTTPHandler, Request
 
 from provider_errors import ProviderError, ProviderQuotaError
+from reasoning_options import reasoning_metadata
 from token_usage import extract_context_length, normalize_openai_usage
 
 
@@ -103,6 +104,17 @@ def parse_models_payload(payload):
             "name": name.strip()[:160],
             "is_free": bool(is_free),
         }
+        entry.update(reasoning_metadata(item))
+        architecture = item.get("architecture") or {}
+        modalities = item.get("input_modalities") or (architecture.get("input_modalities")
+                                                       if isinstance(architecture, dict) else None)
+        for key in ("vision", "supports_vision", "supports_images"):
+            if isinstance(item.get(key), bool):
+                entry["vision"] = item[key]
+                break
+        if isinstance(modalities, list) and modalities:
+            entry.setdefault("vision", any(str(modality).lower() in {"image", "image_url", "input_image"}
+                                           for modality in modalities))
         ctx = extract_context_length(item)
         if ctx > 0:
             entry["context_length"] = ctx
@@ -132,6 +144,28 @@ def fetch_models(base_url, api_key, extra_headers=None, *, timeout=20):
     except ValueError as exc:
         raise ProviderError("Provider returned invalid JSON in /models.") from exc
     return parse_models_payload(payload)
+
+
+def fetch_model_reasoning(config, model):
+    base = normalize_base_url(config["base_url"])
+    headers = _build_headers(config.get("api_key"), config.get("headers"))
+    try:
+        with OPENAI_HTTP.open(Request(f"{base}/models/{quote(model, safe='')}", headers=headers), timeout=15) as response:
+            payload = json.loads(response.read(500_000))
+    except HTTPError as error:
+        error.close()
+        if error.code in (404, 405):
+            return {}
+        raise ProviderError(f"Could not retrieve model capabilities (HTTP {error.code}).") from error
+    except (OSError, ValueError) as error:
+        raise ProviderError("Could not retrieve model capabilities.") from error
+    if not isinstance(payload, dict):
+        return {}
+    details = next((item for item in (payload.get("data"), payload.get("model"))
+                    if isinstance(item, dict)), payload)
+    if details.get("id") not in (None, model):
+        return {}
+    return reasoning_metadata(details)
 
 
 def openai_messages(history, instructions):
@@ -299,6 +333,9 @@ class OpenAICompatProvider:
 
     def turn_selected(self, selected, history, tools, instructions, emit, cancelled, *, io_timeout=90, on_usage=None, **_ignored):
         provider_id = selected.get("provider_id")
+        if hasattr(self.registry, "is_codex") and self.registry.is_codex(provider_id):
+            return self.registry.codex_provider.turn_selected(
+                selected, history, tools, instructions, emit, cancelled, io_timeout=io_timeout, on_usage=on_usage)
         model_id = selected.get("model")
         if not provider_id or not model_id:
             raise ProviderError("Select a provider and model before chatting.")
@@ -313,6 +350,16 @@ class OpenAICompatProvider:
             "stream": True,
             "stream_options": {"include_usage": True},
         }
+        level = selected.get("thinking_level")
+        if level:
+            model = next((entry for entry in cfg.get("models_cache") or [] if entry.get("id") == model_id), {})
+            if level not in model.get("thinking_levels", []):
+                raise ProviderError("This reasoning level is unavailable for the selected model.")
+            if model.get("reasoning_parameter") == "reasoning":
+                body["reasoning"] = {"effort": level}
+            else:
+                body["reasoning_effort"] = level
+
         formatted_tools = openai_tools(tools)
         if formatted_tools:
             body["tools"] = formatted_tools

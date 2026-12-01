@@ -23,6 +23,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 
 public class MainActivity extends Activity {
+    @Override protected void attachBaseContext(android.content.Context base) {
+        android.content.res.Configuration config = new android.content.res.Configuration(base.getResources().getConfiguration());
+        config.setLocales(new android.os.LocaleList(java.util.Locale.ENGLISH));
+        super.attachBaseContext(base.createConfigurationContext(config));
+    }
+
     private static final class PanelEntry {
         final String scene;
         final View view;

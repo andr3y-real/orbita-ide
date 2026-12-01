@@ -382,6 +382,11 @@ final class OrbitAssistantBridge {
         switch (action) {
             case "voice": timeout = 125_000; break;
             case "status": timeout = 3500; break;
+            case "chat.folders": timeout = 30_000; break;
+            case "codex.quotas":
+            case "codex.login.start":
+            case "google.reasoning":
+            case "providers.reasoning":
             case "google.models":
             case "google.quotas":
             case "providers.fetch_models":

@@ -41,7 +41,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 
 REPOSITORY_URL = "https://github.com/andr3y-real/orbita-ide.git"
-RELEASE_TAG = "v1.0.13"
+RELEASE_TAG = "v1.0.14"
 
 
 class Terminal:

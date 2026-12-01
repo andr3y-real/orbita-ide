@@ -5,7 +5,7 @@
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-111019?style=flat-square)
 ![Native Java UI](https://img.shields.io/badge/UI-Native%20Java-111019?style=flat-square)
 ![Python 3 bridge](https://img.shields.io/badge/Bridge-Python%203%20%2F%20Termux-111019?style=flat-square)
-![Version 1.0.13](https://img.shields.io/badge/Version-1.0.13-111019?style=flat-square)
+![Version 1.0.14](https://img.shields.io/badge/Version-1.0.14-111019?style=flat-square)
 ![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-111019?style=flat-square)
 
 <p align="center">
@@ -31,21 +31,21 @@
   </table>
 </div>
 
-**The v1.0.13 APK defaults to English.** The Android interface switches to Portuguese automatically when your device language is Portuguese. The Termux installer uses English.
+**The v1.0.14 APK uses English for the Android interface.** The matching bridge runs separately in Termux.
 
 ## Quick start
 
 > [!IMPORTANT]
 > **Update the Termux bridge every time you update the Android app.** The APK and bridge should come from the same release. [Follow the upgrade steps](#updating-from-an-older-version) for each new version.
 
-1. Install [Orbita-IDE-1.0.13.apk](https://github.com/andr3y-real/orbita-ide/releases/download/v1.0.13/Orbita-IDE-1.0.13.apk) on Android 8.0 or newer.
+1. Install [Orbita-IDE-1.0.14.apk](https://github.com/andr3y-real/orbita-ide/releases/download/v1.0.14/Orbita-IDE-1.0.14.apk) on Android 8.0 or newer.
 2. Install [Termux](https://termux.dev/). Open Órbita, advance to the **Termux** step, tap **Copy command**, and paste it into Termux. You can also run it directly.
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.13/install.sh | bash -s -- --allow-app
+   curl -fsSL https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.14/install.sh | bash -s -- --allow-app
    ```
 
-3. Under **Providers**, import a provider from `models.dev`, enter an OpenAI-compatible base URL, or connect an Antigravity account. You can skip provider setup and open the IDE. Chat and Dev can use separate models.
+3. Under **Providers**, import a provider from `models.dev`, enter an OpenAI-compatible base URL, or connect an Antigravity or Codex account. You can skip provider setup and open the IDE. Chat and Dev can use separate models.
 
 The installer downloads the matching bridge source, installs Python and Git if needed, and opens Órbita when the bridge is ready. If Android does not open the app, choose **Manual pairing** and paste the link or JSON printed in Termux.
 
@@ -78,13 +78,15 @@ You can also run `bridge/orbita_server.py` directly.
 | `--root` | Órbita checkout | Allow a workspace root. Repeat the option to add more roots. |
 | `--export-pairing` | | Export the pairing JSON and exit. |
 
+## What's new in v1.0.14
+
+- Sign in to Codex with a device code from setup or Settings. The model picker shows available models, quota windows, and reset times. Reasoning levels are chosen in a separate dialog and follow what the selected model supports.
+- Open a file in Dev to edit it with line numbers, syntax highlighting, find and replace, and undo and redo. Select a few lines and tap **Ask AI** to send just that part to the agent.
+- Preview the HTML file you picked, as well as PDFs, images, audio, and video in supported formats. Switch between mobile and desktop views or send the agent a screenshot. The file tree now also lets you rename, move, and trash files, with an option to undo trashing.
+- Find an old conversation by searching its title or messages. In Dev, you can narrow the list to the current folder, or open **Archived** to restore a conversation.
+- Review and edit the command Órbita suggests before running or building a project. If the command exits, you can open a new shell from the same terminal panel.
+
 ## Features
-
-### What’s new in v1.0.13
-
-- Fixed a callback collision that discarded gallery selections.
-- **Attach file** opens the Android document picker in Chat and Dev. It sends UTF-8 text files, including Python scripts, as chat context.
-- **Import from phone** copies ZIP archives and other file formats into the selected Dev workspace folder. It preserves the original bytes and refuses to overwrite an existing file.
 
 ### Agent tools
 
@@ -157,23 +159,7 @@ Set the signing environment variables or put them in `~/.config/orbita-ide-build
 bash android-native/build-apk.sh
 ```
 
-The build aligns and signs the APK, then checks it with `apksigner verify` and `aapt2 dump badging`. The output is `android-native/build/Orbita-IDE-1.0.13.apk`.
-
-## Tests
-
-```bash
-python3 -m unittest discover -s bridge/tests -v
-javac -d /tmp/orbita-md-test \
-  android-native/src/com/orbita/ide/OrbitActivityRequests.java \
-  android-native/src/com/orbita/ide/OrbitChatMarkdown.java \
-  android-native/src/com/orbita/ide/OrbitUnifiedDiff.java \
-  android-native/tests/ActivityRequestsTest.java \
-  android-native/tests/ChatMarkdownTest.java \
-  android-native/tests/UnifiedDiffTest.java
-java -cp /tmp/orbita-md-test com.orbita.ide.ActivityRequestsTest
-java -cp /tmp/orbita-md-test com.orbita.ide.ChatMarkdownTest
-java -cp /tmp/orbita-md-test com.orbita.ide.UnifiedDiffTest
-```
+The build aligns and signs the APK, then checks it with `apksigner verify` and `aapt2 dump badging`. The output is `android-native/build/Orbita-IDE-1.0.14.apk`.
 
 ## Local agent tools
 

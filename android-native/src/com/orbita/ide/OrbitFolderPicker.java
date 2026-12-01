@@ -44,6 +44,7 @@ final class OrbitFolderPicker {
     private ScrollView scroll;
     private EditText searchInput;
     private View clearSearch;
+    private View moreFolders;
     private LinearLayout breadcrumbBar;
     private HorizontalScrollView breadcrumbScroll;
     private LinearLayout actionBar;
@@ -51,6 +52,7 @@ final class OrbitFolderPicker {
     private String currentPath = "";
     private String currentQuery = "";
     private int requestSeq = 0;
+    private int loadedFolders;
     private Runnable pendingSearch;
 
     private OrbitFolderPicker(OrbitAssistantViewVisual ui, Requester requester, List<String> recentPaths,
@@ -78,8 +80,12 @@ final class OrbitFolderPicker {
         ui.gap(searchBox, 8);
 
         searchInput = ui.field(localized(R.string.search_folder), "", false);
+        searchInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(200)});
         searchInput.setBackgroundColor(Color.TRANSPARENT);
         searchInput.setPadding(0, ui.dp(8), 0, ui.dp(8));
+        searchInput.setOnFocusChangeListener((view, focused) ->
+                searchBox.setBackground(ui.background(ITEM, 12, focused ? 0xff606060 : BORDER)));
+        searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         ui.flex(searchBox, searchInput);
 
         clearSearch = ui.iconButton("close", localized(R.string.clear_search), 15, () -> {
@@ -119,6 +125,16 @@ final class OrbitFolderPicker {
                 .setView(root)
                 .setPositiveButton(localized(R.string.close), null)
                 .show();
+        sheet.setOnDismissListener(dialog -> handler.removeCallbacksAndMessages(null));
+        searchInput.setOnEditorActionListener((field, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            if (pendingSearch != null) handler.removeCallbacks(pendingSearch);
+            android.view.inputmethod.InputMethodManager keyboard = ui.activity.getSystemService(
+                    android.view.inputmethod.InputMethodManager.class);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+            load(currentPath, currentQuery);
+            return true;
+        });
 
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
@@ -128,6 +144,7 @@ final class OrbitFolderPicker {
                 toggleClearButton(!next.isEmpty());
                 if (next.equals(currentQuery)) return;
                 currentQuery = next;
+                requestSeq++;
                 if (pendingSearch != null) handler.removeCallbacks(pendingSearch);
                 pendingSearch = () -> {
                     renderHeader();
@@ -256,22 +273,37 @@ final class OrbitFolderPicker {
     }
 
     private void load(String path, String query) {
+        load(path, query, "");
+    }
+
+    private void load(String path, String query, String cursor) {
         if (sheet == null || !sheet.isShowing()) return;
         final int seq = ++requestSeq;
-        showLoading(query.isEmpty() ? localized(R.string.ui_opening) + path + "…" : localized(R.string.ui_searching_2) + query + "\"…");
+        boolean append = !cursor.isEmpty();
+        if (!append) {
+            moreFolders = null;
+            loadedFolders = 0;
+            showLoading(query.isEmpty() ? localized(R.string.loading) : localized(R.string.searching_folders));
+        } else if (moreFolders != null) {
+            moreFolders.setEnabled(false);
+            if (moreFolders instanceof TextView) ((TextView) moreFolders).setText(localized(R.string.searching_folders));
+        }
 
         JSONObject payload = new JSONObject();
         try {
             payload.put("path", path);
             if (!query.isEmpty()) payload.put("query", query);
+            if (append) payload.put("cursor", cursor);
         } catch (JSONException ignored) { }
 
         requester.request("chat.folders", payload, result -> {
             if (sheet == null || !sheet.isShowing() || seq != requestSeq) return;
-            list.removeAllViews();
+            if (!append) list.removeAllViews();
+            else if (moreFolders != null) list.removeView(moreFolders);
+            moreFolders = null;
             int animIndex = 0;
 
-            if (path.isEmpty() && query.isEmpty() && !recentPaths.isEmpty()) {
+            if (!append && path.isEmpty() && query.isEmpty() && !recentPaths.isEmpty()) {
                 TextView recHeader = ui.text(localized(R.string.ui_recent), 11, MUTED);
                 ui.padding(recHeader, 2, 4);
                 ui.add(list, recHeader, MATCH, WRAP);
@@ -295,6 +327,7 @@ final class OrbitFolderPicker {
 
             JSONArray folders = result.optJSONArray("folders");
             int count = folders == null ? 0 : folders.length();
+            loadedFolders += count;
             for (int i = 0; i < count; i++) {
                 JSONObject child = folders.optJSONObject(i);
                 if (child == null) continue;
@@ -310,7 +343,11 @@ final class OrbitFolderPicker {
                 ui.popIn(row, Math.min(animIndex++ * 22, 180));
             }
 
-            if (count == 0) {
+            String next = result.optString("next_cursor");
+            if (!next.isEmpty()) {
+                moreFolders = ui.button(localized(R.string.folder_search_more), () -> load(path, query, next));
+                ui.add(list, moreFolders, MATCH, 41);
+            } else if (loadedFolders == 0) {
                 LinearLayout empty = ui.boxed(16);
                 empty.setGravity(Gravity.CENTER_HORIZONTAL);
                 ui.add(empty, ui.icon(query.isEmpty() ? "folder" : "search", 24, MUTED), 32, 32);
@@ -329,12 +366,16 @@ final class OrbitFolderPicker {
                 ui.add(list, empty, MATCH, WRAP);
                 ui.popIn(empty, 0);
             }
-            scroll.scrollTo(0, 0);
+            if (!append) scroll.scrollTo(0, 0);
         }, error -> {
             if (sheet == null || !sheet.isShowing() || seq != requestSeq) return;
-            list.removeAllViews();
+            if (!append) list.removeAllViews();
+            else if (moreFolders != null) list.removeView(moreFolders);
+            moreFolders = null;
             LinearLayout errBox = ui.boxed(14);
             ui.add(errBox, ui.text(error, 13, MUTED), MATCH, WRAP);
+            ui.gap(errBox, 10);
+            ui.add(errBox, ui.button(localized(R.string.try_again), () -> load(path, query)), MATCH, WRAP);
             if (!path.isEmpty()) {
                 ui.gap(errBox, 10);
                 ui.add(errBox, ui.button(localized(R.string.open_personal_folder), () -> navigateTo("")), MATCH, WRAP);

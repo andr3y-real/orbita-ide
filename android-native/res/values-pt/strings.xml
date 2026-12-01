@@ -1,5 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="searching_folders">Buscando pastas…</string>
+    <string name="folder_search_more">Mostrar mais pastas</string>
+    <string name="search_conversations">Buscar conversas</string>
+    <string name="history_all_folders">Todas as pastas</string>
+    <string name="history_this_folder">Esta pasta</string>
+    <string name="history_archived">Arquivadas</string>
+    <string name="history_active">Histórico</string>
+    <string name="history_no_matches">Nenhuma conversa corresponde à busca.</string>
+    <string name="history_no_archived">Nenhuma conversa arquivada.</string>
+    <string name="history_yesterday">Ontem</string>
+    <string name="history_recent">Últimos 7 dias</string>
+    <string name="history_older">Mais antigas</string>
+    <string name="history_rename_conversation">Renomear conversa</string>
+    <string name="history_title">Título da conversa</string>
+    <string name="history_archive_conversation">Arquivar conversa?</string>
+    <string name="history_archive_description">Ela pode ser encontrada e restaurada em Arquivadas.</string>
+    <string name="history_restore_conversation">Restaurar conversa?</string>
+    <string name="history_restore_description">Ela voltará ao seu histórico de conversas.</string>
     <string name="app_name">Órbita IDE</string>
     <string name="about_the_file">"Sobre o arquivo "</string>
     <string name="account">"Conta "</string>
@@ -1084,4 +1102,15 @@
     <string name="your_ongoing_and_recent_projects">Seus projetos em andamento e recentes.</string>
     <string name="your_orbita_is_now_configured_now_just">Sua Órbita está configurada. Agora é só abrir a IDE e começar.</string>
     <string name="zip_destination">Destino do ZIP</string>
+    <string name="codex_sign_in">Entrar com Codex</string>
+    <string name="codex_accounts">Contas e cotas do Codex</string>
+    <string name="codex_requesting">Solicitando um código de uso único…</string>
+    <string name="codex_authorize">Copie o código e digite na página da OpenAI. Volte aqui depois de autorizar.</string>
+    <string name="codex_copy_code">Copiar código</string>
+    <string name="codex_browser">Abrir OpenAI</string>
+    <string name="codex_expired">O código expirou. Gere outro para continuar.</string>
+    <string name="codex_connected">Codex conectado</string>
+    <string name="codex_disconnect">Desconectar</string>
+    <string name="live_catalog_empty">Esta conta não retornou modelos selecionáveis.</string>
+    <string name="vision_model">Visão</string>
 </resources>

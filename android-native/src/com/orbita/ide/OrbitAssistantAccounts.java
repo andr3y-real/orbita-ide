@@ -17,8 +17,6 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.function.Consumer;
 
@@ -32,6 +30,7 @@ final class OrbitAssistantAccounts {
     private final OrbitAssistantController controller;
     private final OrbitAssistantViewVisual ui;
     private final OrbitGoogleLogin googleLogin;
+    private final OrbitCodexLogin codexLogin;
     private LinearLayout body;
     private TextView notice;
     private int generation;
@@ -43,6 +42,7 @@ final class OrbitAssistantAccounts {
         this.controller = controller;
         this.ui = screens.ui;
         googleLogin = new OrbitGoogleLogin(activity, screens::request, bridge::port);
+        codexLogin = new OrbitCodexLogin(ui, screens::request);
     }
 
     FrameLayout open() {
@@ -63,6 +63,7 @@ final class OrbitAssistantAccounts {
     void destroy() {
         generation++;
         googleLogin.cancel();
+        codexLogin.cancel();
     }
 
     private JSONObject data(Object... entries) { return OrbitAssistantView.json(entries); }
@@ -104,12 +105,75 @@ final class OrbitAssistantAccounts {
         }
         action(login, localized(R.string.update_accounts), this::refresh);
         action(login, localized(R.string.automatic_switching_and_priorities), this::failover);
+        action(login, localized(R.string.codex_accounts), this::showCodex);
 
         String selected = result.isNull("active_account") ? "" : result.optString("active_account");
         for (int index = 0; accounts != null && index < accounts.length(); index++) {
             JSONObject account = accounts.optJSONObject(index);
             if (account != null) accountCard(account, selected);
         }
+    }
+
+    void showCodex() {
+        LinearLayout content = ui.column();
+        OrbitAssistantSheet sheet = new OrbitAssistantSheet.Builder(ui).setTitle("Codex")
+                .setView(content).setPositiveButton(localized(R.string.close), null).show();
+        renderCodex(sheet, content);
+    }
+
+    private void renderCodex(OrbitAssistantSheet sheet, LinearLayout content) {
+        content.removeAllViews();
+        TextView status = ui.text(localized(R.string.loading_accounts), 13, MUTED);
+        ui.add(content, status, MATCH, WRAP);
+        screens.request("codex.status", data(), result -> {
+            if (!sheet.isShowing()) return;
+            JSONArray accounts = result.optJSONArray("accounts");
+            content.removeAllViews();
+            for (int i = 0; accounts != null && i < accounts.length(); i++) {
+                JSONObject account = accounts.optJSONObject(i);
+                if (account == null) continue;
+                String id = account.optString("id");
+                LinearLayout card = ui.boxed(14);
+                ui.add(card, ui.title("Codex", 15), MATCH, WRAP);
+                String plan = account.optString("plan");
+                if (!plan.isEmpty()) ui.add(card, ui.text(plan, 12, MUTED), MATCH, WRAP);
+                action(card, localized(R.string.quotas), () -> showCodexQuotas(id));
+                action(card, localized(R.string.update_templates), () -> {
+                    status.setText(localized(R.string.loading_providers));
+                    if (status.getParent() == null) ui.add(content, status, MATCH, WRAP);
+                    screens.request("providers.fetch_models", data("provider_id", id),
+                            value -> renderCodex(sheet, content), status::setText);
+                });
+                action(card, localized(R.string.codex_disconnect), () -> ui.confirm(
+                        localized(R.string.codex_disconnect), "Codex", localized(R.string.codex_disconnect),
+                        () -> screens.request("codex.disconnect", data("account_id", id),
+                                value -> renderCodex(sheet, content), activity::toast)));
+                ui.add(content, card, MATCH, WRAP);
+                ui.gap(content, 8);
+            }
+            action(content, localized(R.string.codex_sign_in), () -> codexLogin.start(id -> {
+                renderCodex(sheet, content);
+                screens.request("providers.fetch_models", data("provider_id", id),
+                        value -> renderCodex(sheet, content), activity::toast);
+            }));
+        }, status::setText);
+    }
+
+    private void showCodexQuotas(String id) {
+        LinearLayout quotas = ui.column();
+        TextView status = ui.text(localized(R.string.checking_account_quotas), 13, MUTED);
+        ui.add(quotas, status, MATCH, WRAP);
+        OrbitAssistantSheet sheet = new OrbitAssistantSheet.Builder(ui).setTitle(localized(R.string.ui_quotas) + "Codex")
+                .setView(quotas).setPositiveButton(localized(R.string.close), null).show();
+        screens.request("codex.quotas", data("account_id", id), result -> {
+            if (!sheet.isShowing()) return;
+            quotas.removeAllViews();
+            String plan = result.isNull("plan") ? "" : result.optString("plan");
+            if (!plan.isEmpty()) ui.add(quotas, ui.title(plan, 14), MATCH, WRAP);
+            LinearLayout windows = ui.column();
+            ui.add(quotas, windows, MATCH, WRAP);
+            quotaBars(windows, result);
+        }, status::setText);
     }
 
     private void failover() {
@@ -208,7 +272,7 @@ final class OrbitAssistantAccounts {
             scroll.addView(list);
             OrbitAssistantSheet sheet = new OrbitAssistantSheet.Builder(ui).setTitle(localized(R.string.agent_model))
                     .setView(scroll).setPositiveButton(localized(R.string.close), null).show();
-            renderModelOptions(list, result, model -> {
+            renderModelOptions(list, id, result, model -> {
                 sheet.dismiss();
                 select(id, model);
             });
@@ -285,7 +349,7 @@ final class OrbitAssistantAccounts {
 
     private void renderQuickModels(OrbitAssistantSheet sheet, LinearLayout list, TextView status, String account,
                                    JSONObject catalog, Consumer<String> changed) {
-        renderModelOptions(list, catalog, model -> {
+        renderModelOptions(list, account, catalog, model -> {
             list.setVisibility(View.INVISIBLE);
             screens.request("google.select", modelSelection(account, model), updated -> {
                 changed.accept(activeModelLabel(updated));
@@ -297,7 +361,7 @@ final class OrbitAssistantAccounts {
         });
     }
 
-    private void renderModelOptions(LinearLayout list, JSONObject catalog, Consumer<JSONObject> select) {
+    private void renderModelOptions(LinearLayout list, String account, JSONObject catalog, Consumer<JSONObject> select) {
         list.removeAllViews();
         JSONArray models = catalog.optJSONArray("models");
         if (models == null || models.length() == 0) {
@@ -306,90 +370,27 @@ final class OrbitAssistantAccounts {
         }
         String selected = catalog.optString("model");
         String selectedLevel = selectedLevel(catalog);
-        LinkedHashMap<String, ArrayList<JSONObject>> families = new LinkedHashMap<>();
-        for (int i = 0; i < models.length(); i++) {
-            JSONObject model = models.optJSONObject(i);
-            if (model == null) continue;
-            JSONObject thinking = model.optJSONObject("thinking");
-            String key = thinking == null ? "model:" + model.optString("id") : "family:" + thinking.optString("family");
-            families.computeIfAbsent(key, ignored -> new ArrayList<>()).add(model);
-        }
-        for (ArrayList<JSONObject> family : families.values()) {
-            JSONObject model = family.get(0);
-            JSONObject thinking = model.optJSONObject("thinking");
-            JSONArray explicit = model.optJSONArray("thinking_levels");
-            if (explicit != null && explicit.length() > 0) {
-                ArrayList<JSONObject> options = new ArrayList<>();
-                options.add(data("id", model.optString("id"), "request_level", "", "thinking", data("level", "")));
-                for (int i = 0; i < explicit.length(); i++) {
-                    String level = explicit.optString(i);
-                    if (!level.isEmpty()) options.add(data("id", model.optString("id"), "request_level", level,
-                            "thinking", data("level", level)));
-                }
-                thinkingCard(list, options, displayName(model), selected, selectedLevel, select);
-            } else if (family.size() == 1) {
-                String caption = thinking == null && model.optBoolean("supports_thinking")
-                        ? localized(R.string.catalog_defined_reasoning) : "";
-                boolean active = selected.equals(model.optString("id"));
-                ui.gap(list, 7);
-                ui.add(list, ui.tile("ai", modelLabel(model), caption, active ? "✓" : "",
-                        OrbitAssistantViewVisual.TEXT, () -> select.accept(model)), MATCH, WRAP);
-            } else {
-                family.sort(Comparator.comparingInt(variant -> variant.optJSONObject("thinking").optInt("order")));
-                thinkingCard(list, family, thinking.optString("family_name", displayName(model)), selected, selectedLevel, select);
-            }
-        }
-    }
-
-    private void thinkingCard(LinearLayout list, ArrayList<JSONObject> variants, String name, String selected,
-                              String selectedLevel, Consumer<JSONObject> select) {
-        ui.gap(list, 9);
-        LinearLayout card = ui.boxed(12);
-        card.setBackground(ui.background(SURFACE, 10, BORDER));
-        ui.add(list, card, MATCH, WRAP);
-        ui.add(card, ui.title(name, 15), MATCH, WRAP);
-        ui.add(card, ui.text(localized(R.string.reasoning), 12, OrbitAssistantViewVisual.MUTED), MATCH, WRAP);
-        for (int start = 0; start < variants.size(); start += 4) {
-            ui.gap(card, 6);
-            LinearLayout row = ui.row();
-            for (int i = start; i < Math.min(start + 4, variants.size()); i++) {
-                JSONObject variant = variants.get(i);
-                String level = thinkingLabel(variant.optJSONObject("thinking"));
-                boolean active = selected.equals(variant.optString("id"))
-                        && (!variant.has("request_level") || selectedLevel.equals(variant.optString("request_level")));
-                if (i > start) ui.gap(row, 4);
-                TextView chip = ui.title(level, 13);
-                chip.setGravity(android.view.Gravity.CENTER);
-                chip.setMinHeight(ui.dp(42));
-                ui.padding(chip, 3, 8);
-                chip.setSingleLine();
-                chip.setSelected(active);
-                chip.setContentDescription(name + " · " + level + (active ? " · Selecionado" : ""));
-                chip.setTextColor(active ? BG : TEXT);
-                ui.clickable(chip, active ? TEXT : ITEM, 8, active ? 0 : BORDER,
-                        () -> select.accept(variant));
-                ui.flex(row, chip);
-            }
-            ui.add(card, row, MATCH, WRAP);
+        for (ArrayList<JSONObject> family : OrbitReasoningSheet.googleFamilies(models)) {
+            boolean active = false;
+            for (JSONObject option : family) active |= selected.equals(option.optString("id"));
+            String caption = OrbitReasoningSheet.googleHasReasoning(family) ? localized(R.string.reasoning) : "";
+            ui.gap(list, 7);
+            ui.add(list, ui.tile("ai", OrbitReasoningSheet.googleTitle(family), caption, active ? "✓" : "",
+                    TEXT, () -> OrbitReasoningSheet.chooseGoogle(ui, screens::request, account, family, selected,
+                            selectedLevel, (id, level) -> {
+                                JSONObject option = data("id", id);
+                                if (level != null) OrbitAssistantView.put(option, "request_level", level);
+                                select.accept(option);
+                            })), MATCH, WRAP);
         }
     }
 
     private static String thinkingLabel(JSONObject thinking) {
-        switch (thinking.optString("level")) {
-            case "": return localized(R.string.action_default);
-            case "minimal": return localized(R.string.minimum);
-            case "low": return localized(R.string.low);
-            case "medium": return localized(R.string.medium);
-            case "high": return localized(R.string.high);
-            case "xhigh": return "Extra";
-            default: return thinking.optString("label", thinking.optString("level"));
-        }
+        return OrbitReasoningSheet.label(thinking.optString("level"), thinking.optString("label"));
     }
 
     private static String displayName(JSONObject model) {
-        String id = model.optString("id");
-        String name = model.optString("name", id);
-        return id.equals(name) && id.equals("gemini-4-hydrogen-sonar") ? "Gemini 4 Hydrogen Sonar" : name;
+        return model.optString("name", model.optString("id"));
     }
 
     private static String modelLabel(JSONObject model) {
@@ -494,7 +495,7 @@ final class OrbitAssistantAccounts {
         }
     }
 
-    private static String formatDate(Object value) {
+    static String formatDate(Object value) {
         try {
             Instant instant = value instanceof Number ? Instant.ofEpochSecond(((Number) value).longValue())
                     : Instant.parse(String.valueOf(value));

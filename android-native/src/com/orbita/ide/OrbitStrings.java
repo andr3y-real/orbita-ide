@@ -9,7 +9,7 @@ final class OrbitStrings {
     private OrbitStrings() {}
 
     static void initialize(Context context) {
-        resources = context.getApplicationContext().getResources();
+        resources = context.getResources();
     }
 
     static String localized(int id) {
