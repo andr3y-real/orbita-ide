@@ -43,15 +43,59 @@ class AgentCheckpoints:
             raise ValueError("You can only review text files within the editor limit.")
         return {"text": data.decode("utf-8"), "mode": stat.S_IMODE(path.stat().st_mode)}
 
-    def path(self, scope, name):
+    def path(self, scope, name, *, allow_missing_parent=False):
         ws, base, _ = scope
         scoped = self.workspace.authorize_task("files.write", {"path": name}, ws, base)
         self.workspace.authorize_task("files.read", {"path": name}, ws, base)
         record = self.workspace.workspace(scoped, write=True)
         path = self.workspace.resolve(record, scoped["path"], must_exist=False, allow_root=False)
-        if not path.parent.is_dir() or (path.exists() and not path.is_file()):
-            raise ValueError("Editing needs a file with an existing parent folder.")
+        if path.exists() and not path.is_file():
+            raise ValueError("The selected path is not a text file.")
+        if not allow_missing_parent and not path.parent.is_dir():
+            raise ValueError("The parent folder is missing. Use create_files for new files and their folders.")
         return scoped["path"], path
+
+    def missing_folders(self, scope, path):
+        workspace, project, _ = scope
+        ws = self.workspace.workspace({"workspace": workspace}, write=True)
+        root = self.workspace.resolve(ws)
+        folders = {}
+        parent = path.parent
+        while not parent.is_dir():
+            if parent.exists():
+                raise ValueError("A parent path is occupied by a file.")
+            name = parent.relative_to(root).as_posix()
+            scoped = self.workspace.authorize_task("files.mkdir", {"path": name}, workspace, project)
+            folders[scoped["path"]] = parent
+            parent = parent.parent
+        return folders
+
+    def create_plan(self, scope, files):
+        if not isinstance(files, list) or not 1 <= len(files) <= MAX_FILES:
+            raise ValueError(f"Select from 1 to {MAX_FILES} files.")
+        with self.workspace.lock:
+            self.recover(scope)
+            changes, folders = {}, {}
+            for file in files:
+                if not isinstance(file, dict) or not isinstance(file.get("text"), str):
+                    raise ValueError("Provide a path and text for each new file.")
+                name, path = self.path(scope, file.get("path"), allow_missing_parent=True)
+                if name in changes:
+                    raise ValueError(f"Include {name} only once.")
+                if path.exists():
+                    raise FileExistsError(f"{name} already exists. Read its version and use edit_file or edit_files.")
+                text = file["text"]
+                if "\x00" in text or len(text.encode("utf-8")) > READ_LIMIT:
+                    raise ValueError("The new file must be text within the editor limit.")
+                folders.update(self.missing_folders(scope, path))
+                changes[name] = {"before": {"text": None, "mode": None},
+                                 "after": {"text": text, "mode": 0o600}, "create_only": True}
+            for name in folders.keys() & changes.keys():
+                raise ValueError(f"{name} cannot be both a file and a parent folder.")
+            plan = {"changes": changes, "reverses": [],
+                    "directories": sorted(folders, key=lambda name: (name.count("/"), name))}
+            self.review(plan)
+            return plan
 
     def edit_plan(self, scope, edits):
         if not isinstance(edits, list) or not 1 <= len(edits) <= MAX_FILES:
@@ -75,6 +119,8 @@ class AgentCheckpoints:
                     originals[name] = self.read(path)
                 current = originals[name]
                 if version(current["text"]) != expected:
+                    if current["text"] is None:
+                        raise ValueError(f"{name} does not exist. Use create_files with path and text.")
                     raise ValueError(f"{name} changed since it was opened. Read again.")
                 source = changes[name]["after"]["text"] if name in changes else current["text"]
                 if target is not None:
@@ -181,11 +227,12 @@ class AgentCheckpoints:
             raise ValueError("The diff is too big to review at once.")
         return rendered
 
-    def write(self, path, snapshot):
+    def write(self, path, snapshot, *, create_only=False):
         if snapshot["text"] is None:
             path.unlink(missing_ok=True)
         else:
-            self.workspace.atomic_write(path, snapshot["text"].encode("utf-8"), mode=snapshot["mode"])
+            self.workspace.atomic_write(path, snapshot["text"].encode("utf-8"), mode=snapshot["mode"],
+                                        create_only=create_only)
 
     def apply(self, scope, identifier, plan, *, job=None):
         workspace, base, session = scope
@@ -205,10 +252,18 @@ class AgentCheckpoints:
                            else self.restore_plan(scope, plan["reverses"][0]))
                 if current != plan:
                     raise ValueError("The timeline has changed. Review the restore again.")
-            paths = {name: self.path(scope, name)[1] for name in plan["changes"]}
-            for name, path in paths.items():
-                if self.read(path) != plan["changes"][name]["before"]:
+            paths, missing = {}, {}
+            approved_folders = set(plan.get("directories", ()))
+            for name, change in plan["changes"].items():
+                create_only = change.get("create_only", False)
+                _, path = self.path(scope, name, allow_missing_parent=create_only)
+                if self.read(path) != change["before"]:
                     raise ValueError(f"{name} changed since it was opened. Review again.")
+                if create_only:
+                    missing.update(self.missing_folders(scope, path))
+                paths[name] = path
+            if not approved_folders.issuperset(missing):
+                raise ValueError("A parent folder is missing. Review the file creation again.")
             with self.workspace.connection() as db:
                 db.execute("INSERT INTO agent_file_changes VALUES (?,?,?,?,?,?,?,?)", (
                     identifier, session, workspace, base, "pending", time.time(),
@@ -216,16 +271,26 @@ class AgentCheckpoints:
                 ))
                 if job:
                     db.execute("INSERT INTO agent_checkpoint_round VALUES (?,?)", (identifier, job))
+            created = []
             try:
+                for name in sorted(missing, key=lambda key: (key.count("/"), key)):
+                    parent = missing[name]
+                    parent.mkdir()
+                    created.append(parent)
                 for name, path in paths.items():
                     change = plan["changes"][name]
                     if self.read(path) != change["before"]:
                         raise ValueError(f"{name} changed during batch application.")
-                    self.write(path, change["after"])
+                    self.write(path, change["after"], create_only=change.get("create_only", False))
             except BaseException:
                 # Keep the intent durable. Recover only when the file versions
                 # still match the recorded preimage or the approved replacement.
                 self.recover(scope, rollback=True)
+                for parent in reversed(created):
+                    try:
+                        parent.rmdir()
+                    except OSError:
+                        pass
                 raise
             self.settle(identifier, "applied", plan["reverses"])
 
@@ -274,7 +339,8 @@ class AgentCheckpoints:
                               (workspace, base, session)).fetchall()
         for row in rows:
             changes = json.loads(row["changes"])
-            paths = {name: self.path(scope, name)[1] for name in changes}
+            paths = {name: self.path(scope, name, allow_missing_parent=change.get("create_only", False))[1]
+                     for name, change in changes.items()}
             current = {name: self.read(path) for name, path in paths.items()}
             if any(current[name] not in (change["before"], change["after"]) for name, change in changes.items()):
                 self.settle(row["id"], "conflict")

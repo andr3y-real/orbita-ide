@@ -1178,7 +1178,7 @@ class WorkspaceOps:
             self.event(ws, "files.write", {"path": name, "revision": None})
         return {"entry": entry, "revision": None, "path": str(target)}
 
-    def atomic_write(self, path, data, *, mode=None):
+    def atomic_write(self, path, data, *, mode=None, create_only=False):
         with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".orbita-write-", delete=False) as handle:
             tmp = Path(handle.name)
             try:
@@ -1189,7 +1189,10 @@ class WorkspaceOps:
                     mode = stat.S_IMODE(path.stat().st_mode)
                 if mode is not None:
                     os.chmod(tmp, mode)
-                os.replace(tmp, path)
+                if create_only:
+                    move_without_overwrite(tmp, path)
+                else:
+                    os.replace(tmp, path)
             finally:
                 tmp.unlink(missing_ok=True)
 

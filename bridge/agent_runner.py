@@ -46,11 +46,11 @@ TERMUX_TOOLS = TERMUX_READS | {"termux_shell"}
 GIT_READS = {"git_status", "git_diff", "git_log", "git_branches"}
 WORKTREE_WRITES = {"enter_worktree", "exit_worktree"}
 GIT_WRITES = {"git_commit", "git_branch", "git_switch"} | WORKTREE_WRITES
-TEAM_PROPOSAL_EDITS = {"edit_file", "edit_files", "write_file"}
-FILE_WRITES = {"write_file", "edit_file", "edit_files", "delete_file", "restore_checkpoint", "propose_skills", "NotebookEdit"}
+TEAM_PROPOSAL_EDITS = {"create_files", "edit_file", "edit_files", "write_file"}
+FILE_WRITES = TEAM_PROPOSAL_EDITS | {"delete_file", "restore_checkpoint", "propose_skills", "NotebookEdit"}
 READS = WORKSPACE_READS | GIT_READS | {"list_checkpoints", "LSP"}
 WRITES = FILE_WRITES | GIT_WRITES | {"run_tests", "run_build", "run_terminal"}
-BATCH_ACTIONS = {"write_file": "files.write", "edit_file": "files.write", "edit_files": "files.edit.batch",
+BATCH_ACTIONS = {"create_files": "files.write", "write_file": "files.write", "edit_file": "files.write", "edit_files": "files.edit.batch",
                  "restore_checkpoint": "files.restore.checkpoint", "delete_file": "files.delete",
                  "propose_skills": "files.write", "NotebookEdit": "files.write"}
 ACTIVE_PROCESS = {"running", "starting", "queued", "stopping", "paused"}
@@ -431,7 +431,12 @@ TOOLS.update({
         mode={"type": "string", "enum": ["research", "implementation"]},
         working_dir=STRING, resume_id=STRING,
     ),
-    "edit_files": tool("edit_files", "Proposes a single reviewable batch. Read the version of each file; empty version to create.", edits=EDITS),
+    "create_files": tool("create_files", "Propose new text files and their missing parent folders in one review. "
+                         "Use this to scaffold projects. Each destination must be absent. No version is needed.",
+                         files={"type": "array", "items": {"type": "object", "additionalProperties": False,
+                                 "properties": {"path": STRING, "text": STRING}, "required": ["path", "text"]}}),
+    "edit_files": tool("edit_files", "Propose a reviewable batch of changes. Read the current version of each existing file. "
+                       "Use create_files for new files.", edits=EDITS),
     "NotebookEdit": optional_tool(
         "NotebookEdit", "Propose a cell edit in an existing .ipynb. Read first for version and cell IDs. "
         "Replace (default) clears code outputs; insert after cell_id or at the start without it; delete removes the target. "
@@ -468,7 +473,7 @@ def tool_event(pending, data=None):
         args = {}
     if not isinstance(args, dict):
         args = {}
-    edits = args.get("edits")
+    edits = args.get("files") if pending["name"] == "create_files" else args.get("edits")
     paths = args.get("paths")
     if not isinstance(paths, list):
         paths = [item.get("path") for item in edits if isinstance(item, dict)] if isinstance(edits, list) else []
@@ -486,7 +491,7 @@ def tool_event(pending, data=None):
     if data and data.get("state") in {"failed", "rejected", "timed_out", "cancelled", "canceled"}:
         state = data["state"]
     name = pending["name"]
-    if name == "edit_file" and not args.get("version"):
+    if name == "create_files" or (name == "edit_file" and not args.get("version")):
         name = "create_file"
     safe_target = redact_terminal_output(str(target or "").encode()).decode()
     detail = {"id": pending.get("request_id", pending["id"]), "name": name, "target": safe_target[:260],
@@ -1286,7 +1291,10 @@ class AgentRunner:
             "ranges for large files. Once you can identify the change and its entry point, implement it and verify that path. "
             "Do not re-scan an area after it has yielded enough evidence. If a check fails, narrow the next action to that failure. "
             "Read the current version before proposing editing; prefer surgical patch (target + replacement) in edit_file or "
-            "use edit_files for related changes to multiple files in the same turn. "
+            "use edit_files for related changes to multiple existing files. "
+            "Use create_files for new project files. It takes paths and text, creates missing parent folders after review, "
+            "and never needs a version. Do not use a terminal command to make those folders separately. "
+            "If a batch fails, fix the reported path or arguments before retrying. "
             "Never recreate from scratch what already exists as a native tool (search_web, web_fetch, run_tests, run_build, git_*). "
             "Use a checklist when it coordinates genuinely dependent work. Update it at meaningful transitions. "
             "Use web_fetch to read complete pages found in search_web and enter_worktree/exit_worktree to isolate heavy changes to Git. "
@@ -2816,7 +2824,10 @@ class AgentRunner:
                                              for path in plan["changes"]]})
             return
         if name in FILE_WRITES:
-            if name == "restore_checkpoint":
+            if name == "create_files":
+                plan = self.checkpoints.create_plan(scope, args.get("files"))
+                description = "Create these files and any listed folders?"
+            elif name == "restore_checkpoint":
                 identifier = args.get("checkpoint_id")
                 if not isinstance(identifier, str) or len(identifier) > 100:
                     raise ValueError("Select a point in the conversation.")
@@ -2843,8 +2854,11 @@ class AgentRunner:
             self.approval(job, payload, {
                 "type": "approval", "description": description, "diff": self.checkpoints.review(plan),
                 **({"notebook_summary": plan["notebook_summary"]} if "notebook_summary" in plan else {}),
-                "steps": [{"action": BATCH_ACTIONS[name], "payload": {"path": path}}
-                          for path in plan["changes"]],
+                "steps": ([{"action": "files.mkdir", "payload": {"path": path}}
+                           for path in plan.get("directories", ())]
+                          + [{"action": BATCH_ACTIONS[name], "payload": {"path": path}}
+                             for path in plan["changes"]]),
+                **({"require_explicit": True} if name == "create_files" else {}),
             })
             return
         if name == "run_tests":
