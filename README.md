@@ -83,10 +83,11 @@ You can also run `bridge/orbita_server.py` directly.
 
 ## What's new in v1.0.15
 
-Turn on **Team** in Dev and ask a few agents to talk through your project. You can join the conversation, reply to one agent, or ask the whole team. When Órbita needs to know who the message is for, it asks right there in the room. Close the team to get a recap in the main chat.
+Turn on **Team** in Dev and ask a few agents to talk through your project. You can join the conversation, reply to one agent, or ask the whole team. When Órbita needs to know who the message is for, it asks right there in the room. Close the team to get a recap in the main chat. If you approve a team plan, the agents can start their assignments and bring you the changes for review.
 
 - **Plan and Team work together.** Ask the team to compare ideas while Plan is on, then decide what to build. In the team room, you can allow an agent to prepare an edit and review the exact changes before applying them.
 - **Conversations are easier to follow.** Agent names stand out, messages show in full, and the dark interface has a new icon and smoother transitions. The moon and horizon in a new chat animate away when you send your first message.
+- **Start a project in one review.** Órbita can propose new files and the folders they need together. You can review the whole structure before it writes anything.
 - **Find your tools in Dev.** Open **MCP tools** to browse or search the tools from servers you've configured. The editor also makes it easier to jump to a definition, find references, and review notebook edits.
 - **Keep working from the same conversation.** Updated agent instructions help the team pick up where it left off, delegate work to the right person, and explain what it actually checked or changed. This release also fixes Team and Plan behavior across chats, makes requests clearer, and adds **Open with** for files like ZIPs and APKs.
 
