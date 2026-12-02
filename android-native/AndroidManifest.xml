@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.orbita.ide"
-    android:versionCode="15"
-    android:versionName="1.0.14">
+    android:versionCode="24"
+    android:versionName="1.0.15">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
 
@@ -22,7 +22,7 @@
         android:networkSecurityConfig="@xml/network_security"
         android:label="@string/app_name"
         android:theme="@style/AppTheme"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@drawable/orbita_logo"
         android:hardwareAccelerated="true"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"

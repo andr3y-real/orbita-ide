@@ -11,10 +11,14 @@ from provider_errors import ProviderError, ProviderQuotaError
 from token_usage import normalize_openai_usage
 
 
-def response_input(history):
+def response_input(history, reasoning_scope=None):
     result = []
     for item in history:
         kind = item.get("type")
+        if kind == "reasoning":
+            if reasoning_scope is not None and item.get("scope") == reasoning_scope and item.get("encrypted_content"):
+                result.append({key: item[key] for key in ("type", "id", "summary", "encrypted_content")})
+            continue
         if kind in ("function_call", "function_call_output"):
             fields = ("call_id", "name", "arguments") if kind == "function_call" else ("call_id", "output")
             result.append({"type": kind, **{key: item[key] for key in fields}})
@@ -36,7 +40,7 @@ def response_input(history):
     return result
 
 
-def read_response(lines, emit, cancelled, on_usage):
+def read_response(lines, emit, cancelled, on_usage, reasoning_scope=None):
     for raw in lines:
         if cancelled():
             return []
@@ -61,6 +65,9 @@ def read_response(lines, emit, cancelled, on_usage):
             for item in response.get("output") or []:
                 if item.get("type") == "function_call":
                     result.append({key: item[key] for key in ("type", "call_id", "name", "arguments")})
+                elif item.get("type") == "reasoning" and reasoning_scope is not None and item.get("id") and item.get("encrypted_content"):
+                    result.append({"type": "reasoning", "id": item["id"], "summary": item.get("summary") or [],
+                                   "encrypted_content": item["encrypted_content"], "scope": reasoning_scope})
                 elif item.get("type") == "message" and item.get("role") == "assistant":
                     result.append({key: item[key] for key in ("type", "role", "content")})
             return result
@@ -73,28 +80,40 @@ class CodexProvider:
     def __init__(self, accounts):
         self.accounts = accounts
 
-    def turn_selected(self, selected, history, tools, instructions, emit, cancelled, *, io_timeout=90, on_usage=None):
+    def turn_selected(self, selected, history, tools, instructions, emit, cancelled, *, io_timeout=90, on_usage=None, required_tool=None):
         identifier = selected["provider_id"]
-        body = {"model": selected["model"], "input": response_input(history), "stream": True, "store": False,
+        reasoning_scope = [identifier, selected["model"]]
+        body = {"model": selected["model"], "input": response_input(history, reasoning_scope), "stream": True, "store": False,
+                "include": ["reasoning.encrypted_content"], "parallel_tool_calls": True,
                 "instructions": instructions or "You are a helpful coding assistant.",
                 "tools": [{**tool, "type": "function", "strict": False} for tool in tools or []]}
+        if required_tool:
+            body["tool_choice"] = {"type": "function", "name": required_tool}
         if level := selected.get("thinking_level"):
             body["reasoning"] = {"effort": level}
-        data = json.dumps(body, ensure_ascii=False).encode()
         try:
             headers = self.accounts.headers(identifier)
-            for attempt in range(2):
+            refreshed = False
+            while True:
                 if cancelled():
                     return []
-                request = Request(BASE + "/codex/responses", data=data, headers={
+                request = Request(BASE + "/codex/responses", data=json.dumps(body, ensure_ascii=False).encode(), headers={
                     **headers, "Accept": "text/event-stream", "Content-Type": "application/json"})
                 try:
                     with OPENAI_HTTP.open(request, timeout=io_timeout) as response:
-                        return read_response(response, emit, cancelled, on_usage)
+                        scope = reasoning_scope if "include" in body else None
+                        return read_response(response, emit, cancelled, on_usage, scope)
                 except HTTPError as error:
                     detail = _read_http_error(error)
-                    if error.code == 401 and not attempt:
+                    if error.code == 401 and not refreshed:
                         headers = self.accounts.headers(identifier, rejected=headers["Authorization"])
+                        refreshed = True
+                        continue
+                    if error.code == 400 and "include" in body and any(
+                            field in detail.casefold() for field in ("encrypted", "parallel_tool_calls", "include", "reasoning item")):
+                        body.pop("include")
+                        body.pop("parallel_tool_calls")
+                        body["input"] = response_input(history)
                         continue
                     if error.code == 429:
                         raise ProviderQuotaError(detail or "The Codex usage limit has been reached.") from error

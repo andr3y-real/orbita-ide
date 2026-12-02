@@ -1984,10 +1984,20 @@ final class OrbitAssistantViewWork {
         attachmentInWorkspace(workspace, path, false);
     }
 
-    private void attachmentInWorkspace(String workspace, String path, boolean share) {
+    void attachmentInWorkspace(String workspace, String path, boolean share) {
         JSONObject payload = json("path", path);
         if (!workspace.isEmpty()) put(payload, "workspace", workspace);
-        owner.request("files.attachment", payload, result -> deliverAttachment(result, basename(path), share));
+        if (share) {
+            owner.request("files.attachment", payload, result -> deliverAttachment(result, basename(path), true));
+        } else {
+            owner.host.openFile(payload, new OrbitAssistantView.Result() {
+                @Override public void success(JSONObject result) {
+                    launchAttachment(android.net.Uri.parse(result.optString("uri")), result.optString("name"),
+                            result.optString("mime"), false);
+                }
+                @Override public void failure(String message) { owner.toast(message); }
+            });
+        }
     }
 
     private void deliverAttachment(JSONObject result, String fallbackName, boolean share) {
@@ -1998,23 +2008,26 @@ final class OrbitAssistantViewWork {
             new Thread(() -> {
                 try {
                     android.net.Uri uri = SharedAttachment.create(owner.activity, displayName, encoded);
-                    owner.activity.runOnUiThread(() -> {
-                        android.content.Intent intent = new android.content.Intent(share
-                                ? android.content.Intent.ACTION_SEND : android.content.Intent.ACTION_VIEW);
-                        if (share) intent.setType(mime).putExtra(android.content.Intent.EXTRA_STREAM, uri);
-                        else intent.setDataAndType(uri, mime);
-                        intent.setClipData(android.content.ClipData.newRawUri(displayName, uri));
-                        intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        try {
-                            owner.activity.startActivity(android.content.Intent.createChooser(intent, share ? localized(R.string.share) : localized(R.string.open_with)));
-                        } catch (android.content.ActivityNotFoundException e) {
-                            owner.toast(localized(R.string.no_compatible_applications_installed));
-                        }
-                    });
+                    owner.activity.runOnUiThread(() -> launchAttachment(uri, displayName, mime, share));
                 } catch (IllegalArgumentException | java.io.IOException e) {
                     owner.activity.runOnUiThread(() -> owner.toast(localized(R.string.this_file_could_not_be_prepared)));
                 }
             }, "orbita-share").start();
+    }
+
+    private void launchAttachment(android.net.Uri uri, String name, String mime, boolean share) {
+        android.content.Intent intent = new android.content.Intent(share
+                ? android.content.Intent.ACTION_SEND : android.content.Intent.ACTION_VIEW);
+        if (share) intent.setType(mime).putExtra(android.content.Intent.EXTRA_STREAM, uri);
+        else intent.setDataAndType(uri, mime);
+        intent.setClipData(android.content.ClipData.newRawUri(name, uri));
+        intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            int title = share ? R.string.share : R.string.open_with;
+            owner.activity.startActivity(android.content.Intent.createChooser(intent, localized(title)));
+        } catch (android.content.ActivityNotFoundException e) {
+            owner.toast(localized(R.string.no_compatible_applications_installed));
+        }
     }
 
     private void chooseWorkspace(String title, boolean select, Consumer<JSONObject> continuation) {
@@ -2386,7 +2399,13 @@ final class OrbitAssistantViewWork {
 
         static android.net.Uri create(android.content.Context context, String name, String encoded) throws java.io.IOException {
             byte[] bytes = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT);
-            if (bytes.length > MAX_BYTES || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
+            if (bytes.length > MAX_BYTES) throw new java.io.IOException(localized(R.string.invalid_attachment));
+            return create(context, name, new java.io.ByteArrayInputStream(bytes), bytes.length);
+        }
+
+        static android.net.Uri create(android.content.Context context, String name, java.io.InputStream source,
+                                      long size) throws java.io.IOException {
+            if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
                     || name.length() > 255 || name.equals(".") || name.equals("..") || name.trim().isEmpty()) {
                 throw new java.io.IOException(localized(R.string.invalid_attachment));
             }
@@ -2404,7 +2423,20 @@ final class OrbitAssistantViewWork {
             java.io.File folder = new java.io.File(cache, id);
             if (!folder.mkdirs()) throw new java.io.IOException(localized(R.string.cache_unavailable));
             java.io.File file = new java.io.File(folder, name);
-            try (java.io.FileOutputStream handle = new java.io.FileOutputStream(file)) { handle.write(bytes); }
+            try (java.io.FileOutputStream handle = new java.io.FileOutputStream(file)) {
+                byte[] buffer = new byte[64 * 1024];
+                long remaining = size;
+                while (remaining > 0) {
+                    int received = source.read(buffer, 0, (int) Math.min(remaining, buffer.length));
+                    if (received < 0) throw new java.io.IOException(localized(R.string.this_file_could_not_be_prepared));
+                    handle.write(buffer, 0, received);
+                    remaining -= received;
+                }
+            } catch (java.io.IOException failure) {
+                file.delete();
+                folder.delete();
+                throw failure;
+            }
             return new android.net.Uri.Builder().scheme("content").authority(context.getPackageName() + ".orbita.attachments")
                     .appendPath(id).appendPath(name).build();
         }
@@ -2427,6 +2459,9 @@ final class OrbitAssistantViewWork {
 
         @Override public String getType(android.net.Uri uri) {
             String name = uri.getLastPathSegment();
+            if (name != null && name.toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
+                return "application/vnd.android.package-archive";
+            }
             String value = name == null ? null : java.net.URLConnection.guessContentTypeFromName(name);
             return value == null ? "application/octet-stream" : value;
         }

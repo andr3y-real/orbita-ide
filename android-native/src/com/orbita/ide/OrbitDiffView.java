@@ -19,11 +19,11 @@ import android.widget.TextView;
 import java.util.List;
 
 final class OrbitDiffView {
-    private static final int GREEN = 0xff83dfa6;
-    private static final int GREEN_BG = 0xff172b20;
-    private static final int RED = 0xfff6a3a3;
-    private static final int RED_BG = 0xff321c20;
-    private static final int HUNK = 0xffaeb9e9;
+    private static final int GREEN = 0xff2ea043;
+    private static final int GREEN_BG = 0xff12231a;
+    private static final int RED = 0xffe5484d;
+    private static final int RED_BG = 0xff261316;
+    private static final int HUNK = MUTED;
 
     private final OrbitAssistantViewVisual ui;
     private final List<OrbitUnifiedDiff.FilePatch> patches;

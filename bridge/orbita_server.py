@@ -10,6 +10,7 @@ import http.server
 from http.cookies import CookieError, SimpleCookie
 import json
 import os
+import stat
 from pathlib import Path
 import re
 import signal
@@ -160,6 +161,19 @@ class Bridge:
             return self.store.projects(action[9:], payload)
         if action in {"chat", "chat.rewind"}:
             return self._submit("chat", payload)
+        if action == "mcp.search":
+            if not self.memory:
+                raise BridgeError(503, "memory_unavailable", "MCP catalog unavailable.")
+            session_id = string(payload, "session_id", 128)
+            mode = "dev" if payload.get("scope") == "dev" else "chat"
+            if session_id:
+                with self.store.database() as db:
+                    session = self.store._session(db, session_id, None, "")
+                    mode = session["type"]
+            return {**self.memory.external_search(mode, string(payload, "server", 128),
+                                                  query=string(payload, "query", 256) or "",
+                                                  name=string(payload, "name", 256)),
+                    "authorization": "configured"}
         if action.startswith("memory."):
             return self._memory(action[7:], payload)
         if action == "chat.image.get":
@@ -189,6 +203,12 @@ class Bridge:
             return self._chat_context_limit(payload)
         if action == "chat.compact":
             return self._chat_compact(payload)
+        if action == "chat.team.send":
+            if not isinstance(payload.get("team_action"), dict):
+                raise ValueError("Choose an action inside the team conversation.")
+            return self._submit("chat", payload)
+        if action == "chat.team":
+            return self.store.chat_team(string(payload, "session_id", 128, required=True))
         if action == "chat.history":
             result = self.store.sessions("history", payload)
             scope = result.get("session", {}).get("type", "chat")
@@ -201,7 +221,7 @@ class Bridge:
         if action == "chat.subagent.detail":
             return self.store.subagent_detail(string(payload, "id", 128, required=True),
                                               string(payload, "subagent_id", 128, required=True))
-        if action in {"chat.poll", "chat.cancel", "chat.resume", "chat.steer", "chat.approve", "chat.reject", "chat.subagent.cancel", "chat.monitor.stop",
+        if action in {"chat.poll", "chat.cancel", "chat.resume", "chat.wakeup.resume", "chat.steer", "chat.approve", "chat.reject", "chat.subagent.cancel", "chat.monitor.stop",
                       "tasks.get", "tasks.cancel", "tasks.approve", "tasks.reject"}:
             return self._control(action, payload)
         if action == "voice":
@@ -212,6 +232,12 @@ class Bridge:
             return {"items": self.store.cron_list(string(payload, "session_id", 128) or None)}
         if action == "crons.delete":
             return self.store.cron_delete(string(payload, "id", 128, required=True))
+        if action in {"lsp.hover", "lsp.definition", "lsp.references", "lsp.diagnostics", "lsp.symbols"}:
+            if not self.workspace:
+                raise BridgeError(503, "workspace_unavailable", "Local workspace unavailable.")
+            import orbita_lsp
+            op = action.split(".", 1)[1]
+            return getattr(orbita_lsp, op)(self.workspace, payload)
         if action.startswith(WORKSPACE_PREFIXES):
             if not self.workspace:
                 raise BridgeError(503, "workspace_unavailable", "Local workspace unavailable.")
@@ -233,6 +259,10 @@ class Bridge:
             pause_id = string(payload, "pause_id", 128, required=True)
             text = string(payload, "text", 100_000) or ""
             job = self.store.resume_agent_quota(identifier, pause_id, text=text.strip())
+            self.engine.wake()
+        elif action == "chat.wakeup.resume":
+            expected = number(payload, "wake_at", minimum=2, maximum=4102444800)
+            job = self.store.resume_agent_wakeup(identifier, expected)
             self.engine.wake()
         elif action == "chat.monitor.stop":
             monitor = string(payload, "monitor_id", 128, required=True)
@@ -732,6 +762,9 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
             if action == "files.import":
                 self._write_json(201, self._import_file(target))
                 return
+            if action == "files.open":
+                self._open_file(self._payload())
+                return
             data = self.bridge.dispatch(action, self._payload(), port=self.server.server_port)
             self._write_json(202 if action in {"chat", "chat.rewind", "tasks.create"} else 200, data)
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
@@ -750,6 +783,32 @@ class LocalRequest(http.server.BaseHTTPRequestHandler):
             self._error(400, "invalid_request", str(exc)[:300])
         except Exception:
             self._error(500, "internal_error", "The local operation failed.")
+
+    def _open_file(self, payload):
+        workspace = self.bridge.workspace
+        if not workspace:
+            raise BridgeError(503, "workspace_unavailable", "Local workspace unavailable.")
+        stream, name = workspace.open_attachment(payload)
+        with stream:
+            metadata = os.fstat(stream.fileno())
+            if not stat.S_ISREG(metadata.st_mode):
+                raise ValueError("Select a regular file.")
+            remaining = metadata.st_size
+            self.send_response(200)
+            self.send_header("Content-Type", workspace.attachment_mime(name))
+            self.send_header("Content-Length", str(remaining))
+            self.send_header("X-Orbita-Filename", urllib.parse.quote(name, safe=""))
+            self.end_headers()
+            try:
+                while remaining:
+                    block = stream.read(min(remaining, 64 * 1024))
+                    if not block:
+                        self.close_connection = True
+                        break
+                    self.wfile.write(block)
+                    remaining -= len(block)
+            except OSError:
+                self.close_connection = True
 
     def do_GET(self):
         if self.headers.get("Content-Length") not in (None, "0") or self.headers.get("Transfer-Encoding"):

@@ -331,11 +331,12 @@ class OpenAICompatProvider:
     def __init__(self, registry):
         self.registry = registry
 
-    def turn_selected(self, selected, history, tools, instructions, emit, cancelled, *, io_timeout=90, on_usage=None, **_ignored):
+    def turn_selected(self, selected, history, tools, instructions, emit, cancelled, *, io_timeout=90, on_usage=None, required_tool=None, **_ignored):
         provider_id = selected.get("provider_id")
         if hasattr(self.registry, "is_codex") and self.registry.is_codex(provider_id):
             return self.registry.codex_provider.turn_selected(
-                selected, history, tools, instructions, emit, cancelled, io_timeout=io_timeout, on_usage=on_usage)
+                selected, history, tools, instructions, emit, cancelled, io_timeout=io_timeout, on_usage=on_usage,
+                required_tool=required_tool)
         model_id = selected.get("model")
         if not provider_id or not model_id:
             raise ProviderError("Select a provider and model before chatting.")
@@ -363,7 +364,9 @@ class OpenAICompatProvider:
         formatted_tools = openai_tools(tools)
         if formatted_tools:
             body["tools"] = formatted_tools
-            body["tool_choice"] = "auto"
+            body["tool_choice"] = (
+                {"type": "function", "function": {"name": required_tool}} if required_tool else "auto"
+            )
 
         headers = _build_headers(cfg.get("api_key", ""), cfg.get("headers"), accept="text/event-stream")
         for attempt in range(2):

@@ -198,6 +198,35 @@ final class OrbitAssistantBridge {
         });
     }
 
+    void openFile(JSONObject payload, Reply reply) {
+        workers.execute(() -> {
+            try {
+                ConnectionCredentials saved = credentials();
+                HttpURLConnection connection = connect(saved.port, "/v1/orbita/files.open", saved.token, 30_000);
+                try {
+                    sendJson(connection, payload);
+                    if (connection.getResponseCode() != 200) readResponse(connection, false);
+                    String filename = connection.getHeaderField("X-Orbita-Filename");
+                    long size = connection.getContentLengthLong();
+                    if (filename == null || size < 0) throw new IOException(localized(R.string.invalid_attachment));
+                    String name = Uri.decode(filename);
+                    String mime = connection.getContentType();
+                    Uri uri;
+                    try (InputStream stream = connection.getInputStream()) {
+                        uri = OrbitAssistantViewWork.SharedAttachment.create(app, name, stream, size);
+                    }
+                    JSONObject result = OrbitAssistantView.json("uri", uri.toString(), "name", name,
+                            "mime", mime == null ? "application/octet-stream" : mime);
+                    ui.post(() -> reply.success(result));
+                } finally {
+                    connection.disconnect();
+                }
+            } catch (IOException error) {
+                ui.post(() -> reply.failure(message(error)));
+            }
+        });
+    }
+
     void importFiles(String workspace, String folder, List<Uri> sources, Reply reply) {
         workers.execute(() -> {
             int count = 0;
@@ -399,16 +428,20 @@ final class OrbitAssistantBridge {
         }
         HttpURLConnection connection = connect(port, "/v1/orbita/" + action, token, timeout);
         try {
-            byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
-            connection.setRequestMethod("POST");
-            connection.setDoOutput(true);
-            connection.setFixedLengthStreamingMode(body.length);
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            try (java.io.OutputStream output = connection.getOutputStream()) { output.write(body); }
+            sendJson(connection, payload);
             return readResponse(connection, handshake);
         } finally {
             connection.disconnect();
         }
+    }
+
+    private static void sendJson(HttpURLConnection connection, JSONObject payload) throws IOException {
+        byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+        connection.setRequestMethod("POST");
+        connection.setDoOutput(true);
+        connection.setFixedLengthStreamingMode(body.length);
+        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        try (OutputStream output = connection.getOutputStream()) { output.write(body); }
     }
 
     private static JSONObject readResponse(HttpURLConnection connection, boolean handshake) throws IOException {

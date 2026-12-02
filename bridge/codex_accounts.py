@@ -21,7 +21,7 @@ from reasoning_options import reasoning_metadata
 ISSUER = "https://auth.openai.com"
 CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 BASE = "https://chatgpt.com/backend-api"
-USER_AGENT = "orbita_ide/1.0.14"
+USER_AGENT = "orbita_ide/1.0.15"
 RELEASE_METADATA = "https://registry.npmjs.org/-/package/@openai%2fcodex/dist-tags"
 CATALOG_TTL = 300
 VERSION_TTL = 6 * 60 * 60

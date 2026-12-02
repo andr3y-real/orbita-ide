@@ -125,8 +125,8 @@ public class MainActivity extends Activity {
         hideKeyboard();
         onboardingView.stop();
         showingOnboarding = false;
-        getWindow().setStatusBarColor(0xff0a0b0e);
-        getWindow().setNavigationBarColor(0xff0a0b0e);
+        getWindow().setStatusBarColor(OrbitAssistantViewVisual.BG);
+        getWindow().setNavigationBarColor(OrbitAssistantViewVisual.BG);
         if (assistant == null) assistant = new OrbitAssistantController(this);
         assistant.navigate("assistant");
         if (resumed) assistant.resumed();

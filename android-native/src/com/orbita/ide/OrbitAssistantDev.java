@@ -449,12 +449,19 @@ final class OrbitAssistantDev {
             ui.add(header, ui.pill(localized(R.string.edit), "edit", false, () -> editFile(path, raw, result.optString("version"))), WRAP, 27);
             ui.gap(header, 5);
         }
+        if (result.isNull("text")) {
+            ui.add(header, ui.pill(localized(R.string.open_with), "folder", false,
+                    () -> owner.work.attachmentInWorkspace(workspace, path, false)), WRAP, 27);
+            ui.add(card, header, MATCH, 32);
+            ui.add(filePreview, card, MATCH, WRAP);
+            return;
+        }
         ui.add(header, smallIcon("expand", localized(R.string.expand_file), () -> new OrbitAssistantSheet.Builder(ui)
                 .setTitle(path).setView(code(raw, 450)).setPositiveButton(localized(R.string.close), null).show()), 29, 27);
         ui.add(card, header, MATCH, 32);
         card.addView(ui.line(), new LinearLayout.LayoutParams(MATCH, 1));
         int max = Math.max(75, Math.min(220, owner.activity.getResources().getConfiguration().screenHeightDp / 4));
-        ui.add(card, code(result.isNull("text") ? localized(R.string.preview_text_unavailable) : raw, max), MATCH, WRAP);
+        ui.add(card, code(raw, max), MATCH, WRAP);
         ui.add(filePreview, card, MATCH, WRAP);
         ui.gap(filePreview, 7);
         filePreview.addView(ui.line(), new LinearLayout.LayoutParams(MATCH, 1));
@@ -478,7 +485,7 @@ final class OrbitAssistantDev {
         ui.add(filePreview, fileModelRow, MATCH, 28);
         LinearLayout composer = ui.row();
         ui.padding(composer, 4, 3);
-        composer.setBackground(ui.background(0xff181818, 22, BORDER));
+        composer.setBackground(ui.background(SURFACE, 14, BORDER));
         EditText question = compactField(localized(R.string.ask_about) + name(path) + "...", fileDraft);
         question.setOnFocusChangeListener(null);
         question.setBackgroundColor(android.graphics.Color.TRANSPARENT);
@@ -528,20 +535,54 @@ final class OrbitAssistantDev {
     }
 
     private void openEditor(String path, String raw, String version, String selectedWorkspace, String key, String initial) {
-        new OrbitCodeEditor(ui, name(path), raw, initial,
+        openEditor(path, raw, version, selectedWorkspace, key, initial, -1, 0);
+    }
+
+    private void openEditor(String path, String raw, String version, String selectedWorkspace, String key,
+                            String initial, int line, int column) {
+        OrbitCodeEditor editor = new OrbitCodeEditor(ui, path, raw, initial,
                 (value, ok, fail) -> owner.request("files.write", json("workspace", selectedWorkspace, "path", path,
                         "text", value, "version", version, "confirm", true), result -> {
                     ok.run();
                     if (tab == 1 && selectedWorkspace.equals(workspace)) readFile(path);
                 }, fail),
                 (question, content, bytes) -> askFile.ask(name(path), question, content, bytes),
+                (action, text, row, col, ok, fail) -> owner.request("lsp." + action, json("workspace", selectedWorkspace,
+                        "path", path, "text", text, "line", row, "character", col), ok, fail),
+                (target, row, col, ready) -> owner.request("files.read", json("workspace", selectedWorkspace,
+                        "path", target), result -> {
+                    if (!selectedWorkspace.equals(workspace)) return;
+                    if (!result.optBoolean("editable")) {
+                        owner.toast(localized(R.string.lsp_unavailable));
+                        return;
+                    }
+                    String targetRaw = result.optString("text"), targetVersion = result.optString("version");
+                    String targetKey = selectedWorkspace + "|" + target;
+                    String[] targetDraft = editorDrafts.get(targetKey);
+                    Runnable open = () -> {
+                        ready.run();
+                        if (tab == 1) {
+                            filePath = target;
+                            fileDraft = "";
+                            showFile(target, result);
+                        }
+                        openEditor(target, targetRaw, targetVersion, selectedWorkspace, targetKey,
+                                targetDraft == null ? targetRaw : targetDraft[1], row, col);
+                    };
+                    if (targetDraft != null && !targetVersion.equals(targetDraft[0]))
+                        ui.confirm(localized(R.string.editor_draft_conflict), localized(R.string.editor_draft_conflict_detail),
+                                localized(R.string.editor_use_draft), open);
+                    else open.run();
+                }, owner::toast),
                 value -> {
                     if (raw.equals(value)) editorDrafts.remove(key);
                     else {
                         editorDrafts.put(key, new String[]{version, value});
                         if (editorDrafts.size() > 12) editorDrafts.remove(editorDrafts.keySet().iterator().next());
                     }
-                }).show();
+                });
+        editor.show();
+        if (line >= 0) editor.jumpTo(line, column);
     }
 
     private boolean previewable(JSONObject entry) {

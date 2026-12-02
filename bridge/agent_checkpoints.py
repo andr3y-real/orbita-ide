@@ -59,30 +59,41 @@ class AgentCheckpoints:
         with self.workspace.lock:
             self.recover(scope)
             changes = {}
+            originals = {}
+            full_edits = set()
             for edit in edits:
                 if not isinstance(edit, dict):
                     raise ValueError("Invalid edition.")
                 name, path = self.path(scope, edit.get("path"))
                 expected, text = edit.get("version"), edit.get("text")
                 target, replacement = edit.get("target"), edit.get("replacement")
-                if name in changes or not isinstance(expected, str):
-                    raise ValueError("Enter a unique path and the read version.")
-                current = self.read(path)
+                if not isinstance(expected, str):
+                    raise ValueError("Provide the version from the file read.")
+                if name in full_edits or (target is None and name in originals):
+                    raise ValueError(f"Use one full-file replacement or a series of surgical edits for {name}.")
+                if name not in originals:
+                    originals[name] = self.read(path)
+                current = originals[name]
                 if version(current["text"]) != expected:
                     raise ValueError(f"{name} changed since it was opened. Read again.")
+                source = changes[name]["after"]["text"] if name in changes else current["text"]
                 if target is not None:
                     if not isinstance(target, str) or not target or not isinstance(replacement, str):
                         raise ValueError("Enter non-empty target and replacement in text for surgical patch.")
-                    if current["text"] is None or target not in current["text"]:
+                    if source is None or target not in source:
                         raise ValueError(f"Target excerpt not found in {name}.")
-                    if current["text"].count(target) > 1 and not edit.get("replace_all"):
+                    if source.count(target) > 1 and not edit.get("replace_all"):
                         raise ValueError(f"Target excerpt appears multiple times in {name}; be more specific or use replace_all.")
-                    text = current["text"].replace(target, replacement) if edit.get("replace_all") else current["text"].replace(target, replacement, 1)
-                elif text is not None and not isinstance(text, str):
-                    raise ValueError("Enter the new text in a valid format.")
+                    text = source.replace(target, replacement, -1 if edit.get("replace_all") else 1)
+                else:
+                    full_edits.add(name)
+                    if text is not None and not isinstance(text, str):
+                        raise ValueError("Enter the new text in a valid format.")
                 if text is not None and len(text.encode("utf-8")) > READ_LIMIT:
                     raise ValueError("New text exceeds the editor limit.")
-                if current["text"] != text:
+                if current["text"] == text:
+                    changes.pop(name, None)
+                else:
                     changes[name] = {"before": current, "after": {"text": text, "mode": (current["mode"] or 0o600) if text is not None else None}}
             plan = {"changes": changes, "reverses": []}
             self.review(plan)

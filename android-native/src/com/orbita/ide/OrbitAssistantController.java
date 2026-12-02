@@ -202,6 +202,13 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         });
     }
 
+    @Override public void openFile(JSONObject payload, OrbitAssistantView.Result callback) {
+        bridge.openFile(payload, new OrbitAssistantBridge.Reply() {
+            @Override public void success(JSONObject value) { if (!destroyed) callback.success(value); }
+            @Override public void failure(String message) { if (!destroyed) callback.failure(message); }
+        });
+    }
+
     @Override public void importFiles(String workspace, String folder, java.util.List<android.net.Uri> files,
                                       OrbitAssistantView.Result callback) {
         bridge.importFiles(workspace, folder, files, new OrbitAssistantBridge.Reply() {

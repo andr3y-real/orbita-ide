@@ -149,13 +149,13 @@ class GoogleIDEProvider:
         return self.accounts.selection()
 
     def turn_selected(self, selected, history, tools, instructions, emit, cancelled, *, search=False,
-                      on_grounding=None, on_account=None, on_usage=None, io_timeout=None):
+                      on_grounding=None, on_account=None, on_usage=None, io_timeout=None, required_tool=None):
         tried = {selected["account_id"]}
         while not cancelled():
             try:
                 options = {"io_timeout": io_timeout} if io_timeout is not None else {}
                 return self._turn_once(selected, history, tools, instructions, emit, cancelled,
-                                       search=search, on_grounding=on_grounding, on_usage=on_usage, **options)
+                                       search=search, on_grounding=on_grounding, on_usage=on_usage, required_tool=required_tool, **options)
             except ProviderQuotaError:
                 if not hasattr(self.accounts, "fallback_accounts") or not callable(on_account):
                     raise
@@ -170,7 +170,7 @@ class GoogleIDEProvider:
         return []
 
     def _turn_once(self, selected, history, tools, instructions, emit, cancelled, *, search=False, on_grounding=None,
-                   on_usage=None, io_timeout=None):
+                   on_usage=None, io_timeout=None, required_tool=None):
         try:
             row = self.accounts.get(selected["account_id"])
             token = self.accounts.access(selected["account_id"])
@@ -188,6 +188,10 @@ class GoogleIDEProvider:
                         "tools": ([{"googleSearch": {}}] if search else
                                   [{"functionDeclarations": declarations}] if declarations else [])},
         }
+        if required_tool:
+            body["request"]["toolConfig"] = {"functionCallingConfig": {
+                "mode": "ANY", "allowedFunctionNames": [required_tool],
+            }}
         level = selected.get("thinking_level")
         if level is not None:
             models = json.loads(row.get("models") or "[]")
@@ -249,6 +253,10 @@ class GoogleIDEProvider:
                 return result
             except (HTTPError, URLError, TimeoutError, ConnectionError, IncompleteRead, EOFError, OSError,
                     KeyError, TypeError, ValueError, ProviderError) as exc:
+                if cancelled():
+                    if isinstance(exc, HTTPError):
+                        exc.close()
+                    return []
                 reason = exc.reason if isinstance(exc, URLError) and not isinstance(exc, HTTPError) else exc
                 retryable = False
                 if isinstance(exc, HTTPError):

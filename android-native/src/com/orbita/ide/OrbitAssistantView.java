@@ -60,6 +60,7 @@ public final class OrbitAssistantView {
     public interface Host {
         void navigate(String route);
         void request(String action, JSONObject payload, Result callback);
+        void openFile(JSONObject payload, Result callback);
         void stream(String action, JSONObject payload, Stream callback);
         void importFiles(String workspace, String folder, java.util.List<android.net.Uri> files, Result callback);
         void play(String text);
@@ -113,6 +114,7 @@ public final class OrbitAssistantView {
     private final ArrayList<Message> messages = new ArrayList<>();
     private ChatScreen currentChat;
     private String activeSession = "";
+    private boolean openTeamOnReply;
     private String chatProject = "";
     private String focusPath = "";
     private boolean focusChanging;
@@ -459,6 +461,8 @@ public final class OrbitAssistantView {
     private void cancelFromHome() {
         if (!sending || cancelRequested) return;
         cancelRequested = true;
+        resetSubagents();
+        if (currentChat != null) currentChat.drawExecution();
         updateHomeDynamic();
         if (!pendingChatId.isEmpty()) {
             request("chat.cancel", json("id", pendingChatId), answer -> {
@@ -586,6 +590,12 @@ public final class OrbitAssistantView {
             }
             if (session != null) switchChat(session.isNull("project_id") ? "" : session.optString("project_id"), session.optString("id"));
         }, error -> { });
+    }
+
+    void refreshAfterTeamClose(String session) {
+        if (!activeSession.equals(session) || sending) return;
+        if (currentChat != null) currentChat.setTeamMode(false);
+        readHistory(true);
     }
 
     private void readHistory(boolean force) {
@@ -718,6 +728,11 @@ public final class OrbitAssistantView {
 
     private void send(String message, java.util.List<OrbitAssistantImages.Item> attachments,
                       java.util.List<JSONObject> files, Message anchor) {
+        send(message, attachments, files, anchor, null);
+    }
+
+    private void send(String message, java.util.List<OrbitAssistantImages.Item> attachments,
+                      java.util.List<JSONObject> files, Message anchor, JSONObject teamAction) {
         if (sending || loadingChat || focusChanging) return;
         if (message.trim().isEmpty() && attachments.isEmpty() && files.isEmpty()
                 && (anchor == null || !anchor.hasFiles())) return;
@@ -734,13 +749,15 @@ public final class OrbitAssistantView {
         Message response = new Message("", false, now, "");
         JSONObject payload = json("text", submitted, "access", devMode ? "manual" : "off", "type", devMode ? "dev" : "chat",
                 "web_search", prefs.getBoolean("webSearch", false),
-                "plan_mode", prefs.getBoolean("planMode", false));
+                "plan_mode", devMode && prefs.getBoolean("planMode", false),
+                "team_mode", devMode && (teamAction != null || prefs.getBoolean("devTeamMode", false)));
         if (!attachments.isEmpty()) {
             JSONArray encoded = new JSONArray();
             for (OrbitAssistantImages.Item item : attachments) encoded.put(item.payload());
             put(payload, "images", encoded);
         }
         if (!files.isEmpty()) put(payload, "files", new JSONArray(files));
+        if (teamAction != null) put(payload, "team_action", teamAction);
         if (anchor != null) put(payload, "rewind_id", anchor.id);
         if (!activeSession.isEmpty()) put(payload, "session_id", activeSession);
         if (!chatProject.isEmpty()) put(payload, "project_id", chatProject);
@@ -752,7 +769,7 @@ public final class OrbitAssistantView {
         JSONObject payload = json("text", user.text, "access", devMode ? "manual" : "off",
                 "type", devMode ? "dev" : "chat", "session_id", activeSession, "retry_id", user.id,
                 "web_search", prefs.getBoolean("webSearch", false),
-                "plan_mode", prefs.getBoolean("planMode", false),
+                "plan_mode", devMode && prefs.getBoolean("planMode", false),
                 "request_id", java.util.UUID.randomUUID().toString());
         if (!chatProject.isEmpty()) put(payload, "project_id", chatProject);
         startChat("chat", payload, user, new Message("", false, user.at, ""), null);
@@ -769,6 +786,9 @@ public final class OrbitAssistantView {
 
     private void startChat(String action, JSONObject payload, Message user, Message response, Message anchor) {
         if (sending || loadingChat || focusChanging) return;
+        if (messages.isEmpty() && currentChat != null && !action.equals("chat.poll")) {
+            currentChat.departConversationBanner();
+        }
         chatError = "";
         chatProgress = null;
         lastTerminal = null;
@@ -777,6 +797,8 @@ public final class OrbitAssistantView {
         monitorLogs.clear();
         chatCancelled = false;
         resetSubagents();
+        String teamAction = object(payload, "team_action").optString("action");
+        openTeamOnReply = teamAction.equals("reply") || teamAction.equals("discuss");
         executionAnchor = null;
         executionSequence = 0;
         executionExpanded = false;
@@ -863,6 +885,7 @@ public final class OrbitAssistantView {
                     if (result.optJSONObject("terminal") != null) lastTerminal = result.optJSONObject("terminal");
                     boolean updated = consumeExecution(result.optJSONArray("events"));
                     updated |= updateSubagents(result);
+                    if (currentChat != null) currentChat.openDiscussionWhenReady(result.optString("id"));
                     boolean changed = !controlState(previously).equals(controlState(chatProgress));
                     if (updated || changed) drawHome();
                     if (currentChat != null && (updated || changed)) {
@@ -914,7 +937,10 @@ public final class OrbitAssistantView {
                     pendingChatId = "";
                     drawHome();
                     if (currentChat != null) {
+                        if (devMode && !chatCancelled && result.optBoolean("team_mode_started"))
+                            currentChat.setTeamMode(true);
                         currentChat.finishResponse(response);
+                        if (result.optBoolean("team_discussed") && !chatCancelled) currentChat.offerTeamChoice();
                         if (result.optJSONObject("usage") != null) currentChat.updateContextPill();
                         else refreshUsage();
                     }
@@ -944,9 +970,73 @@ public final class OrbitAssistantView {
         };
     }
 
+    private JSONObject executionTeam = new JSONObject();
+
+    void addTeamMarkdown(LinearLayout container, String source) {
+        if (source.isEmpty()) return;
+        String[] lines = source.split("\n", -1);
+        StringBuilder prose = new StringBuilder();
+        for (int i = 0; i < lines.length; i++) {
+            boolean table = i + 1 < lines.length && lines[i].startsWith("|")
+                    && lines[i + 1].matches("[| :\\-]+") && lines[i + 1].contains("---");
+            if (!table) {
+                if (prose.length() > 0) prose.append('\n');
+                prose.append(lines[i]);
+                continue;
+            }
+            addTeamProse(container, prose.toString());
+            prose.setLength(0);
+            LinearLayout grid = ui.column();
+            grid.setBackground(ui.background(SURFACE, 8, BORDER));
+            addTeamTableRow(grid, lines[i], true);
+            i += 2;
+            while (i < lines.length && lines[i].startsWith("|")) {
+                ui.add(grid, ui.line(), MATCH, 1);
+                addTeamTableRow(grid, lines[i++], false);
+            }
+            i--;
+            android.widget.HorizontalScrollView horizontal = new android.widget.HorizontalScrollView(activity);
+            horizontal.setFillViewport(true);
+            horizontal.addView(grid);
+            ui.gap(container, 7);
+            ui.add(container, horizontal, MATCH, WRAP);
+            ui.gap(container, 7);
+        }
+        addTeamProse(container, prose.toString());
+    }
+
+    private void addTeamProse(LinearLayout container, String source) {
+        String content = source.trim();
+        if (content.isEmpty()) return;
+        TextView text = ui.text(content, 13, BODY);
+        text.setLineSpacing(ui.dp(3), 1.05f);
+        if (currentChat != null) {
+            if (currentChat.addCodeBlocks(container, content, MATCH, null)) return;
+            currentChat.applyMarkdown(text, content, null);
+        }
+        text.setTextIsSelectable(true);
+        ui.add(container, text, MATCH, WRAP);
+    }
+
+    private void addTeamTableRow(LinearLayout grid, String line, boolean heading) {
+        LinearLayout row = ui.row();
+        row.setGravity(Gravity.TOP);
+        String[] cells = line.replaceFirst("^\\|", "").replaceFirst("\\|\\s*$", "").split("\\|", -1);
+        for (String cell : cells) {
+            if (row.getChildCount() > 0) ui.add(row, ui.line(), 1, MATCH);
+            TextView text = ui.text(cell.trim(), 12, heading ? TEXT : BODY);
+            if (currentChat != null) currentChat.applyMarkdown(text, cell.trim(), null);
+            if (heading) text.setTypeface(text.getTypeface(), Typeface.BOLD);
+            ui.padding(text, 9, 7);
+            ui.add(row, text, 115, WRAP);
+        }
+        ui.add(grid, row, WRAP, WRAP);
+    }
+
     private void resetSubagents() {
         subagents = new JSONArray();
         subagentJobId = "";
+        executionTeam = new JSONObject();
         if (currentChat != null && currentChat.subagentSheet != null) {
             currentChat.subagentSheet.dismiss();
             currentChat.subagentSheet = null;
@@ -954,12 +1044,19 @@ public final class OrbitAssistantView {
     }
 
     private boolean updateSubagents(JSONObject result) {
+        if (cancelRequested || isCancelledChat(result) || "stopping".equals(result.optString("state"))) {
+            boolean changed = !subagentJobId.isEmpty();
+            if (changed) resetSubagents();
+            return changed;
+        }
         JSONArray latest = array(result, "subagents");
-        if (subagents.toString().equals(latest.toString())) return false;
+        JSONObject team = object(result, "team");
+        if (subagents.toString().equals(latest.toString()) && executionTeam.toString().equals(team.toString())) return false;
         subagents = latest;
+        executionTeam = team;
         subagentJobId = result.optString("id");
         if (currentChat != null && currentChat.subagentSheet != null) {
-            currentChat.subagentSheet.update(subagentJobId, latest);
+            currentChat.subagentSheet.update(subagentJobId, latest, team);
         }
         return true;
     }
@@ -1135,6 +1232,7 @@ public final class OrbitAssistantView {
             case "write_file": verb = done ? localized(R.string.ui_wrote) : localized(R.string.ui_writing); break;
             case "edit_file":
             case "edit_files": verb = done ? localized(R.string.ui_edited) : localized(R.string.ui_editing); break;
+            case "read_files":
             case "read_file": verb = done ? localized(R.string.ui_read) : localized(R.string.ui_reading); break;
             case "list_files": verb = done ? localized(R.string.ui_listed) : localized(R.string.ui_listing); break;
             case "search_web": verb = done ? localized(R.string.searched_the_web) : localized(R.string.searching_the_web_2); break;
@@ -1160,6 +1258,10 @@ public final class OrbitAssistantView {
             case "git_switch": verb = done ? localized(R.string.switched_branches) : localized(R.string.switching_branches); break;
             case "restore_checkpoint": verb = done ? localized(R.string.ui_restored_checkpoint) : localized(R.string.ui_restoring_checkpoint); break;
             case "list_checkpoints": verb = done ? localized(R.string.ui_listed_checkpoints) : localized(R.string.ui_listing_checkpoints); break;
+            case "TeamCreate": verb = localized(R.string.team_create_title); break;
+            case "TeamDiscuss": verb = localized(R.string.team_discuss_activity); break;
+            case "TeamDelete": verb = localized(R.string.team_close_title); break;
+            case "SendMessage": verb = localized(R.string.team_assign_title); break;
             case "invoke_subagent": verb = done ? localized(R.string.delegate_task) : localized(R.string.delegating_task); break;
             case "ask_user": verb = done ? localized(R.string.received_the_decision) : localized(R.string.requesting_decision); break;
             case "enter_plan_mode": verb = localized(done ? R.string.plan_enabled : R.string.plan_entering); break;
@@ -1268,6 +1370,7 @@ public final class OrbitAssistantView {
         final LinearLayout frame = columnOver(shell);
         final ScrollView scroll = ui.scroll();
         final LinearLayout feed = ui.column();
+        final FrameLayout timeline = new FrameLayout(activity);
         final EditText draft = ui.field(localized(R.string.ask_orbita), "", true);
         final TextView statusText = ui.text("", 11, MUTED);
         final FrameLayout sendControl = new FrameLayout(activity);
@@ -1275,8 +1378,9 @@ public final class OrbitAssistantView {
         final LinearLayout execution = ui.column();
         final TextView executionHeadline = ui.title("", 12);
         private OrbitSubagentSheet subagentSheet;
-        final TextView subagentButton = ui.button(localized(R.string.ui_subagents), this::showSubagents);
-        final android.widget.ProgressBar executionSpinner = new android.widget.ProgressBar(activity);
+        final TextView subagentButton = ui.title(localized(R.string.ui_subagents), 12);
+        final TextView wakeupButton = ui.button("", this::showWakeup);
+        final View executionDot = ui.runningDot();
         final LinearLayout todoBox = ui.column();
         private JSONArray renderedTodos;
         final LinearLayout executionLog = ui.column();
@@ -1305,8 +1409,10 @@ public final class OrbitAssistantView {
         final OrbitAssistantViewVisual.ShimmerLabel thinkingLabel = new OrbitAssistantViewVisual.ShimmerLabel(activity);
         final TextView thinkingQuery = ui.text("", 11, MUTED);
         final ImageView thinkingIcon = ui.icon("search", 14, TEXT);
-        final TextView webButton = ui.pill("Web", "search", false, this::toggleWeb);
+        final ImageView webButton = ui.iconButton("search", localized(R.string.web_search_disabled), 15, this::toggleWeb);
         final TextView planButton = ui.pill(localized(R.string.plan_toggle), "plan", false, this::togglePlan);
+        final TextView teamButton = ui.pill(localized(R.string.team_hub), "contacts", false,
+                () -> setTeamMode(!prefs.getBoolean("devTeamMode", false)));
         final LinearLayout planBanner = ui.row();
         final TextView planBannerText = ui.title("", 11);
         final android.widget.ProgressBar planSpinner = new android.widget.ProgressBar(activity, null,
@@ -1378,7 +1484,6 @@ public final class OrbitAssistantView {
 
             feed.setPadding(ui.dp(14), ui.dp(9), ui.dp(14), ui.dp(8));
             scroll.addView(feed, new ScrollView.LayoutParams(MATCH, WRAP));
-            FrameLayout timeline = new FrameLayout(activity);
             timeline.addView(scroll, new FrameLayout.LayoutParams(MATCH, MATCH));
             FrameLayout.LayoutParams jumpLayout = new FrameLayout.LayoutParams(ui.dp(38), ui.dp(38),
                     Gravity.BOTTOM | Gravity.RIGHT);
@@ -1395,7 +1500,7 @@ public final class OrbitAssistantView {
 
             conversation.addView(ui.line(), new LinearLayout.LayoutParams(MATCH, 1));
             ui.padding(thinking, 10, 4);
-            thinking.setBackground(ui.background(SURFACE, 16, BORDER));
+            thinking.setBackgroundColor(BG);
             ui.add(thinking, thinkingIcon, 18, 23);
             ui.add(thinking, thinkingDots, WRAP, WRAP);
             thinkingLabel.setPulseView(thinkingIcon);
@@ -1427,9 +1532,11 @@ public final class OrbitAssistantView {
             updateContextPill();
             ui.add(modelRow, contextPill, WRAP, 25);
             ui.gap(modelRow, 5);
-            ui.add(modelRow, webButton, 58, 27);
+            ui.add(modelRow, webButton, 34, 30);
             ui.gap(modelRow, 5);
             ui.add(modelRow, planButton, WRAP, 27);
+            ui.gap(modelRow, 5);
+            ui.add(modelRow, teamButton, WRAP, 27);
             ui.gap(modelRow, 10);
 
             planBanner.setBackground(ui.background(SURFACE, 10, BORDER));
@@ -1471,7 +1578,7 @@ public final class OrbitAssistantView {
             }), WRAP, 27);
             ui.add(conversation, editBar, MATCH, 31);
             ui.padding(footer, 4, 3);
-            footer.setBackground(ui.background(0xff181818, 23, BORDER));
+            footer.setBackground(ui.background(SURFACE, 16, BORDER));
             ui.add(footer, plus(), 36, 36);
             draft.setText(initial);
             draft.setSelectAllOnFocus(false);
@@ -1599,6 +1706,8 @@ public final class OrbitAssistantView {
             statusText.setVisibility(development ? View.INVISIBLE : View.VISIBLE);
             moveIndicator(modeToggle, modeSelection, modes, development ? 1 : 0, true, animate);
             refreshModelButton();
+            updatePlan();
+            updateTeamToggle();
             setTab(tab, false);
             if (animate && changed && development) {
                 ui.reveal(devActions, -8, 0);
@@ -1704,18 +1813,33 @@ public final class OrbitAssistantView {
 
         private void updateWeb() {
             boolean enabled = prefs.getBoolean("webSearch", false);
-            webButton.setBackground(ui.ripple(enabled ? 0xff343434 : ITEM, 8, BORDER));
+            webButton.setBackground(ui.ripple(enabled ? ITEM : 0, 8, enabled ? BORDER : 0));
+            webButton.setAlpha(enabled ? 1f : .68f);
             webButton.setSelected(enabled);
             webButton.setContentDescription(enabled ? localized(R.string.web_search_enabled) : localized(R.string.web_search_disabled));
         }
 
         private void togglePlan() {
+            if (!devMode) return;
             boolean next = !prefs.getBoolean("planMode", false);
             prefs.edit().putBoolean("planMode", next).apply();
             updatePlan();
         }
 
+        private void setTeamMode(boolean enabled) {
+            prefs.edit().putBoolean("devTeamMode", enabled).apply();
+            updateComposer();
+        }
+
+        private void updateTeamToggle() {
+            teamButton.setVisibility(devMode ? View.VISIBLE : View.GONE);
+            boolean enabled = prefs.getBoolean("devTeamMode", false);
+            OrbitPlanSheet.styleToggle(ui, teamButton, enabled);
+            teamButton.setContentDescription(localized(enabled ? R.string.team_mode_on : R.string.team_mode_off));
+        }
+
         private void updatePlan() {
+            planButton.setVisibility(devMode ? View.VISIBLE : View.GONE);
             boolean enabled = prefs.getBoolean("planMode", false);
             OrbitPlanSheet.styleToggle(ui, planButton, enabled);
             planButton.setContentDescription(localized(enabled ? R.string.plan_enabled : R.string.plan_disabled));
@@ -1728,7 +1852,7 @@ public final class OrbitAssistantView {
                     && chatProgress.optBoolean("plan_mode", false)
                     && !phase.equals("waiting_for_approval") && !phase.equals("unknown")
                     && !phase.equals("paused_quota");
-            boolean visible = working || (!sending && prefs.getBoolean("planMode", false));
+            boolean visible = devMode && (working || (!sending && prefs.getBoolean("planMode", false)));
             boolean wasVisible = planBanner.getVisibility() == View.VISIBLE;
             planBannerText.setText(localized(working ? R.string.plan_preparing : R.string.plan_mode));
             planSpinner.setVisibility(working && android.animation.ValueAnimator.areAnimatorsEnabled()
@@ -2047,6 +2171,9 @@ public final class OrbitAssistantView {
             if (devMode) {
                 menuItem(labels, icons, actions, localized(R.string.project_folder), "folder", this::recentFolders);
                 menuItem(labels, icons, actions, localized(R.string.run_project), "play", this::runProject);
+                menuItem(labels, icons, actions, localized(R.string.team_hub), "contacts", this::showTeamHub);
+                menuItem(labels, icons, actions, localized(R.string.mcp_catalog), "code",
+                        () -> new OrbitMcpCatalog(OrbitAssistantView.this, activeSession).show());
                 menuItem(labels, icons, actions, localized(R.string.restore_points), "clock", OrbitAssistantView.this::showCheckpoints);
             }
             menuItem(labels, icons, actions, localized(R.string.account_and_model), "ai", () -> host.navigate("accounts"));
@@ -2280,11 +2407,10 @@ public final class OrbitAssistantView {
         }
 
         private void buildExecution() {
-            ui.padding(execution, 9, 4);
-            execution.setBackground(ui.background(SURFACE, 9, BORDER));
+            ui.padding(execution, 2, 2);
+            execution.setBackgroundColor(BG);
             LinearLayout header = ui.row();
-            executionSpinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(TEXT));
-            ui.add(header, executionSpinner, 14, 14);
+            ui.add(header, executionDot, 6, 6);
             ui.gap(header, 6);
             ui.flex(header, executionHeadline);
             ui.add(header, executionChevron, 25, 24);
@@ -2303,7 +2429,12 @@ public final class OrbitAssistantView {
             todoBox.setVisibility(View.GONE);
             ui.add(execution, todoBox, MATCH, WRAP);
             ui.add(execution, monitorCards, MATCH, WRAP);
-            ui.add(execution, subagentButton, MATCH, WRAP);
+            subagentButton.setGravity(Gravity.CENTER_VERTICAL);
+            subagentButton.setTextColor(MUTED);
+            ui.padding(subagentButton, 8, 0);
+            ui.clickable(subagentButton, 0, 8, 0, this::showSubagents);
+            ui.add(execution, subagentButton, MATCH, 40);
+            ui.add(execution, wakeupButton, MATCH, WRAP);
             executionViewport.addView(executionLog);
             ui.add(execution, executionViewport, MATCH, 220);
         }
@@ -2351,20 +2482,26 @@ public final class OrbitAssistantView {
         }
 
         void drawExecution() {
-            boolean show = devMode ? (sending || !executionEvents.isEmpty() || subagents.length() > 0 || (currentTodos != null && currentTodos.length() > 0)) : hasChatToolActivity();
+            boolean show = devMode ? (sending || !executionEvents.isEmpty() || executionTeam.has("name") || subagents.length() > 0 || (currentTodos != null && currentTodos.length() > 0)) : hasChatToolActivity();
             boolean wasVisible = execution.getVisibility() == View.VISIBLE;
             execution.setVisibility(show ? View.VISIBLE : View.GONE);
             if (!show) return;
             if (!wasVisible) ui.reveal(execution, 6, 0);
             drawTodoBox();
             drawMonitorCards();
+            todoBox.setVisibility(executionExpanded && currentTodos != null && currentTodos.length() > 0 ? View.VISIBLE : View.GONE);
+            monitorCards.setVisibility(executionExpanded ? View.VISIBLE : View.GONE);
             String state = chatProgress == null ? "" : chatProgress.optString("state");
             boolean paused = state.equals("paused_quota");
             boolean waiting = paused || state.equals("waiting_for_approval") || state.equals("unknown");
-            executionSpinner.setVisibility(sending && !waiting ? View.VISIBLE : View.GONE);
+            double wakeAt = chatProgress == null ? 0 : chatProgress.optDouble("wake_at", 0);
+            executionDot.setVisibility(sending && !waiting && wakeAt == 0 ? View.VISIBLE : View.GONE);
+            wakeupButton.setVisibility(sending && wakeAt > 0 ? View.VISIBLE : View.GONE);
+            if (wakeAt > 0) wakeupButton.setText(wakeLabel(wakeAt));
             JSONObject latest = executionEvents.isEmpty() ? null : executionEvents.get(executionEvents.size() - 1);
             String result;
             if (sending && cancelRequested) result = localized(R.string.ui_stopping);
+            else if (sending && wakeAt > 0) result = localized(R.string.mvp_title_wakeup);
             else if (sending && paused) result = localized(R.string.paused_by_quota);
             else if (sending && chatProgress != null && chatProgress.optBoolean("monitor_waiting")) {
                 result = localized(R.string.monitor_waiting);
@@ -2374,18 +2511,12 @@ public final class OrbitAssistantView {
             int count = 0;
             for (JSONObject event : executionEvents) if (event.optString("type").startsWith("tool.")) count++;
             ui.single(executionHeadline);
-            executionHeadline.setText(result + (count > 0 ? " · " + count + (count == 1 ? localized(R.string.action) : localized(R.string.actions)) : ""));
+            executionHeadline.setText(result);
+            executionChevron.setContentDescription(count > 0 ? count + (count == 1
+                    ? localized(R.string.action) : localized(R.string.actions)) : localized(R.string.ui_activity));
             executionViewport.getLayoutParams().height = ui.dp(Math.min(220, Math.max(30, executionEvents.size() * 31)));
             executionViewport.setVisibility(executionExpanded ? View.VISIBLE : View.GONE);
-            subagentButton.setVisibility(subagents.length() > 0 ? View.VISIBLE : View.GONE);
-            int activeAgents = 0;
-            for (int i = 0; i < subagents.length(); i++) {
-                JSONObject agent = subagents.optJSONObject(i);
-                if (agent != null && OrbitSubagentSheet.isActive(agent)) activeAgents++;
-            }
-            String agentCount = localized(R.string.ui_subagents_2) + subagents.length();
-            if (activeAgents > 0) agentCount += " · " + activeAgents + (activeAgents == 1 ? localized(R.string.active) : " ativos");
-            subagentButton.setText(agentCount);
+            updateTeamSummary();
             float rotation = executionExpanded ? 180f : 0f;
             if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
                 executionChevron.animate().rotation(rotation).setDuration(200).start();
@@ -2398,8 +2529,19 @@ public final class OrbitAssistantView {
                     TextView line = ui.text((executionStepCompleted(event) ? "✓ " : "· ") + executionLabel(event), 11, TEXT);
                     ui.single(line);
                     line.setGravity(Gravity.CENTER_VERTICAL);
-                    ui.add(executionLog, line, MATCH, 31);
-                    ui.reveal(line, 4, Math.min(i * 25, 200));
+                    JSONObject tool = toolDetail(event);
+                    String checkpoint = tool == null ? "" : tool.optString("checkpoint_id");
+                    if (!sending && tool != null && "NotebookEdit".equals(tool.optString("name")) && !checkpoint.isEmpty()) {
+                        LinearLayout row = ui.row();
+                        ui.flex(row, line);
+                        ui.add(row, ui.pill(localized(R.string.notebook_restore), null, false,
+                                () -> restoreCheckpoint(activeSession, checkpoint)), WRAP, 36);
+                        ui.add(executionLog, row, MATCH, 38);
+                        ui.reveal(row, 4, Math.min(i * 25, 200));
+                    } else {
+                        ui.add(executionLog, line, MATCH, 31);
+                        ui.reveal(line, 4, Math.min(i * 25, 200));
+                    }
                 }
             }
         }
@@ -2425,14 +2567,133 @@ public final class OrbitAssistantView {
             }
         }
 
+        private final Runnable teamClock = this::updateTeamSummary;
+
+        private void updateTeamSummary() {
+            subagentButton.removeCallbacks(teamClock);
+            boolean team = executionTeam.has("name");
+            subagentButton.setVisibility(team || subagents.length() > 0 ? View.VISIBLE : View.GONE);
+            int activeAgents = 0;
+            long started = 0;
+            for (int i = 0; i < subagents.length(); i++) {
+                JSONObject agent = subagents.optJSONObject(i);
+                if (agent != null && OrbitSubagentSheet.isActive(agent)) {
+                    activeAgents++;
+                    if (started == 0 || agent.optLong("started_at") < started) started = agent.optLong("started_at");
+                }
+            }
+            String label = team ? localized(R.string.team_completed_activity) : localized(R.string.ui_subagents_2) + subagents.length();
+            if (activeAgents > 0) label += " · " + activity.getString(R.string.mvp_team_active, activeAgents);
+            if (activeAgents > 0 && started > 0) {
+                label += " · " + Math.max(0, System.currentTimeMillis() / 1000 - started) + " s";
+                if (subagentButton.isShown()) subagentButton.postDelayed(teamClock, 1000);
+            }
+            ui.single(subagentButton);
+            subagentButton.setText(label + "  ›");
+        }
+
+        private String wakeLabel(double wakeAt) {
+            String time = android.text.format.DateFormat.getTimeFormat(activity)
+                    .format(new java.util.Date((long) (wakeAt * 1000)));
+            return activity.getString(R.string.mvp_wakeup, time);
+        }
+
+        private void showWakeup() {
+            if (!sending || chatProgress == null) return;
+            String id = chatProgress.optString("id");
+            double wakeAt = chatProgress.optDouble("wake_at", 0);
+            if (wakeAt <= 0 || id.isEmpty()) return;
+            new OrbitAssistantSheet.Builder(ui).setTitle(localized(R.string.mvp_title_wakeup))
+                    .setMessage(wakeLabel(wakeAt))
+                    .setPositiveButton(localized(R.string.mvp_resume_now), (dialog, which) ->
+                            request("chat.wakeup.resume", json("id", id, "wake_at", wakeAt), this::acceptControl))
+                    .setNegativeButton(localized(R.string.mvp_cancel_wakeup), (dialog, which) ->
+                            ui.confirm(localized(R.string.mvp_cancel_wakeup), localized(R.string.mvp_cancel_wakeup_detail),
+                                    localized(R.string.mvp_cancel_wakeup), () -> {
+                                        if (id.equals(pendingChatId)) cancelResponse();
+                                    }))
+                    .show();
+        }
+
+        private void showTeamHub() {
+            if (sending && executionTeam.has("name") && !executionTeam.optBoolean("closed")) {
+                showSubagents();
+                return;
+            }
+            if (activeSession.isEmpty()) {
+                inviteTeam();
+                return;
+            }
+            String session = activeSession;
+            request("chat.team", json("session_id", session), reply -> {
+                if (!session.equals(activeSession) || currentChat != this || !devMode) return;
+                JSONObject team = reply.optJSONObject("team");
+                if (team == null) inviteTeam();
+                else {
+                    openTeamSheet(reply.optString("id"), array(reply, "subagents"), team);
+                    String phase = reply.optString("state");
+                    if (phase.equals("running") || phase.equals("queued") || phase.equals("waiting_for_approval")
+                            || phase.equals("paused_quota") || phase.equals("stopping")) subagentSheet.watch();
+                }
+            });
+        }
+
+        private void inviteTeam() {
+            if (sending || loadingChat || focusChanging) {
+                toast(localized(R.string.team_wait_for_run));
+                return;
+            }
+            setTeamMode(true);
+            toast(localized(R.string.team_turn_on_hint));
+            draft.requestFocus();
+        }
+
+        private void offerTeamChoice() {
+            if (!devMode || !shell.isShown() || subagentJobId.isEmpty() || !executionTeam.has("name")) return;
+            String session = activeSession;
+            new OrbitAssistantSheet.Builder(ui).setTitle(localized(R.string.team_wrap_title))
+                    .setMessage(localized(R.string.team_wrap_question))
+                    .setNegativeButton(localized(R.string.team_close_title), (dialog, which) -> {
+                        if (!session.equals(activeSession) || sending) return;
+                        if (subagentSheet != null) subagentSheet.dismiss();
+                        openTeamSheet(subagentJobId, subagents, executionTeam);
+                        subagentSheet.closeTeam();
+                    })
+                    .setPositiveButton(localized(R.string.team_join_action), (dialog, which) -> {
+                        if (!session.equals(activeSession) || sending) return;
+                        setTeamMode(true);
+                        if (subagentSheet != null) subagentSheet.dismiss();
+                        showSubagents();
+                    }).show();
+        }
+
         private void showSubagents() {
-            if (subagentJobId.isEmpty() || subagents.length() == 0) return;
-            String job = subagentJobId;
-            subagentSheet = new OrbitSubagentSheet(OrbitAssistantView.this, job, subagents, latest -> {
+            if (subagentJobId.isEmpty() || (subagents.length() == 0 && !executionTeam.has("name"))) return;
+            if (subagentSheet != null && subagentSheet.isShowing()) return;
+            openTeamSheet(subagentJobId, subagents, executionTeam);
+        }
+
+        private void openDiscussionWhenReady(String job) {
+            if (!openTeamOnReply || !devMode || !shell.isShown() || cancelRequested || subagents.length() == 0) return;
+            JSONArray messages = array(executionTeam, "mailbox");
+            for (int i = messages.length() - 1; i >= 0; i--) {
+                JSONObject item = messages.optJSONObject(i);
+                if (item == null || !job.equals(item.optString("job_id"))) continue;
+                if (!item.optString("kind").equals("reply") && !item.optString("kind").equals("discussion")) continue;
+                openTeamOnReply = false;
+                showSubagents();
+                return;
+            }
+        }
+
+        private void openTeamSheet(String job, JSONArray agents, JSONObject team) {
+            subagentSheet = new OrbitSubagentSheet(OrbitAssistantView.this, job, agents, team, latest -> {
                 if (!job.equals(subagentJobId)) return;
                 subagents = latest;
                 drawExecution();
-            }, value -> copyText(localized(R.string.subagent_result), value));
+            }, value -> copyText(localized(R.string.subagent_result), value),
+                    sending ? "" : activeSession,
+                    prefs.getBoolean("planMode", false));
         }
 
         void updateStatus() {
@@ -2462,6 +2723,8 @@ public final class OrbitAssistantView {
             } else if (sending && !cancelRequested && (phase.equals("waiting_for_approval") || phase.equals("unknown"))) {
                 if (planReview || planQuestion) {
                     showPlanDecision(control, planReview);
+                } else if (control != null && teamRequest(control.optString("title"))) {
+                    showTeamDecision(control);
                 } else if (control != null && !control.optString("diff").isEmpty()) {
                     showInlineReview(control);
                 } else {
@@ -2500,7 +2763,34 @@ public final class OrbitAssistantView {
         private void acceptControl(JSONObject result) {
             if (!sending || !pendingChatId.equals(result.optString("id", pendingChatId))) return;
             chatProgress = result;
+            drawExecution();
             updateControl();
+        }
+
+        private void showTeamDecision(JSONObject control) {
+            JSONObject coordination = coordinationOf(control);
+            String tool = control.optString("title");
+            LinearLayout row = ui.row();
+            row.setBackground(ui.background(SURFACE, 10, BORDER));
+            ui.padding(row, 11, 6);
+            ui.add(row, ui.icon("contacts", 16, MUTED), 22, 24);
+            ui.gap(row, 8);
+            LinearLayout summary = ui.column();
+            ui.add(summary, ui.title(localized(teamTitle(tool)), 13), MATCH, WRAP);
+            String target = coordination.optString(tool.equals("SendMessage") ? "recipient" : "name");
+            if (!target.isEmpty()) {
+                TextView name = ui.text(OrbitSubagentSheet.displayName(target), 11, MUTED);
+                ui.single(name);
+                ui.add(summary, name, MATCH, WRAP);
+            }
+            ui.flex(row, summary);
+            ui.gap(row, 8);
+            ui.add(row, ui.icon("chevron", 14, MUTED), 22, 30);
+            row.setContentDescription(localized(teamTitle(tool)) + " · " + localized(R.string.team_approval_review));
+            ui.clickable(row, SURFACE, 10, BORDER,
+                    () -> presentControl("chat", chatProgress.optString("id"), control, this::acceptControl));
+            ui.add(approvals, row, MATCH, 52);
+            ui.reveal(row, 6, 0);
         }
 
         private void showInlineReview(JSONObject control) {
@@ -2518,9 +2808,15 @@ public final class OrbitAssistantView {
                 }
             }
             ui.gap(card, 6);
+            Runnable review = () -> presentControl("chat", chatProgress.optString("id"), control, this::acceptControl);
+            if (control.has("notebook_summary")) {
+                ui.add(card, ui.pill(localized(R.string.notebook_cell), "code", false, review), WRAP, 40);
+                ui.add(approvals, card, MATCH, WRAP);
+                ui.reveal(card, 8, 0);
+                return;
+            }
             OrbitDiffView diff = new OrbitDiffView(ui, control.optString("diff"));
-            ui.add(card, diff.summary(() -> presentControl("chat", chatProgress.optString("id"),
-                    control, this::acceptControl)), MATCH, WRAP);
+            ui.add(card, diff.summary(review), MATCH, WRAP);
             ui.gap(card, 8);
             LinearLayout buttons = ui.row();
             TextView reject = ui.pill(localized(R.string.ui_decline), null, false, () -> decideInline(control, false, buttons));
@@ -2669,7 +2965,9 @@ public final class OrbitAssistantView {
             boolean ready = !loadingChat && !focusChanging
                     && (canSteer || (sending ? !pendingChatId.isEmpty() && !cancelRequested : hasDraft));
             mic.setVisibility(devMode ? View.GONE : View.VISIBLE);
-            draft.setHint(devMode ? localized(R.string.ask_for_a_change) : localized(R.string.ask_orbita));
+            updateTeamToggle();
+            draft.setHint(devMode ? localized(prefs.getBoolean("devTeamMode", false)
+                    ? R.string.team_prompt : R.string.ask_for_a_change) : localized(R.string.ask_orbita));
             if (!glyph.equals(composerGlyph) || ready != composerReady) {
                 boolean animate = !composerGlyph.isEmpty() && !glyph.equals(composerGlyph);
                 composerGlyph = glyph;
@@ -2788,6 +3086,7 @@ public final class OrbitAssistantView {
             if (!sending || pendingChatId.isEmpty() || cancelRequested) return;
             String id = pendingChatId;
             cancelRequested = true;
+            resetSubagents();
             updateComposer();
             updateControl();
             drawExecution();
@@ -2821,6 +3120,10 @@ public final class OrbitAssistantView {
         }
 
         private void render(boolean follow) {
+            if (departingBanner != null && departureGeneration != chatGeneration) {
+                timeline.removeView(departingBanner);
+                departingBanner = null;
+            }
             int position = scroll.getScrollY();
             contents.clear();
             messageRows.clear();
@@ -2828,6 +3131,7 @@ public final class OrbitAssistantView {
             feed.removeAllViews();
             if (messages.isEmpty()) {
                 if (loadingChat) dayMarker(localized(R.string.loading_conversation));
+                else if (!sending && (chatError == null || chatError.isEmpty())) addConversationBanner();
 
             } else {
                 String previous = "";
@@ -2871,11 +3175,44 @@ public final class OrbitAssistantView {
             }
         }
 
+        private OrbitConversationBanner conversationBanner;
+        private OrbitConversationBanner departingBanner;
+        private long bannerGeneration = -1;
+        private long departureGeneration = -1;
+
+        private void addConversationBanner() {
+            if (conversationBanner == null || bannerGeneration != chatGeneration) {
+                conversationBanner = new OrbitConversationBanner(activity);
+                bannerGeneration = chatGeneration;
+            }
+            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(MATCH,
+                    ui.dp(OrbitConversationBanner.HEIGHT_DP));
+            layout.setMargins(-feed.getPaddingLeft(), ui.dp(12), -feed.getPaddingRight(), 0);
+            feed.addView(conversationBanner, layout);
+        }
+
+        private void departConversationBanner() {
+            OrbitConversationBanner banner = conversationBanner;
+            if (banner == null || banner.getParent() != feed || !banner.isShown()
+                    || banner.getHeight() == 0 || !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+            if (departingBanner != null) timeline.removeView(departingBanner);
+            FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(MATCH, banner.getHeight());
+            position.topMargin = feed.getTop() + banner.getTop() - scroll.getScrollY();
+            feed.removeView(banner);
+            conversationBanner = null;
+            departingBanner = banner;
+            departureGeneration = chatGeneration;
+            timeline.addView(banner, 0, position);
+            banner.launch(() -> {
+                timeline.removeView(banner);
+                if (banner == departingBanner) departingBanner = null;
+            });
+        }
+
         private void dayMarker(String label) {
             TextView date = ui.text(label, 10, MUTED);
             date.setGravity(Gravity.CENTER);
-            ui.padding(date, 10, 3);
-            date.setBackground(ui.background(SURFACE, 12, BORDER));
+            ui.padding(date, 7, 2);
             LinearLayout divider = ui.row();
             divider.addView(ui.line(), new LinearLayout.LayoutParams(0, 1, 1));
             ui.gap(divider, 5);
@@ -2973,14 +3310,13 @@ public final class OrbitAssistantView {
             int maxWidth = message.mine ? Math.round(width * .74f) - ui.dp(24) : width - ui.dp(28);
             if (message.mine) {
                 ui.padding(bubble, 12, 8);
-                bubble.setBackground(ui.background(0xff1e1e1e, 12, 0xff2c2c2c));
+                bubble.setBackground(ui.background(ITEM, 14, 0));
             } else {
                 LinearLayout header = ui.row();
                 ui.add(header, ui.moon(19), 31, 31);
                 ui.gap(header, 9);
                 LinearLayout name = ui.column();
                 ui.add(name, ui.title("Órbita", 13), MATCH, WRAP);
-                ui.add(name, ui.text(devMode ? localized(R.string.ui_agent_development) : localized(R.string.ui_personal_assistant), 10, MUTED), MATCH, WRAP);
                 ui.flex(header, name);
                 if (prefs.getBoolean("chatTimestamps", true)) ui.add(header, clock(message, false), WRAP, WRAP);
                 ui.add(row, header, MATCH, 33);
@@ -3003,7 +3339,10 @@ public final class OrbitAssistantView {
                 ui.add(bubble, body, WRAP, WRAP);
                 contents.put(message, body);
             }
-            if (!message.mine) showMessageImages(bubble, message);
+            if (!message.mine) {
+                showMessageImages(bubble, message);
+                if (message != pendingResponse && devMode) addFileActions(bubble, message.text);
+            }
             ui.add(row, bubble, message.mine ? WRAP : MATCH, WRAP);
             if (sources != null && sources.length() > 0) addSources(row, message, sources);
             if (message == animatedMessage) {
@@ -3042,6 +3381,41 @@ public final class OrbitAssistantView {
             messageRows.put(message, row);
             boolean hasImages = message.remoteImages != null && message.remoteImages.length() > 0;
             if (message == pendingResponse && message.text.isEmpty() && !hasImages && !showActivity) row.setVisibility(View.GONE);
+        }
+
+        private void addFileActions(LinearLayout bubble, String content) {
+            String workspace = focusWorkspace.isEmpty() ? projectWorkspace : focusWorkspace;
+            if (workspace.isEmpty() || content.indexOf('`') < 0) return;
+            String folder = focusWorkspace.isEmpty() ? projectPath : focusPath;
+            String folderPrefix = folder.isEmpty() ? "" : folder + "/";
+            String workspacePrefix = focusWorkspace.isEmpty() ? folderPrefix : "";
+            OrbitChatMarkdown document = OrbitChatMarkdown.parse(content);
+            java.util.Set<String> opened = new java.util.HashSet<>();
+            for (OrbitChatMarkdown.Run run : document.runs) {
+                if (run.style != OrbitChatMarkdown.Style.CODE) continue;
+                String token = document.text.substring(run.start, run.end).trim();
+                String path = token;
+                if (token.startsWith("~/")) {
+                    path = token.substring(2);
+                    if (!path.startsWith(folderPrefix)) continue;
+                    path = workspacePrefix + path.substring(folderPrefix.length());
+                } else {
+                    if (token.startsWith("/") || token.chars().anyMatch(Character::isWhitespace)) continue;
+                    path = workspacePrefix + (token.startsWith("./") ? token.substring(2) : token);
+                }
+                String name = path.substring(path.lastIndexOf('/') + 1);
+                int dot = name.lastIndexOf('.');
+                if (dot <= 0 || token.indexOf(':') >= 0) continue;
+                String extension = name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+                String mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+                if (!"apk".equals(extension) && (mime == null || mime.startsWith("text/")
+                        || mime.equals("application/json") || mime.equals("application/xml"))) continue;
+                String relative = path;
+                if (!opened.add(relative)) continue;
+                String label = localized(R.string.open_with) + " · " + name;
+                ui.add(bubble, ui.pill(label, "folder", false,
+                        () -> work.attachmentInWorkspace(workspace, relative, false)), WRAP, 34);
+            }
         }
 
         private String citedText(Message message) {
@@ -3165,7 +3539,7 @@ public final class OrbitAssistantView {
             TextView body = ui.text(content, prefs.getInt("chatTextSize", 14), BODY);
             body.setLineSpacing(ui.dp(3), 1.07f);
             body.setTextIsSelectable(!content.isEmpty());
-            body.setMaxWidth(width);
+            if (width > 0) body.setMaxWidth(width);
             if (format) applyMarkdown(body, content, sources);
             return body;
         }
@@ -3184,8 +3558,8 @@ public final class OrbitAssistantView {
                         break;
                     case CODE:
                         span(styled, run, new TypefaceSpan("monospace"));
-                        span(styled, run, new BackgroundColorSpan(ITEM));
-                        span(styled, run, new ForegroundColorSpan(MUTED));
+                        span(styled, run, new RelativeSizeSpan(.92f));
+                        span(styled, run, new ForegroundColorSpan(ACCENT));
                         break;
                     case LINK:
                         hasLinks = true;
@@ -3203,7 +3577,7 @@ public final class OrbitAssistantView {
                         break;
                     case HEADING:
                         span(styled, run, new StyleSpan(Typeface.BOLD));
-                        span(styled, run, new RelativeSizeSpan(run.level < 3 ? 1.46f : 1.28f));
+                        span(styled, run, new RelativeSizeSpan(run.level < 3 ? 1.23f : 1.12f));
                         span(styled, run, new ForegroundColorSpan(TEXT));
                         break;
                     case LIST:
@@ -3358,7 +3732,7 @@ public final class OrbitAssistantView {
     private String controlState(JSONObject job) {
         if (job == null) return "";
         return job.optString("state") + "\n" + job.optString("pause_id") + "\n" + job.optString("approval") + "\n" + job.optString("terminal")
-                + "\n" + job.optBoolean("monitor_waiting");
+                + "\n" + job.optBoolean("monitor_waiting") + "\n" + job.optDouble("wake_at", 0);
     }
 
     void presentApproval(String kind, JSONObject job, Consumer<JSONObject> next) {
@@ -3418,21 +3792,61 @@ public final class OrbitAssistantView {
             }
             ui.choose(localized(R.string.conversation_points), labels.toArray(new String[0]), index -> {
                 if (!activeSession.equals(session)) return;
-                JSONObject input = json("session_id", session, "checkpoint_id", points.get(index).optString("id"));
-                request("chat.restore.preview", input, review -> {
-                    if (!activeSession.equals(session)) return;
-                    OrbitAssistantSheet.Builder sheet = new OrbitAssistantSheet.Builder(ui)
-                            .setTitle(localized(R.string.restore_files))
-                            .setMessage(localized(R.string.return_the_files_to_before_the_chosen))
-                            .setNegativeButton(localized(R.string.cancel), null)
-                            .setPositiveButton(localized(R.string.ui_restore), (dialog, which) -> request("chat.restore.apply",
-                                    put(input, "review", review.optString("review")),
-                                    restored -> toast(localized(R.string.files_restored))));
-                    addDiff(sheet, review.optString("diff"));
-                    sheet.show();
-                });
+                restoreCheckpoint(session, points.get(index).optString("id"));
             });
         });
+    }
+
+    private void restoreCheckpoint(String session, String checkpoint) {
+        if (session.isEmpty() || !session.equals(activeSession)) return;
+        JSONObject input = json("session_id", session, "checkpoint_id", checkpoint);
+        request("chat.restore.preview", input, review -> {
+            if (!activeSession.equals(session)) return;
+            OrbitAssistantSheet.Builder sheet = new OrbitAssistantSheet.Builder(ui)
+                    .setTitle(localized(R.string.restore_files))
+                    .setMessage(localized(R.string.return_the_files_to_before_the_chosen))
+                    .setNegativeButton(localized(R.string.cancel), null)
+                    .setPositiveButton(localized(R.string.ui_restore), (dialog, which) -> {
+                        if (!activeSession.equals(session)) return;
+                        request("chat.restore.apply", put(input, "review", review.optString("review")), restored -> {
+                            if (currentChat != null && activeSession.equals(session)) currentChat.dev.refreshFilesAndGit();
+                            toast(localized(R.string.files_restored));
+                        });
+                    });
+            addDiff(sheet, review.optString("diff"));
+            sheet.show();
+        });
+    }
+
+    private View notebookReview(JSONObject notebook) {
+        String mode = notebook.optString("edit_mode");
+        String type = notebook.optString("cell_type", "code");
+        String id = notebook.isNull("cell_id") ? "" : notebook.optString("cell_id");
+        LinearLayout card = ui.boxed(14);
+        int title = mode.equals("insert") ? R.string.notebook_insert
+                : mode.equals("delete") ? R.string.notebook_delete : R.string.notebook_replace;
+        ui.add(card, ui.title(localized(title), 15), MATCH, WRAP);
+        TextView metadata = ui.text(type + (id.isEmpty() ? "" : " · " + id), 12, MUTED);
+        metadata.setTypeface(Typeface.MONOSPACE);
+        ui.add(card, metadata, MATCH, WRAP);
+        ui.add(card, ui.text(activity.getString(R.string.notebook_count,
+                notebook.optInt("total_cells_before"), notebook.optInt("total_cells_after")), 12, MUTED), MATCH, WRAP);
+        if (!mode.equals("insert"))
+            addNotebookSource(card, R.string.notebook_before, "−", notebook.optString("before_source"), ERROR, 0xff261316);
+        if (!mode.equals("delete"))
+            addNotebookSource(card, R.string.notebook_after, "+", notebook.optString("after_source"), GREEN, 0xff12231a);
+        return card;
+    }
+
+    private void addNotebookSource(LinearLayout card, int title, String sign, String source, int tint, int fill) {
+        ui.gap(card, 10);
+        TextView heading = ui.title(sign + " " + localized(title), 12);
+        heading.setTextColor(tint);
+        heading.setPadding(ui.dp(4), 0, 0, ui.dp(3));
+        ui.add(card, heading, MATCH, WRAP);
+        View code = OrbitDiffView.code(ui, source.isEmpty() ? localized(R.string.notebook_empty_cell) : source);
+        code.setBackground(ui.background(fill, 8, BORDER));
+        ui.add(card, code, MATCH, WRAP);
     }
 
     private void addDiff(OrbitAssistantSheet.Builder sheet, String diff) {
@@ -3440,10 +3854,76 @@ public final class OrbitAssistantView {
         sheet.setView(new OrbitDiffView(ui, diff).content(0));
     }
 
+    private static boolean teamRequest(String tool) {
+        return tool.equals("TeamCreate") || tool.equals("SendMessage") || tool.equals("TeamDelete") || tool.equals("TeamDiscuss");
+    }
+
+    private static int teamTitle(String tool) {
+        switch (tool) {
+            case "TeamCreate": return R.string.team_create_title;
+            case "TeamDelete": return R.string.team_close_title;
+            case "TeamDiscuss": return R.string.team_discuss_title;
+            default: return R.string.team_assign_title;
+        }
+    }
+
+    private static JSONObject coordinationOf(JSONObject control) {
+        JSONObject structured = control.optJSONObject("coordination");
+        if (structured != null) return structured;
+        try { return new JSONObject(control.optString("description")); }
+        catch (JSONException unavailable) { return new JSONObject(); }
+    }
+
+    private void presentTeamDecision(String kind, JSONObject input, JSONObject control, Consumer<JSONObject> next) {
+        JSONObject coordination = coordinationOf(control);
+        String tool = control.optString("title");
+        LinearLayout body = ui.column();
+        LinearLayout meta = ui.row();
+        String target = coordination.optString(tool.equals("SendMessage") ? "recipient" : "name");
+        ui.flex(meta, ui.title(OrbitSubagentSheet.displayName(target), 15));
+        if (tool.equals("SendMessage") || tool.equals("TeamDiscuss")) {
+            boolean editable = tool.equals("SendMessage") && coordination.optString("mode").equals("implementation");
+            ui.add(meta, ui.text(localized(editable ? R.string.team_implementation : R.string.team_scope_readonly), 11, MUTED), WRAP, WRAP);
+        }
+        ui.add(body, meta, MATCH, WRAP);
+        String context = coordination.optString(tool.equals("TeamDiscuss") ? "topic" : "message");
+        if (!context.isEmpty()) {
+            ui.gap(body, 10);
+            LinearLayout brief = ui.column();
+            brief.setBackground(ui.background(ITEM, 8, 0));
+            ui.padding(brief, 12, 9);
+            addTeamMarkdown(brief, context);
+            ui.add(body, brief, MATCH, WRAP);
+        }
+        JSONArray members = array(coordination, "members");
+        if (members.length() > 0) {
+            ui.gap(body, 10);
+            ArrayList<String> names = new ArrayList<>();
+            for (int i = 0; i < members.length(); i++)
+                names.add(OrbitSubagentSheet.displayName(members.optString(i)));
+            ui.add(body, ui.text(String.join("  ·  ", names), 12, MUTED), MATCH, WRAP);
+        }
+        if (tool.equals("TeamDiscuss")) {
+            ui.gap(body, 6);
+            ui.add(body, ui.text(localized(R.string.team_discuss_details), 12, MUTED), MATCH, WRAP);
+        }
+        if (target.isEmpty() && context.isEmpty() && members.length() == 0) {
+            ui.add(body, ui.text(control.optString("description"), 13, BODY), MATCH, WRAP);
+        }
+        new OrbitAssistantSheet.Builder(ui).setTitle(localized(teamTitle(tool))).setView(body)
+                .setNegativeButton(localized(R.string.ui_decline), (dialog, which) -> request(kind + ".reject", input, next))
+                .setPositiveButton(localized(teamTitle(tool)), (dialog, which) -> request(kind + ".approve", input, next))
+                .show();
+    }
+
     private void presentControl(String kind, String id, JSONObject control, Consumer<JSONObject> next) {
         String controlId = control.optString("request_id", control.optString("prompt_id"));
         JSONObject input = json("id", id);
         if (!controlId.isEmpty()) put(input, "request_id", controlId);
+        if (teamRequest(control.optString("title"))) {
+            presentTeamDecision(kind, input, control, next);
+            return;
+        }
         String question = control.optString("question");
         String type = control.optString("type", control.optString("kind"));
         String subagent = control.optString("subagent");
@@ -3453,14 +3933,16 @@ public final class OrbitAssistantView {
             return;
         }
         JSONArray steps = control.optJSONArray("steps");
-        StringBuilder description = new StringBuilder(control.optString("description",
+        boolean teamEdit = control.optBoolean("team_edit");
+        StringBuilder description = new StringBuilder(teamEdit ? "" : control.optString("description",
                 control.optString("command", control.optString("prompt", localized(R.string.allow_this_action_once)))));
         if (control.has("monitor_source")) description.append("\n\n").append(control.optString("command"));
         if (steps != null) for (int i = 0; i < steps.length(); i++) {
             JSONObject step = steps.optJSONObject(i);
             if (step != null) {
                 JSONObject args = step.optJSONObject("payload");
-                description.append("\n").append(i + 1).append(". ").append(operationName(step.optString("action")));
+                if (description.length() > 0) description.append("\n");
+                description.append(i + 1).append(". ").append(operationName(step.optString("action")));
                 if (args != null) {
                     String path = args.optString("path"), destination = args.optString("destination");
                     if (!path.isEmpty()) description.append(" · ").append(path);
@@ -3468,12 +3950,27 @@ public final class OrbitAssistantView {
                 }
             }
         }
+        JSONObject notebook = control.optJSONObject("notebook_summary");
+        JSONObject coordination = control.optJSONObject("coordination");
+        String tool = control.optString("title");
+        if (tool.equals("ScheduleWakeup")) {
+            JSONObject schedule = coordination == null ? coordinationOf(control) : coordination;
+            if (schedule.has("delay_seconds")) {
+                description.setLength(0);
+                description.append(activity.getString(R.string.mvp_schedule_approval, schedule.optInt("delay_seconds")));
+            }
+        }
         OrbitAssistantSheet.Builder sheet = new OrbitAssistantSheet.Builder(ui)
-                .setTitle(type.equals("skill_proposal") ? localized(R.string.skills_review_title)
+                .setTitle(teamEdit ? localized(R.string.team_edit_review)
+                        : notebook != null ? localized(R.string.notebook_cell)
+                        : tool.equals("ScheduleWakeup") ? localized(R.string.mvp_title_wakeup)
+                        : type.equals("skill_proposal") ? localized(R.string.skills_review_title)
                         : control.has("monitor_source") ? localized(R.string.monitor_title)
                         : subagent.isEmpty() ? localized(R.string.authorize_orbita_action) : localized(R.string.ui_approve_2) + subagent)
-                .setMessage(description).setNeutralButton(localized(R.string.not_now), null);
-        addDiff(sheet, control.optString("diff"));
+                .setMessage(notebook == null ? description : notebook.optString("path"))
+                .setNeutralButton(localized(R.string.not_now), null);
+        if (notebook == null) addDiff(sheet, control.optString("diff"));
+        else sheet.setView(notebookReview(notebook));
         sheet
                 .setNegativeButton(localized(R.string.ui_decline), (dialog, which) -> request(kind + ".reject", input, next))
                 .setPositiveButton(localized(R.string.ui_approve_3), (dialog, which) -> request(kind + ".approve", input, next)).show();

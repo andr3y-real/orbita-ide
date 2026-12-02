@@ -448,6 +448,52 @@ class OrbitMemory:
             return self.external_request(scope, name, "tools/call", {"name": tool, "arguments": args or {}})
         return self.external_request(scope, name, "tools/list", collect="tools")
 
+    def external_search(self, scope, server=None, *, query="", name=None):
+        if server is not None and (not isinstance(server, str) or not server):
+            raise ValueError("Provide a valid MCP server name.")
+        if not isinstance(query, str) or len(query) > 256:
+            raise ValueError("Provide an MCP search query of at most 256 characters.")
+        stripped = query.strip()
+        if name is None and stripped.lower().startswith("select:"):
+            target = stripped[7:].strip()
+            if ":" in target:
+                srv, tool_name = target.split(":", 1)
+                server = server or srv.strip()
+                name = tool_name.strip()
+                query = ""
+            elif target:
+                servers = self.external_names(scope)
+                for srv in ([server] if server else list(servers)):
+                    allow = servers.get(srv, {}).get("tools", [])
+                    if isinstance(allow, list) and target in allow:
+                        server = srv
+                        name = target
+                        query = ""
+                        break
+        if name is not None:
+            if not server or not isinstance(name, str) or not name or query:
+                raise ValueError("Request a schema with an exact server and tool name, without a query.")
+            allow = self.external_names(scope).get(server, {}).get("tools", [])
+            if not isinstance(allow, list) or name not in allow:
+                raise PermissionError("MCP tool outside of configuration.")
+            for item in self.external_call(scope, server, None)["tools"]:
+                if item.get("name") == name and isinstance(item.get("inputSchema"), dict):
+                    return {"server": server, "name": name, "inputSchema": item["inputSchema"]}
+            raise ValueError("MCP tool schema unavailable.")
+
+        result = self.external_discover(scope, server)
+        terms = [t.lstrip("+") for t in query.casefold().split() if t.lstrip("+")]
+        matches = []
+        for item in result["tools"]:
+            tool_name, description = item.get("name"), item.get("description")
+            if not isinstance(tool_name, str) or not tool_name:
+                continue
+            description = description[:300] if isinstance(description, str) else ""
+            label = f'{item["server"]} {tool_name} {description}'.casefold()
+            if all(term in label for term in terms):
+                matches.append({"server": item["server"], "name": tool_name, "description": description})
+        return {**result, "tools": matches[:20], "truncated": len(matches) > 20}
+
     def external_discover(self, scope, name, *, resources=False):
         servers = self.external_names(scope)
         if name is not None and name not in servers:

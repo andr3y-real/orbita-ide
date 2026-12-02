@@ -164,6 +164,7 @@ class Store:
     def __init__(self, state_directory):
         self.path = state_directory / "orbita.sqlite3"
         self.live_chat = {}
+        self.live_subagents = {}
         with self.database() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
@@ -642,16 +643,21 @@ class Store:
             if action == "history":
                 limit = int(number(data, "limit", minimum=1, maximum=250, default=100))
                 rows = db.execute("SELECT m.id,role,content AS text,created_at,g.data AS grounding FROM messages m "
-                                  "LEFT JOIN message_grounding g ON g.message_id=m.id WHERE session_id=? "
-                                  "ORDER BY created_at DESC,m.rowid DESC LIMIT ?", (identifier, limit)).fetchall()
+                                  "LEFT JOIN message_grounding g ON g.message_id=m.id WHERE m.session_id=? "
+                                  "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id=substr(m.id,1,length(m.id)-2) "
+                                  "AND json_type(j.payload,'$.agent.team_action')='object' "
+                                  "AND NOT (m.role='assistant' AND json_extract(j.payload,'$.agent.team_action.action')='close')) ORDER BY created_at DESC,m.rowid DESC LIMIT ?", (identifier, limit)).fetchall()
                 active = db.execute(
                     "SELECT id FROM jobs WHERE session_id=? AND kind='chat' "
                     "AND state IN ('queued','dispatching','running','waiting_for_approval','stopping','unknown','paused_quota') "
-                    "AND json_type(payload, '$.agent')='object' ORDER BY created_at, rowid LIMIT 1",
+                    "AND json_type(payload, '$.agent')='object' AND json_type(payload, '$.agent.team_action') IS NULL "
+                    "ORDER BY created_at, rowid LIMIT 1",
                     (identifier,),
                 ).fetchone()
                 latest = db.execute(
                     "SELECT id FROM jobs WHERE session_id=? AND kind='chat' AND json_type(payload, '$.agent')='object' "
+                    "AND (json_type(payload, '$.agent.team_action') IS NULL OR "
+                    "(state IN ('completed','failed') AND json_extract(payload, '$.agent.team_action.action')='close')) "
                     "AND id NOT IN (SELECT id FROM retired_chat_jobs) ORDER BY created_at DESC, rowid DESC LIMIT 1", (identifier,),
                 ).fetchone()
                 items = [dict(row) for row in reversed(rows)]
@@ -756,6 +762,93 @@ class Store:
         with self.database() as db:
             return self.agent_progress(db, job_id)
 
+    def _session_team_row(self, db, session_id, scope, *, before=None):
+        prior = "AND rowid < (SELECT rowid FROM jobs WHERE id=?)" if before else ""
+        args = [session_id, *scope] + ([before] if before else [])
+        return db.execute(
+            "SELECT id,state,payload,cancel_requested FROM jobs WHERE session_id=? AND kind='chat' "
+            "AND id NOT IN (SELECT id FROM retired_chat_jobs) "
+            "AND COALESCE(json_extract(payload,'$.workspace_id'),'')=? "
+            "AND COALESCE(json_extract(payload,'$.project_path'),'')=? "
+            "AND COALESCE(json_extract(payload,'$.focus_path'),'')=? "
+            "AND (state IN ('cancelled','interrupted') OR json_type(payload,'$.agent.local_team')='object' "
+            "OR json_type(payload,'$.agent.closed_team')='object') "
+            + prior + " ORDER BY rowid DESC LIMIT 1", args,
+        ).fetchone()
+
+    def team_before(self, job, payload):
+        scope = tuple(payload.get(key) or "" for key in ("workspace_id", "project_path", "focus_path"))
+        with self.database() as db:
+            row = self._session_team_row(db, job["session_id"], scope, before=job["id"])
+        if row and row["state"] in {"completed", "failed", "rejected"} and not row["cancel_requested"]:
+            team = json.loads(row["payload"])["agent"].get("local_team")
+            if team:
+                return team
+        return None
+
+    def team_transcript_before(self, job, payload):
+        scope = tuple(payload.get(key) or "" for key in ("workspace_id", "project_path", "focus_path"))
+        with self.database() as db:
+            row = self._session_team_row(db, job["session_id"], scope, before=job["id"])
+        if not row or row["cancel_requested"] or row["state"] not in {"completed", "failed", "rejected"}:
+            return None
+        agent = json.loads(row["payload"])["agent"]
+        team = agent.get("local_team") or agent.get("closed_team")
+        return team if team and team.get("mailbox") else None
+
+    def chat_team(self, session_id):
+        with self.database() as db:
+            session = self._session(db, session_id, None, "")
+            project = self.project(db, session["project_id"]) if session["project_id"] else None
+            if session.get("focus_workspace"):
+                scope = (session["focus_workspace"], "", session["focus_path"])
+            elif project and not project["archived"]:
+                scope = (project["root"], project["path"], "")
+            else:
+                return {}
+            row = self._session_team_row(db, session_id, scope)
+            if row and row["state"] == "completed":
+                queued = db.execute(
+                    "SELECT id,state FROM jobs WHERE session_id=? AND kind='chat' AND state='queued' "
+                    "AND cancel_requested=0 AND json_type(payload,'$.agent.team_action')='object' "
+                    "AND rowid > (SELECT rowid FROM jobs WHERE id=?) ORDER BY rowid LIMIT 1", (session_id, row["id"]),
+                ).fetchone()
+            else:
+                queued = None
+        if not row or row["state"] in {"cancelled", "interrupted"} or row["cancel_requested"]:
+            return {}
+        snapshot = self.public_job(row)
+        if not snapshot.get("team") or (snapshot["team"]["closed"] and snapshot["state"] in TERMINAL):
+            return {}
+        return {"id": queued["id"] if queued else snapshot["id"], "state": queued["state"] if queued else snapshot["state"],
+                "team": snapshot["team"],
+                "subagents": snapshot.get("subagents", [])}
+
+    def session_file_cache(self, db, session_id):
+        rows = db.execute(
+            "SELECT payload FROM jobs WHERE session_id=? AND kind='chat' "
+            "AND state IN ('completed','cancelled','failed','interrupted') "
+            "AND id NOT IN (SELECT id FROM retired_chat_jobs) "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 8",
+            (session_id,),
+        ).fetchall()
+        read_index = []
+        versions = {}
+        for row in reversed(rows):
+            try:
+                ag = json.loads(row["payload"]).get("agent", {})
+            except Exception:
+                continue
+            for entry in ag.get("read_index") or []:
+                if isinstance(entry, str) and entry not in read_index:
+                    read_index.append(entry)
+            for path, ver in (ag.get("file_versions") or {}).items():
+                if isinstance(path, str) and isinstance(ver, str) and ver:
+                    versions[path] = ver
+        if not read_index and not versions:
+            return None
+        return {"read_index": read_index[-40:], "versions": versions}
+
     def recent_session_actions(self, db, session_id):
         rows = db.execute(
             "SELECT id,input FROM jobs WHERE session_id=? AND state IN ('completed','cancelled','failed') "
@@ -846,6 +939,23 @@ class Store:
                 raise ValueError("Search needs to be on or off.")
             if "plan_mode" in data and not isinstance(data["plan_mode"], bool):
                 raise ValueError("Plan mode needs to be on or off.")
+            team_mode = data.get("team_mode")
+            if "team_mode" in data and not isinstance(team_mode, bool):
+                raise ValueError("Team mode needs to be on or off.")
+            if team_mode and (kind != "chat" or not agent or session["type"] != "dev"):
+                raise ValueError("Team mode needs a Dev conversation.")
+            team_action = data.get("team_action")
+            if team_action is not None:
+                if (kind != "chat" or not agent or session["type"] != "dev" or rewind_id
+                        or not isinstance(team_action, dict)):
+                    raise ValueError("Team actions need a Dev conversation.")
+                action = string(team_action, "action", 20, required=True)
+                member = string(team_action, "member", 40)
+                if action not in {"discuss", "reply", "route", "assign", "close"} or (action == "assign" and not member):
+                    raise ValueError("Choose a valid team action.")
+                team_action = {"action": action, "member": member}
+                team_mode = True
+
             project_id = session["project_id"]
             project = self.project(db, project_id) if project_id else None
             if project and project["archived"]:
@@ -875,6 +985,10 @@ class Store:
                 if retry_id and previous["state"] in {"failed", "interrupted"}:
                     saved = json.loads(previous["payload"])
                     agent_state = saved.get("agent", {})
+                    if team_action is None:
+                        team_action = agent_state.get("team_action")
+                        if team_action:
+                            team_mode = True
                     if (previous["state"] == "failed" and agent_state.get("retry_turn")
                             and self._agent_turn_boundary(saved) and not agent_state.get("history_compacted")):
                         agent_state.pop("retry_turn")
@@ -941,9 +1055,13 @@ class Store:
                     "SELECT id,role,content,"
                     "EXISTS(SELECT 1 FROM chat_files f WHERE f.message_id=m.id) AS has_files,"
                     "EXISTS(SELECT 1 FROM chat_media cm WHERE cm.message_id=m.id) AS has_images "
-                    "FROM messages m WHERE session_id=? ORDER BY created_at ASC,rowid ASC", (session["id"],),
+                    "FROM messages m WHERE m.session_id=? "
+                    "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id=substr(m.id,1,length(m.id)-2) "
+                    "AND json_type(j.payload,'$.agent.team_action')='object' "
+                    "AND NOT (m.role='assistant' AND json_extract(j.payload,'$.agent.team_action.action')='close')) ORDER BY m.created_at ASC,m.rowid ASC", (session["id"],),
                 ).fetchall()
                 session_actions = self.recent_session_actions(db, session["id"])
+                session_file_cache = self.session_file_cache(db, session["id"])
                 payload = {
                     "workspace_id": project["root"] if project else None,
                     "project_path": project["path"] if project else None,
@@ -952,10 +1070,12 @@ class Store:
                         "personal": mode == "chat",
                         "web_search": data.get("web_search", False) or asks_for_web(content),
                         "explicit_web": asks_for_web(content),
-                        "plan_mode": bool(data.get("plan_mode", False)),
+                        "plan_mode": session["type"] == "dev" and bool(data.get("plan_mode", False)),
                         "launcher": data.get("launcher") is True and mode == "chat" and prior_launcher_input != content,
                         "rewinding": bool(rewind_id),
                         "turns": 0,
+                        **({"team_action": team_action} if team_action else {}),
+                        **({"team_mode": team_mode} if team_mode is not None else {}),
                         "history": (
                             ([{"role": "user", "content": "Previous context of the conversation:"}]
                              if recent and recent[0]["role"] == "assistant" else [])
@@ -966,6 +1086,7 @@ class Store:
                             + [{"role": "user", "content": content}]
                         ),
                         **({"session_actions": session_actions} if session_actions else {}),
+                        **({"session_file_cache": session_file_cache} if session_file_cache else {}),
                     },
                 }
                 if kind == "chat" and session.get("focus_workspace"):
@@ -979,14 +1100,22 @@ class Store:
                                        (session["id"], status)).rowcount
                     if added and (data.get("title") or session["title"] in {"New conversation", "Nova conversa"}):
                         db.execute("UPDATE sessions SET title=? WHERE id=?", (title, session["id"]))
-                if kind == "chat" and mode == "dev" and session_id and not rewind_id and re.match(
-                    r"^(?:(?:orbita|órbita|please|now|can you|could you|pode|agora|bora)[, ]+)*"
-                    r"(?:continue|resume|carry on|continuar?|retomar?|retome|segue|prossegue)\b",
-                    content.strip(), re.IGNORECASE,
-                ):
-                    continuation = self.continuation(db, session_id)
-                    if continuation:
-                        payload["agent"]["continuation"] = continuation
+                if kind == "chat" and mode == "dev" and session_id and not rewind_id:
+                    last_job = db.execute(
+                        "SELECT state FROM jobs WHERE session_id=? AND kind='chat' "
+                        "AND id NOT IN (SELECT id FROM retired_chat_jobs) "
+                        "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                        (session_id,),
+                    ).fetchone()
+                    explicit_resume = bool(re.match(
+                        r"^(?:(?:orbita|órbita|please|now|can you|could you|pode|agora|bora)[, ]+)*"
+                        r"(?:continue|resume|carry on|continuar?|retomar?|retome|segue|prossegue)\b",
+                        content.strip(), re.IGNORECASE,
+                    ))
+                    if explicit_resume or (last_job and last_job["state"] in {"interrupted", "cancelled", "failed"}):
+                        continuation = self.continuation(db, session_id)
+                        if continuation:
+                            payload["agent"]["continuation"] = continuation
                 if selected_provider:
                     payload["agent"]["provider"] = selected_provider
                 if images:
@@ -1008,8 +1137,9 @@ class Store:
                        (identifier, kind, state, session["id"], project_id, title, content,
                         instructions, json.dumps(payload, ensure_ascii=False), timestamp, timestamp, scheduled_at))
             db.execute("INSERT INTO receipts VALUES (?,?,?)", (receipt, fingerprint, identifier))
-            db.execute("INSERT INTO messages VALUES (?,?,?,?,?)",
-                       (identifier + "-u", session["id"], "user", content, timestamp))
+            if not team_action:
+                db.execute("INSERT INTO messages VALUES (?,?,?,?,?)",
+                           (identifier + "-u", session["id"], "user", content, timestamp))
             db.executemany("INSERT INTO chat_media VALUES (?,?,?,?)",
                            ((new_id(), identifier + "-u", image["mime"], image["data"]) for image in images))
             db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (timestamp, session["id"]))
@@ -1074,14 +1204,29 @@ class Store:
             agent = payload.get("agent", {})
             if "plan_mode" in agent:
                 public["plan_mode"] = bool(agent.get("plan_mode", False))
+            if "team_mode" in agent:
+                public["team_mode"] = bool(agent["team_mode"])
+            if agent.get("team_discussed"):
+                public["team_discussed"] = True
+            if agent.get("team_mode_started"):
+                public["team_mode_started"] = True
             if agent.get("plan_text"):
                 public["plan_text"] = agent.get("plan_text")
             if agent.get("plan_title"):
                 public["plan_title"] = agent.get("plan_title")
             if agent.get("monitor_wait") and job["state"] not in TERMINAL:
                 public["monitor_waiting"] = True
+            if job["state"] not in TERMINAL and not job["cancel_requested"] and agent.get("wake_at", 0) > 1:
+                public["wake_at"] = agent["wake_at"]
+            stopped = job["cancel_requested"] or job["state"] in {"cancelled", "interrupted"} or (
+                job["state"] == "failed" and not agent.get("team_action"))
+            team = agent.get("local_team") or agent.get("closed_team")
+            if team and not stopped:
+                public["team"] = {"name": team["name"], "members": team["members"],
+                                  "closed": not bool(agent.get("local_team")),
+                                  "mailbox": team.get("mailbox", [])}
             subagents = self._subagent_snapshots(db, job, agent)
-            if subagents:
+            if subagents and not stopped:
                 public["subagents"] = subagents
             terminal = payload.get("agent", {}).get("terminal")
             if terminal:
@@ -1099,16 +1244,19 @@ class Store:
         batch = agent.get("subagent_batch")
         active_child = batch["children"].get(batch.get("active")) if batch else agent.get("delegate")
         children = batch["children"].values() if batch else ([active_child] if active_child else ())
+        children = [*children, *agent.get("team_tasks", {}).values()]
         for child in children:
             waiting = child is active_child and job["state"] == "waiting_for_approval"
             state = ("stopping" if job["cancel_requested"] or self._subagent_cancelled(db, job["id"], child["id"])
                      else "waiting_for_approval" if waiting
                      else "paused_quota" if child.get("quota_paused") else "running")
             if job["state"] in TERMINAL or job["state"] == "unknown":
-                state = job["state"]
+                state = "cancelled" if job["state"] == "completed" else job["state"]
             subagents.append({key: child[key] for key in ("id", "title", "task", "mode", "started_at")}
                              | {"state": state, "turns": child["turns"], "order": child.get("order", 0),
                                 "revision": len(child.get("history", ())),
+                                "output_revision": self.live_subagents.get(job["id"], {}).get(
+                                    child["id"], {}).get("revision", 0),
                                 "current_tool": (child.get("pending") or {}).get("name", "")})
         subagents.sort(key=lambda child: child.get("order", 0))
         return subagents
@@ -1124,7 +1272,8 @@ class Store:
             if detail is None:
                 raise KeyError("Subagent not found.")
             batch = agent.get("subagent_batch", {})
-            live = batch.get("children", {}).get(subagent_id) or agent.get("delegate")
+            live = (batch.get("children", {}).get(subagent_id) or agent.get("team_tasks", {}).get(subagent_id)
+                    or agent.get("delegate"))
             if live and live.get("id") == subagent_id:
                 history = live.get("history", [])
                 usage = live.get("usage")
@@ -1151,7 +1300,21 @@ class Store:
                 activity.append(line)
             model = (usage or {}).get("model") or (agent.get("provider") or {}).get("model", "")
             duration = max(0, int(detail.get("finished_at") or now()) - detail["started_at"])
-            return {**detail, "activity": activity, "tool_count": len(activity), "model": model,
+            output = detail.get("result", "")
+            if job["state"] not in TERMINAL:
+                output = self.live_subagents.get(job_id, {}).get(subagent_id, {}).get("stream_text") or output
+            if not output:
+                for item in reversed(history):
+                    if item.get("role") != "assistant":
+                        continue
+                    content = item.get("content", "")
+                    if isinstance(content, list):
+                        content = "\n".join(block["text"] for block in content if isinstance(block, dict)
+                                            and isinstance(block.get("text"), str))
+                    if content:
+                        output = content
+                        break
+            return {**detail, "output": output, "activity": activity, "tool_count": len(activity), "model": model,
                     "duration_seconds": duration, "history_available": bool(history), "usage": usage,
                     "tokens_estimated": estimate_history_tokens(history) if history else 0}
 
@@ -1167,7 +1330,8 @@ class Store:
         with self.database() as db:
             return [dict(row) for row in db.execute("""
                 SELECT j.* FROM jobs j
-                WHERE j.scheduled_at <= ?
+                WHERE j.scheduled_at <= ?1
+                  AND (j.cancel_requested OR COALESCE(json_extract(j.payload, '$.agent.wake_at'), 0) <= ?1)
                   AND (? = 0 OR json_extract(j.payload, '$.local') = 1)
                   AND NOT (j.state='stopping' AND COALESCE(json_extract(j.upstream_data, '$.stop_reply'), 0) = 1)
                   AND (j.state IN ('queued','dispatching','running','stopping')
@@ -1257,7 +1421,13 @@ class Store:
     def _quota_boundary(payload):
         if Store._agent_turn_boundary(payload):
             return True
-        batch = payload.get("agent", {}).get("subagent_batch")
+        agent = payload.get("agent", {})
+        batch = agent.get("subagent_batch")
+        discussion = agent.get("team_discussion")
+        tasks = agent.get("team_tasks") or {}
+        if (payload.get("local") and not payload.get("in_flight") and discussion and tasks and not batch
+                and all(child.get("quota_paused") and not child.get("pending") for child in tasks.values())):
+            return True
         return (payload.get("local") and not payload.get("in_flight") and batch
                 and not batch.get("active") and batch.get("children")
                 and all(child.get("quota_paused") and not child.get("pending") and not child.get("tool_queue")
@@ -1294,11 +1464,26 @@ class Store:
             agent = payload["agent"]
             if text:
                 agent.setdefault("steer_queue", []).append(text)
-            for child in agent.get("subagent_batch", {}).get("children", {}).values():
+            for child in [*agent.get("subagent_batch", {}).get("children", {}).values(),
+                          *agent.get("team_tasks", {}).values()]:
                 child.pop("quota_paused", None)
             db.execute("UPDATE jobs SET state='queued', payload=?, upstream_data='{}', error='', updated_at=? WHERE id=?",
                        (json.dumps(payload, ensure_ascii=False), now(), identifier))
             self.add_event(db, identifier, "state", "queued")
+            return self.get_job(db, identifier)
+
+    def resume_agent_wakeup(self, identifier, expected):
+        with self.database(write=True) as db:
+            row = self.get_job(db, identifier)
+            payload = json.loads(row["payload"])
+            agent = payload.get("agent", {})
+            wake_at = agent.get("wake_at")
+            if row["state"] != "running" or row["cancel_requested"] or wake_at is None or wake_at != expected or wake_at <= 1:
+                raise Conflict("This scheduled run is no longer waiting.")
+            # Keep the marker so the runner checks permissions and records the resume.
+            agent["wake_at"] = 1
+            db.execute("UPDATE jobs SET payload=?,updated_at=? WHERE id=?",
+                       (json.dumps(payload, ensure_ascii=False), now(), identifier))
             return self.get_job(db, identifier)
 
     def agent_checkpoint(self, job, payload, status, *, details=None, events=(), steer_cursor=None):
@@ -1317,7 +1502,7 @@ class Store:
                 elif child and self._subagent_cancelled(db, row["id"], child["id"]):
                     status, details, events = "queued", None, ()
                 elif (details and details.get("pending_controls", {}).get("type") == "approval"
-                      and self._auto_approve(db)):
+                      and not details["pending_controls"].get("require_explicit") and self._auto_approve(db)):
                     pending = active_agent(payload)["pending"]
                     pending["decision"] = "approved"
                     pending["automatic_approval"] = details["pending_controls"]
@@ -1345,9 +1530,12 @@ class Store:
         with self.database(write=True) as db:
             row = self.get_job(db, job_id)
             payload = json.loads(row["payload"])
-            batch = payload.get("agent", {}).get("subagent_batch")
+            agent = payload.get("agent", {})
+            batch = agent.get("subagent_batch")
             active = active_subagent(payload)
-            child = batch["children"].get(subagent_id) if batch else active
+            child = agent.get("team_tasks", {}).get(subagent_id)
+            if child is None:
+                child = batch["children"].get(subagent_id) if batch else active
             if (row["state"] in TERMINAL or row["state"] == "unknown" or row["cancel_requested"]
                     or not child or subagent_id != child["id"]):
                 raise Conflict("The subagent is no longer running.")
@@ -1367,7 +1555,11 @@ class Store:
                     or data.get("request_id") != pending.get("request_id", pending["id"])):
                 raise Conflict("The decision does not correspond to the current pending action.")
             if approved and pending["name"] == "ask_user":
-                pending["answer"] = string(data, "answer", 8000, required=True)
+                answer = string(data, "answer", 8000, required=True)
+                route_choices = pending.get("route_choices")
+                if route_choices is not None and not any(choice["id"] == answer for choice in route_choices):
+                    raise ValueError("Choose a recipient shown in the team conversation.")
+                pending["answer"] = answer
             elif not approved and pending["name"] == "exit_plan_mode" and isinstance(data.get("answer"), str):
                 pending["answer"] = data["answer"][:8000]
             pending["decision"] = "approved" if approved else "rejected"
@@ -1426,7 +1618,8 @@ class Store:
             return self._finish(db, row, state, text, error, grounding=grounding)
 
     def _finish(self, db, row, state, text="", error="", *, grounding=None, stop_reply=False):
-        local_chat = row["kind"] == "chat" and json.loads(row["payload"]).get("local")
+        payload = json.loads(row["payload"])
+        local_chat = row["kind"] == "chat" and payload.get("local")
         if local_chat and row["cancel_requested"] and state in {"completed", "failed"}:
             state = "cancelled"
         if local_chat and state == "cancelled":
@@ -1438,6 +1631,15 @@ class Store:
                     self.add_event(db, row["id"], "state", "stopping")
                 return self.get_job(db, row["id"])
             error, grounding = "", None
+        if local_chat and state in {"cancelled", "interrupted", "failed"}:
+            agent = payload.get("agent", {})
+            team_keys = {"local_team", "closed_team", "team_tasks", "team_discussion", "team_wait"}
+            if state == "failed" and agent.get("team_action"):
+                team_keys -= {"local_team", "closed_team"}
+            if team_keys.intersection(agent):
+                for key in team_keys:
+                    agent.pop(key, None)
+                db.execute("UPDATE jobs SET payload=? WHERE id=?", (json.dumps(payload, ensure_ascii=False), row["id"]))
         timestamp = now()
         saved_text = text
         if local_chat and state == "cancelled" and not text:
@@ -1448,13 +1650,17 @@ class Store:
         db.execute("UPDATE jobs SET state=?,result=?,error=?,updated_at=? WHERE id=?",
                    (state, job_result[:300000], error[:800], timestamp, row["id"]))
         db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (timestamp, row["session_id"]))
-        if saved_text and (state == "completed" or (local_chat and state == "cancelled")):
+        room_action = payload.get("agent", {}).get("team_action")
+        publish_close = room_action and room_action["action"] == "close" and state == "completed"
+        if saved_text and (not room_action or publish_close) and (
+                state == "completed" or (local_chat and state == "cancelled")):
             db.execute("INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?)",
                        (row["id"] + "-a", row["session_id"], "assistant", saved_text[:300000], timestamp))
             if grounding:
                 db.execute("INSERT OR REPLACE INTO message_grounding VALUES (?,?)",
                            (row["id"] + "-a", json.dumps(grounding, ensure_ascii=False)))
         self.live_chat.pop(row["id"], None)
+        self.live_subagents.pop(row["id"], None)
         self.add_event(db, row["id"], "state", state)
         if row["kind"] == "task":
             self.add_activity(db, row["id"], "task", row["title"], error[:300] or text[:300],

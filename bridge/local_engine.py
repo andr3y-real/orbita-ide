@@ -27,7 +27,7 @@ class LocalEngine(WorkspaceRunner):
         self.agent = (AgentRunner(store, workspace, provider, self.closed,
                                   rules_path=rules_path, memory=memory,
                                   external_providers=external_providers,
-                                  models_dev=models_dev)
+                                  models_dev=models_dev, wake_scheduler=self.wake)
                       if provider else None)
         if self.agent:
             self.agent.monitors.wake = self.wake
@@ -152,19 +152,9 @@ class LocalEngine(WorkspaceRunner):
                     break
 
     def _reply_after_stop(self, job):
-        try:
-            text = self.agent.stop_reply(job, time.time() + STOP_REPLY_TIMEOUT)
-        except Exception:
-            text = ""
-        if self.closed.is_set():
-            return
-        if text:
-            self.store.finish_stop_reply(job["id"], text)
-        else:
-            failures = json.loads(job["upstream_data"]).get("failures", 0) + 1
-            delay = min(60, 2 ** min(failures, 6))
-            self.store.defer_stop_reply(job["id"], failures, time.time() + delay)
-        self.wake()
+        if not self.closed.is_set():
+            self.store.finish_stop_reply(job["id"], "")
+            self.wake()
 
     def _advance(self, job):
         try:

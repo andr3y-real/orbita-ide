@@ -1,5 +1,2 @@
-<set xmlns:android="http://schemas.android.com/apk/res/android" android:shareInterpolator="false">
-    <translate android:fromYDelta="100%" android:toYDelta="0%" android:duration="260"
-        android:interpolator="@anim/orbit_assistant_sheet_spring"/>
-    <alpha android:fromAlpha="0" android:toAlpha="1" android:duration="180"/>
-</set>
+<alpha xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fromAlpha="1" android:toAlpha="1" android:duration="200" />

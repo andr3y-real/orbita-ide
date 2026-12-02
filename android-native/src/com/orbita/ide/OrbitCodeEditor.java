@@ -15,7 +15,10 @@ import android.text.Layout;
 import android.text.Spanned;
 import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
+import android.view.ActionMode;
 import android.view.Gravity;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.view.KeyEvent;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
@@ -24,6 +27,10 @@ import android.widget.TextView;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -65,8 +72,182 @@ final class OrbitCodeEditor {
     private boolean wrap;
     private boolean saved;
 
-    OrbitCodeEditor(OrbitAssistantViewVisual ui, String filename, String original, String initialText,
-                    Save save, Ask ask, java.util.function.Consumer<String> draft) {
+    interface LanguageService {
+        void request(String action, String text, int line, int column,
+                     java.util.function.Consumer<JSONObject> success,
+                     java.util.function.Consumer<String> failure);
+    }
+
+    interface Navigate {
+        void open(String path, int line, int column, Runnable ready);
+    }
+
+    private final LanguageService language;
+    private final Navigate navigate;
+    private final String path;
+    private final boolean languageSupported;
+    private final Runnable diagnose = this::diagnose;
+    private final HashMap<Integer, Integer> diagnosticLines = new HashMap<>();
+    private JSONArray diagnostics = new JSONArray();
+    private TextView problemButton;
+    private boolean checkingDiagnostics;
+    private String diagnosticError = "";
+    private boolean languagePending;
+    private int revision;
+    private static final String[] ACTIONS = {"hover", "definition", "references", "symbols", "diagnostics"};
+    private static final int[] LABELS = {R.string.lsp_hover, R.string.lsp_definition, R.string.lsp_references,
+            R.string.lsp_symbols, R.string.lsp_diagnostics};
+
+    private static int[] position(CharSequence text, int offset) {
+        int line = 0, start = 0;
+        for (int i = 0; i < offset; i++) {
+            char c = text.charAt(i);
+            if (c == '\r' || c == '\n') {
+                if (c != '\n' || i == 0 || text.charAt(i - 1) != '\r') line++;
+                start = i + 1;
+            }
+        }
+        return new int[]{line, offset - start};
+    }
+
+    private void jump(int line, int column) {
+        int offset = 0;
+        CharSequence text = editor.getText();
+        for (int row = 0; row < line && offset < text.length(); row++) {
+            while (offset < text.length() && text.charAt(offset) != '\n' && text.charAt(offset) != '\r') offset++;
+            if (offset < text.length() && text.charAt(offset++) == '\r'
+                    && offset < text.length() && text.charAt(offset) == '\n') offset++;
+        }
+        while (column-- > 0 && offset < text.length() && text.charAt(offset) != '\n'
+                && text.charAt(offset) != '\r') offset++;
+        editor.requestFocus();
+        editor.setSelection(offset);
+        final int location = offset;
+        editor.post(() -> editor.bringPointIntoView(location));
+    }
+
+    private void languageMenu() {
+        String[] labels = new String[LABELS.length];
+        for (int i = 0; i < labels.length; i++) labels[i] = localized(LABELS[i]);
+        ui.choose(localized(R.string.lsp_code), labels, this::languageAction);
+    }
+
+    private void languageAction(int index) {
+        if (index == 4) {
+            if (!diagnosticError.isEmpty()) message(LABELS[index], diagnosticError);
+            else if (checkingDiagnostics && diagnostics.length() == 0)
+                message(LABELS[index], localized(R.string.lsp_checking));
+            else locations(index, diagnostics);
+            return;
+        }
+        if (languagePending || !editor.isEnabled()) return;
+        String snapshot = content();
+        int offset = Math.max(0, editor.getSelectionEnd());
+        int version = revision;
+        int[] point = position(snapshot, offset);
+        languagePending = true;
+        language.request(ACTIONS[index], snapshot, point[0], point[1], result -> {
+            languagePending = false;
+            if (!dialog.isShowing() || !editor.isEnabled() || version != revision
+                    || (index != 3 && offset != editor.getSelectionEnd())) return;
+            if (!"ok".equals(result.optString("status"))) {
+                message(LABELS[index], localized(R.string.lsp_unavailable));
+            } else if (index == 0) {
+                String text = result.optString("text");
+                message(LABELS[index], text.isEmpty() ? localized(R.string.lsp_empty) : text);
+            } else {
+                locations(index, result.optJSONArray(index == 3 ? "symbols" : "locations"));
+            }
+        }, error -> {
+            languagePending = false;
+            if (dialog.isShowing() && revision == version) message(LABELS[index], error);
+        });
+    }
+
+    private void locations(int action, JSONArray results) {
+        ArrayList<JSONObject> entries = new ArrayList<>();
+        ArrayList<String> labels = new ArrayList<>();
+        if (results != null) for (int i = 0; i < results.length(); i++) {
+            JSONObject item = results.optJSONObject(i);
+            if (item == null) continue;
+            entries.add(item);
+            String where = item.optString("path", filename) + ":" + (item.optInt("line") + 1);
+            if (action == 3) where = item.optString("signature", item.optString("name")) + " · " + where;
+            String detail = item.optString(action == 4 ? "message" : "preview");
+            labels.add(detail.isEmpty() ? where : where + "\n" + detail);
+        }
+        if (entries.isEmpty()) {
+            message(LABELS[action], localized(action == 4 ? R.string.lsp_no_problems : R.string.lsp_empty));
+        } else if (action == 1 && entries.size() == 1) {
+            navigate(entries.get(0));
+        } else {
+            ui.choose(localized(LABELS[action]), labels.toArray(new String[0]), index -> navigate(entries.get(index)));
+        }
+    }
+
+    private void navigate(JSONObject item) {
+        String target = item.optString("path", path);
+        int line = item.optInt("line"), column = item.optInt("character");
+        if (target.equals(path)) jump(line, column);
+        else navigate.open(target, line, column, dialog::dismiss);
+    }
+
+    private void message(int title, String value) {
+        new OrbitAssistantSheet.Builder(ui).setTitle(localized(title)).setMessage(value)
+                .setPositiveButton(localized(R.string.close), null).show();
+    }
+
+    private void scheduleDiagnostics() {
+        if (!languageSupported) return;
+        revision++;
+        diagnosticLines.clear();
+        diagnostics = new JSONArray();
+        diagnosticError = "";
+        checkingDiagnostics = true;
+        problemButton.setText(localized(R.string.lsp_diagnostics));
+        editor.invalidate();
+        handler.removeCallbacks(diagnose);
+        handler.postDelayed(diagnose, 500);
+    }
+
+    private void diagnose() {
+        int version = revision;
+        language.request("diagnostics", content(), 0, 0, result -> {
+            if (!dialog.isShowing() || revision != version) return;
+            checkingDiagnostics = false;
+            if (!"ok".equals(result.optString("status"))) {
+                diagnosticError = localized(R.string.lsp_unavailable);
+                return;
+            }
+            JSONArray items = result.optJSONArray("diagnostics");
+            if (items == null) return;
+            diagnostics = items;
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                int color = "error".equals(item.optString("severity")) ? ERROR : WARNING;
+                int line = item.optInt("line");
+                if (diagnosticLines.get(line) == null || color == ERROR) diagnosticLines.put(line, color);
+            }
+            if (items.length() > 0) problemButton.setText(localized(R.string.lsp_diagnostics) + " · " + items.length());
+            editor.invalidate();
+        }, error -> {
+            if (dialog.isShowing() && revision == version) {
+                checkingDiagnostics = false;
+                diagnosticError = error;
+            }
+        });
+    }
+
+    OrbitCodeEditor(OrbitAssistantViewVisual ui, String path, String original, String initialText,
+                    Save save, Ask ask, LanguageService language, Navigate navigate,
+                    java.util.function.Consumer<String> draft) {
+        this.language = language;
+        this.navigate = navigate;
+        this.path = path;
+        this.languageSupported = path.toLowerCase(java.util.Locale.ROOT)
+                .matches(".*\\.(py|pyi|js|jsx|mjs|ts|tsx|rs|go|c|h|cpp|cc|hpp|java|kt|kts)$");
+        String filename = path.substring(path.lastIndexOf('/') + 1);
         this.ui = ui;
         this.filename = filename;
         this.original = original;
@@ -90,6 +271,13 @@ final class OrbitCodeEditor {
         tool(toolbar, localized(R.string.editor_outdent), () -> indent(true));
         tool(toolbar, localized(R.string.editor_wrap), this::toggleWrap);
         tool(toolbar, localized(R.string.editor_ask_ai), this::ask);
+        if (languageSupported) {
+            LinearLayout languageBar = ui.row();
+            tool(languageBar, localized(R.string.lsp_code), this::languageMenu);
+            problemButton = tool(languageBar, localized(R.string.lsp_diagnostics), () -> languageAction(4));
+            ui.add(panel, languageBar, MATCH, 40);
+            ui.reveal(languageBar, 8, 0);
+        }
         ui.add(panel, tools, MATCH, 40);
         ui.gap(panel, 6);
         editor = new CodeField();
@@ -111,6 +299,25 @@ final class OrbitCodeEditor {
         editor.setSelectAllOnFocus(false);
         editor.setShowSoftInputOnFocus(true);
         editor.setFilters(new InputFilter[] {this::carryIndent});
+        if (languageSupported) {
+            ActionMode.Callback actions = new ActionMode.Callback() {
+                @Override public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+                    for (int i = 0; i < 3; i++) menu.add(0, 700 + i, i, LABELS[i]);
+                    return true;
+                }
+                @Override public boolean onPrepareActionMode(ActionMode mode, Menu menu) { return false; }
+                @Override public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+                    int index = item.getItemId() - 700;
+                    if (index < 0 || index > 2) return false;
+                    mode.finish();
+                    languageAction(index);
+                    return true;
+                }
+                @Override public void onDestroyActionMode(ActionMode mode) { }
+            };
+            editor.setCustomInsertionActionModeCallback(actions);
+            editor.setCustomSelectionActionModeCallback(actions);
+        }
         editor.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {
                 if (!replay) removed = text.subSequence(start, start + count).toString();
@@ -125,6 +332,7 @@ final class OrbitCodeEditor {
             }
             @Override public void afterTextChanged(Editable text) {
                 scheduleSyntax();
+                scheduleDiagnostics();
                 updateStatus();
             }
         });
@@ -147,8 +355,11 @@ final class OrbitCodeEditor {
         // The native sheet can also be dismissed by the drag handle. Drafts survive either exit.
         dialog.show();
         scheduleSyntax();
+        scheduleDiagnostics();
         updateStatus();
     }
+
+    void jumpTo(int line, int column) { jump(line, column); }
 
     private TextView tool(LinearLayout toolbar, String label, Runnable action) {
         TextView button = ui.pill(label, null, false, action);
@@ -399,7 +610,14 @@ final class OrbitCodeEditor {
                 int index = layout.getLineStart(row);
                 if (row != first && index > 0 && text.charAt(index - 1) == '\n') number++;
                 if (index == 0 || text.charAt(index - 1) == '\n') {
-                    canvas.drawText(String.valueOf(number), left + ui.dp(34), top + layout.getLineBaseline(row), gutter);
+                    int baseline = top + layout.getLineBaseline(row);
+                    Integer diagnostic = diagnosticLines.get(number - 1);
+                    if (diagnostic != null) {
+                        gutter.setColor(diagnostic);
+                        canvas.drawCircle(left + ui.dp(8), baseline - ui.dp(4), ui.dp(3), gutter);
+                        gutter.setColor(FAINT);
+                    }
+                    canvas.drawText(String.valueOf(number), left + ui.dp(34), baseline, gutter);
                 }
             }
         }

@@ -64,7 +64,8 @@ FOLDER_CURSOR_TTL = 120
 TEXT_TYPES = {".txt", ".md", ".markdown", ".java", ".kt", ".py", ".js", ".jsx",
               ".ts", ".tsx", ".html", ".css", ".json", ".jsonl", ".yaml", ".yml", ".xml",
               ".csv", ".log", ".sh", ".toml", ".properties", ".rs", ".c", ".cpp", ".h",
-              ".sql", ".gradle", ".go", ".vue", ".tex", ".srt", ".vtt"}
+              ".sql", ".gradle", ".go", ".vue", ".tex", ".srt", ".vtt", ".ipynb",
+              ".pyi", ".mjs", ".cc", ".hpp", ".kts"}
 STOP_WORDS = {"aquele", "aquela", "arquivo", "arquivos", "como", "contendo", "conteudo",
               "encontre", "escrevi", "existe", "menciona", "mencionam", "mostra", "palavra",
               "para", "procura", "sobre", "tenho", "todos", "uma", "umas", "versao"}
@@ -996,6 +997,25 @@ class WorkspaceOps:
         diff = "".join(difflib.unified_diff(old_lines, new_lines, fromfile="atual", tofile="proposta"))
         return {"diff": diff[:100_000], "truncated": len(diff) > 100_000, "changed": original != text}
 
+    def open_attachment(self, payload):
+        ws = self.workspace(payload)
+        path = self.resolve(ws, payload.get("path", ""), allow_root=False)
+        self.check_file_policy(self.permission_paths(ws), path, FILE_LEVELS["read"], share=True)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("Select a regular file.")
+            return os.fdopen(fd, "rb"), path.name
+        except BaseException:
+            os.close(fd)
+            raise
+
+    @staticmethod
+    def attachment_mime(name):
+        if name.casefold().endswith(".apk"):
+            return "application/vnd.android.package-archive"
+        return mimetypes.guess_type(name)[0] or "application/octet-stream"
+
     def attachment(self, payload):
         ws = self.workspace(payload)
         path = self.resolve(ws, payload.get("path", ""), allow_root=False)
@@ -1010,9 +1030,7 @@ class WorkspaceOps:
             data = stream.read(limit + 1)
         if len(data) > limit:
             raise ValueError("The file exceeds the 16 MiB opening limit.")
-        mime = mimetypes.guess_type(entry["name"])[0] or "application/octet-stream"
-        if entry["name"].endswith(".apk"):
-            mime = "application/vnd.android.package-archive"
+        mime = self.attachment_mime(entry["name"])
         return {"entry": entry, "mime": mime, "data": base64.b64encode(data).decode("ascii")}
 
     def extract_text(self, path, limit):

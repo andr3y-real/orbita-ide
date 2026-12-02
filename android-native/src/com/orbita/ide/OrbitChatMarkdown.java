@@ -70,7 +70,10 @@ final class OrbitChatMarkdown {
         return new OrbitChatMarkdown(text.toString(), runs);
     }
 
+    private static final Pattern RULE = Pattern.compile("^ {0,3}(?:- *- *-[- ]*|\\* *\\* *\\*[* ]*|_ *_ *_[ _]*)$");
+
     private static void appendLine(String line, StringBuilder text, List<Run> runs) {
+        if (RULE.matcher(line).matches()) return;
         Matcher block = HEADING.matcher(line);
         Style style = null;
         int level = 0;

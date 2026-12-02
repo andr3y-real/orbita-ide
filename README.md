@@ -1,12 +1,14 @@
 # Órbita IDE
 
-Órbita is a local, agent-powered IDE for Android and Termux. The native Java app connects to a Python bridge on your phone for coding assistance, a PTY terminal, Git, atomic checkpoints, and SQLite memory.
+Órbita is an IDE for Android and Termux. Open a project on your phone, talk through an idea with an agent or a team, review the edits, and run the result from the same app.
 
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-111019?style=flat-square)
 ![Native Java UI](https://img.shields.io/badge/UI-Native%20Java-111019?style=flat-square)
 ![Python 3 bridge](https://img.shields.io/badge/Bridge-Python%203%20%2F%20Termux-111019?style=flat-square)
-![Version 1.0.14](https://img.shields.io/badge/Version-1.0.14-111019?style=flat-square)
+![Version 1.0.15](https://img.shields.io/badge/Version-1.0.15-111019?style=flat-square)
 ![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-111019?style=flat-square)
+
+[Watch the Órbita introduction (55 seconds)](https://github.com/andr3y-real/orbita-ide/releases/download/v1.0.15/Orbita.mp4) · [Get the latest release](https://github.com/andr3y-real/orbita-ide/releases/latest)
 
 ## Use your Codex or Google Antigravity subscription
 
@@ -16,10 +18,6 @@ Already paying for either? Bring that account to Órbita and use its models from
 - **Google Antigravity** uses the Google account tied to your Antigravity subscription. Sign in with Google to see the models and quota available to that account.
 
 Connect either account during setup or under **Settings → Accounts and models**. Pick a model for Chat and another for Dev if you like.
-
-<p align="center">
-  <img src="docs/demo.gif" width="320" alt="Órbita IDE demo on Android" />
-</p>
 
 <div align="center">
   <table>
@@ -32,26 +30,22 @@ Connect either account during setup or under **Settings → Accounts and models*
         <img src="docs/print-preview.png" width="240" alt="Local preview" /><br />
         <sub><b>Local preview</b></sub>
       </td>
-      <td align="center">
-        <img src="docs/print-modelos.png" width="240" alt="Providers and quotas" /><br />
-        <sub><b>Providers and quotas</b></sub>
-      </td>
     </tr>
   </table>
 </div>
 
-**The v1.0.14 APK uses English for the Android interface.** The matching bridge runs separately in Termux.
+The app is available in English and Portuguese. The matching bridge runs in Termux.
 
 ## Quick start
 
 > [!IMPORTANT]
 > **Update the Termux bridge every time you update the Android app.** The APK and bridge should come from the same release. [Follow the upgrade steps](#updating-from-an-older-version) for each new version.
 
-1. Install [Orbita-IDE-1.0.14.apk](https://github.com/andr3y-real/orbita-ide/releases/download/v1.0.14/Orbita-IDE-1.0.14.apk) on Android 8.0 or newer.
+1. Install [Orbita-IDE-1.0.15.apk](https://github.com/andr3y-real/orbita-ide/releases/download/v1.0.15/Orbita-IDE-1.0.15.apk) on Android 8.0 or newer.
 2. Install [Termux](https://termux.dev/). Open Órbita, advance to the **Termux** step, tap **Copy command**, and paste it into Termux. You can also run it directly.
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.14/install.sh | bash -s -- --allow-app
+   curl -fsSL https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.15/install.sh | bash -s -- --allow-app
    ```
 
 3. Under **Providers**, import a provider from `models.dev`, enter an OpenAI-compatible base URL, or connect an Antigravity or Codex account. You can skip provider setup and open the IDE. Chat and Dev can use separate models.
@@ -87,24 +81,25 @@ You can also run `bridge/orbita_server.py` directly.
 | `--root` | Órbita checkout | Allow a workspace root. Repeat the option to add more roots. |
 | `--export-pairing` | | Export the pairing JSON and exit. |
 
-## What's new in v1.0.14
+## What's new in v1.0.15
 
-- Sign in to Codex with a device code from setup or Settings. The model picker shows available models, quota windows, and reset times. Reasoning levels are chosen in a separate dialog and follow what the selected model supports.
-- Open a file in Dev to edit it with line numbers, syntax highlighting, find and replace, and undo and redo. Select a few lines and tap **Ask AI** to send just that part to the agent.
-- Preview the HTML file you picked, as well as PDFs, images, audio, and video in supported formats. Switch between mobile and desktop views or send the agent a screenshot. The file tree now also lets you rename, move, and trash files, with an option to undo trashing.
-- Find an old conversation by searching its title or messages. In Dev, you can narrow the list to the current folder, or open **Archived** to restore a conversation.
-- Review and edit the command Órbita suggests before running or building a project. If the command exits, you can open a new shell from the same terminal panel.
+Turn on **Team** in Dev and ask a few agents to talk through your project. You can join the conversation, reply to one agent, or ask the whole team. When Órbita needs to know who the message is for, it asks right there in the room. Close the team to get a recap in the main chat.
+
+- **Plan and Team work together.** Ask the team to compare ideas while Plan is on, then decide what to build. In the team room, you can allow an agent to prepare an edit and review the exact changes before applying them.
+- **Conversations are easier to follow.** Agent names stand out, messages show in full, and the dark interface has a new icon and smoother transitions. The moon and horizon in a new chat animate away when you send your first message.
+- **Find your tools in Dev.** Open **MCP tools** to browse or search the tools from servers you've configured. The editor also makes it easier to jump to a definition, find references, and review notebook edits.
+- **Keep working from the same conversation.** Updated agent instructions help the team pick up where it left off, delegate work to the right person, and explain what it actually checked or changed. This release also fixes Team and Plan behavior across chats, makes requests clearer, and adds **Open with** for files like ZIPs and APKs.
 
 ## Features
 
 ### Agent tools
 
-- **Plan mode** adds a read-only planning phase with multi-step questions, Markdown review, revision requests, and explicit approval before implementation. The execution checklist uses the available chat width and updates without replaying its entrance animation.
+- **Team and Plan** can run together in Dev. Join the team chat to follow the discussion, or keep Plan on while the agents explore options and prepare a plan for your review.
 - **Monitor** streams shell output or WebSocket events in the background. Events wake the agent as they arrive. Open the live log from chat, set a timeout, or stop the watch when you have what you need.
-- **MCP resources** can be listed and read by URI. The agent can refresh the tools of one configured server or all configured servers while the bridge is running.
+- **MCP tools** can be searched from the Dev menu. The agent can discover tools and read resources from your configured servers while the bridge is running.
 - **Project skills and hooks** let you review and save reusable workflows under `.orbita/skills/` and run local commands at `PreToolUse`, `PostToolUse`, and `Stop`.
 - **Diff review** groups changes by file, shows old and new line numbers, highlights additions green and removals red, and scrolls in both directions while the approval buttons stay visible.
-- **Response language** follows the current request or an explicit language preference. Labels introduced by the latest update are in English.
+- **Response language** follows the current request or an explicit language preference.
 
 ### Coding agent
 
@@ -168,7 +163,7 @@ Set the signing environment variables or put them in `~/.config/orbita-ide-build
 bash android-native/build-apk.sh
 ```
 
-The build aligns and signs the APK, then checks it with `apksigner verify` and `aapt2 dump badging`. The output is `android-native/build/Orbita-IDE-1.0.14.apk`.
+The build aligns and signs the APK, then checks it with `apksigner verify` and `aapt2 dump badging`. The output is `android-native/build/Orbita-IDE-1.0.15.apk`.
 
 ## Local agent tools
 
@@ -226,6 +221,12 @@ By default, the bridge stores its data under `~/.local/share/orbita-ide/state`. 
 Google sign-in is optional and experimental. It uses a default OAuth client in the bridge and depends on external endpoints. For continued use, you can configure your own API key with Google AI Studio, OpenRouter, DeepSeek, Groq, or another OpenAI-compatible provider.
 
 To supply your own Google OAuth client, pass a JSON file via `--google-oauth-client` or set `ORBITA_GOOGLE_CLIENT_ID` and `ORBITA_GOOGLE_CLIENT_SECRET`.
+
+## Feedback
+
+If Órbita has been useful to you, give the repo a star. It helps other people find the project. [Órbita on GitHub](https://github.com/andr3y-real/orbita-ide)
+
+If something breaks or feels awkward, tell us what happened, what you expected, and which app version you were using. A screenshot with account details covered is welcome. [Report a bug or share an idea](https://github.com/andr3y-real/orbita-ide/issues/new)
 
 ## License
 

@@ -34,21 +34,23 @@ import java.util.function.Consumer;
 final class OrbitAssistantViewVisual {
     static final int MATCH = -1;
     static final int WRAP = -2;
-    static final int BG = 0xff0d0d0d;
+    static final int BG = 0xff0a0a0a;
     static final int TERMINAL = 0xff0a0a0a;
-    static final int SURFACE = 0xff141414;
+    static final int SURFACE = 0xff121212;
     static final int ITEM = 0xff1a1a1a;
-    static final int BORDER = 0xff2a2a2a;
+    static final int BORDER = 0xff292929;
     static final android.view.animation.Interpolator EASE_OUT = input -> 1f - (float) Math.pow(1f - input, 3);
     static final android.view.animation.Interpolator SPRING = input ->
             input == 1f ? 1f : 1f - (float) (Math.exp(-7.5 * input) * Math.cos(6.2 * input));
-    static final int ACCENT = 0xffffffff;
-    static final int TEXT = 0xffffffff;
-    static final int BODY = 0xfff2f2f2;
-    static final int MUTED = 0xffa0a0a0;
-    static final int FAINT = 0xff737373;
-    static final int GREEN = TEXT;
-    static final int ROSE = MUTED;
+    static final int ACCENT = 0xffd4d4d4;
+    static final int TEXT = 0xfff5f5f5;
+    static final int BODY = 0xfff5f5f5;
+    static final int MUTED = 0xffa3a3a3;
+    static final int FAINT = 0xff787878;
+    static final int GREEN = 0xff2ea043;
+    static final int ERROR = 0xffe5484d;
+    static final int WARNING = 0xffd99b26;
+    static final int ROSE = ERROR;
 
     final Activity activity;
     private final Typeface font;
@@ -153,8 +155,11 @@ final class OrbitAssistantViewVisual {
     }
 
     ImageView moon(int size) {
-        ImageView view = icon("ai", size, TEXT);
-        view.setBackground(background(BG, 50, TEXT));
+        ImageView view = new ImageView(activity);
+        view.setImageResource(R.drawable.orbita_logo);
+        view.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        view.setBackground(background(BG, 50, BORDER));
+        view.setClipToOutline(true);
         return view;
     }
 
@@ -346,13 +351,47 @@ final class OrbitAssistantViewVisual {
         view.setScaleY(1f);
     }
 
+    View runningDot() {
+        View dot = new View(activity) {
+            private final android.animation.ObjectAnimator pulse = pulse();
+
+            private android.animation.ObjectAnimator pulse() {
+                android.animation.ObjectAnimator animator =
+                        android.animation.ObjectAnimator.ofFloat(this, View.ALPHA, 1f, .45f);
+                animator.setDuration(700);
+                animator.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                animator.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                animator.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+                return animator;
+            }
+
+            @Override public void onVisibilityAggregated(boolean visible) {
+                super.onVisibilityAggregated(visible);
+                if (visible && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    if (!pulse.isStarted()) pulse.start();
+                } else {
+                    pulse.cancel();
+                    setAlpha(1f);
+                }
+            }
+
+            @Override protected void onDetachedFromWindow() {
+                pulse.cancel();
+                super.onDetachedFromWindow();
+            }
+        };
+        dot.setBackground(background(WARNING, 6, 0));
+        dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return dot;
+    }
+
     void reveal(View view, int offset, int delay) {
         if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return;
         view.animate().cancel();
         view.setAlpha(0);
         view.setTranslationY(dp(offset));
-        view.animate().alpha(1).translationY(0).setStartDelay(delay).setDuration(260)
-                .setInterpolator(new android.view.animation.PathInterpolator(.20f, .82f, .24f, 1f)).start();
+        view.animate().alpha(1).translationY(0).setStartDelay(delay).setDuration(200)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
     }
 
     void chatArrival(View row) {
@@ -401,7 +440,7 @@ final class OrbitAssistantViewVisual {
     LinearLayout boxed(int padding) {
         LinearLayout view = column();
         padding(view, padding, padding);
-        view.setBackground(background(SURFACE, 9, BORDER));
+        view.setBackground(background(SURFACE, 12, BORDER));
         return view;
     }
 
@@ -465,12 +504,12 @@ final class OrbitAssistantViewVisual {
 
     void choose(String title, String[] choices, java.util.function.IntConsumer action) {
         new OrbitAssistantSheet.Builder(this).setTitle(title).setItems(choices, (dialog, position) -> action.accept(position))
-                .setNegativeButton(localized(R.string.cancel), null).show();
+                .show();
     }
 
     void choose(String title, String[] choices, String[] icons, java.util.function.IntConsumer action) {
         new OrbitAssistantSheet.Builder(this).setTitle(title).setIcons(icons)
-                .setItems(choices, (dialog, position) -> action.accept(position)).setNegativeButton(localized(R.string.cancel), null).show();
+                .setItems(choices, (dialog, position) -> action.accept(position)).show();
     }
 
     void confirm(String title, String detail, String label, Runnable action) {
