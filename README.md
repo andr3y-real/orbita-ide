@@ -8,7 +8,7 @@
 ![Version 1.0.15](https://img.shields.io/badge/Version-1.0.15-111019?style=flat-square)
 ![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-111019?style=flat-square)
 
-[Watch the Órbita introduction (55 seconds)](https://github.com/andr3y-real/orbita-ide/releases/download/v1.0.15/Orbita.mp4) · [Get the latest release](https://github.com/andr3y-real/orbita-ide/releases/latest)
+https://github.com/user-attachments/assets/64b76edd-f749-4103-876a-1c8872b3c65a
 
 ## Use your Codex or Google Antigravity subscription
 
