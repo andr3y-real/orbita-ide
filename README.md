@@ -5,7 +5,7 @@
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-111019?style=flat-square)
 ![Native Java UI](https://img.shields.io/badge/UI-Native%20Java-111019?style=flat-square)
 ![Python 3 bridge](https://img.shields.io/badge/Bridge-Python%203%20%2F%20Termux-111019?style=flat-square)
-![Version 1.0.15](https://img.shields.io/badge/Version-1.0.15-111019?style=flat-square)
+![Version 1.0.15-fix](https://img.shields.io/badge/Version-1.0.15--fix-111019?style=flat-square)
 ![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-111019?style=flat-square)
 
 https://github.com/user-attachments/assets/64b76edd-f749-4103-876a-1c8872b3c65a
@@ -41,11 +41,11 @@ The app is available in English and Portuguese. The matching bridge runs in Term
 > [!IMPORTANT]
 > **Update the Termux bridge every time you update the Android app.** The APK and bridge should come from the same release. [Follow the upgrade steps](#updating-from-an-older-version) for each new version.
 
-1. Install [Orbita-IDE-1.0.15.apk](https://github.com/andr3y-real/orbita-ide/releases/download/v1.0.15/Orbita-IDE-1.0.15.apk) on Android 8.0 or newer.
+1. Install [Orbita-IDE-1.0.15-fix.apk](https://github.com/andr3y-real/orbita-ide/releases/download/v1.0.15-fix/Orbita-IDE-1.0.15-fix.apk) on Android 8.0 or newer.
 2. Install [Termux](https://termux.dev/). Open Órbita, advance to the **Termux** step, tap **Copy command**, and paste it into Termux. You can also run it directly.
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.15/install.sh | bash -s -- --allow-app
+   curl -fsSL https://raw.githubusercontent.com/andr3y-real/orbita-ide/v1.0.15-fix/install.sh | bash -s -- --allow-app
    ```
 
 3. Under **Providers**, import a provider from `models.dev`, enter an OpenAI-compatible base URL, or connect an Antigravity or Codex account. You can skip provider setup and open the IDE. Chat and Dev can use separate models.
@@ -81,9 +81,11 @@ You can also run `bridge/orbita_server.py` directly.
 | `--root` | Órbita checkout | Allow a workspace root. Repeat the option to add more roots. |
 | `--export-pairing` | | Export the pairing JSON and exit. |
 
-## What's new in v1.0.15
+## What's new in v1.0.15-fix
 
 Turn on **Team** in Dev and ask a few agents to talk through your project. You can join the conversation, reply to one agent, or ask the whole team. When Órbita needs to know who the message is for, it asks right there in the room. Close the team to get a recap in the main chat. If you approve a team plan, the agents can start their assignments and bring you the changes for review.
+
+- **Team conversation sync fix.** Opening **Team conversation** now loads the latest team mailbox messages immediately instead of showing only the initial messages until a new reply is sent.
 
 - **Plan and Team work together.** Ask the team to compare ideas while Plan is on, then decide what to build. In the team room, you can allow an agent to prepare an edit and review the exact changes before applying them.
 - **Conversations are easier to follow.** Agent names stand out, messages show in full, and the dark interface has a new icon and smoother transitions. The moon and horizon in a new chat animate away when you send your first message.

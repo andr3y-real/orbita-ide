@@ -136,6 +136,7 @@ public final class OrbitAssistantView {
     private JSONObject lastTerminal;
     private JSONArray subagents = new JSONArray();
     private String subagentJobId = "";
+    private boolean openingTeamSheet;
     private Message pendingResponse;
     private Message executionAnchor;
     private final ArrayList<JSONObject> executionEvents = new ArrayList<>();
@@ -182,7 +183,11 @@ public final class OrbitAssistantView {
         overview(true);
     }
 
-    void resumed() { }
+    void resumed() {
+        if (currentChat != null && currentChat.shell.isAttachedToWindow() && !sending && !activeSession.isEmpty()) {
+            readHistory(true);
+        }
+    }
 
     void bridgeRecovered() {
         overview(true);
@@ -205,7 +210,7 @@ public final class OrbitAssistantView {
             currentChat.draft.setSelection(currentChat.draft.length());
             nextDraft = "";
         }
-        if (messages.isEmpty() && !activeSession.isEmpty() && !sending) readHistory(false);
+        if (!activeSession.isEmpty() && !sending) readHistory(true);
         if (overview == null) overview(false);
         ChatScreen screen = currentChat;
         if (voice) screen.shell.post(screen::dictation);
@@ -485,8 +490,10 @@ public final class OrbitAssistantView {
     }
 
     private void switchChat(String project, String session) {
-        if (currentChat != null && !loadingChat)
-            chatScroll.put(currentDraftKey, currentChat.scroll.getScrollY());
+        if (currentChat != null && !loadingChat) {
+            if (currentChat.nearEnd()) chatScroll.remove(currentDraftKey);
+            else chatScroll.put(currentDraftKey, currentChat.scroll.getScrollY());
+        }
         if (!activeSession.isEmpty() && !messages.isEmpty() && !loadingChat) {
             ArrayList<Message> saved = new ArrayList<>(messages);
             saved.remove(pendingResponse);
@@ -633,6 +640,8 @@ public final class OrbitAssistantView {
                 }
                 rememberFolder(session);
             }
+            int previousCount = messages.size();
+            String previousLastId = messages.isEmpty() ? "" : messages.get(messages.size() - 1).id;
             messages.clear();
             JSONArray items = array(response, "items");
             for (int i = 0; i < items.length(); i++) {
@@ -654,7 +663,12 @@ public final class OrbitAssistantView {
                     messages.add(message);
                 }
             }
+            String currentLastId = messages.isEmpty() ? "" : messages.get(messages.size() - 1).id;
+            if (messages.size() > previousCount || !currentLastId.equals(previousLastId)) {
+                chatScroll.remove(currentDraftKey);
+            }
             String activeJob = response.isNull("active_job_id") ? "" : response.optString("active_job_id");
+            final String sessionId = activeSession;
             if (!activeJob.isEmpty()) resumeChat(activeJob);
             else if (!response.isNull("latest_job_id")) {
                 String job = response.optString("latest_job_id");
@@ -674,8 +688,16 @@ public final class OrbitAssistantView {
                         chatError = latest.isNull("error") || latest.optString("error").isEmpty()
                                 ? localized(R.string.unable_to_get_response) : latest.optString("error");
                     }
-                    if (currentChat != null) currentChat.render(false);
-                }, error -> { });
+                    refreshSessionTeam(sessionId, generation);
+                    if (currentChat != null) renderSessionScroll();
+                }, error -> {
+                    if (generation == chatGeneration && !sending) {
+                        refreshSessionTeam(sessionId, generation);
+                        if (currentChat != null) renderSessionScroll();
+                    }
+                });
+            } else {
+                refreshSessionTeam(sessionId, generation);
             }
             renderSessionScroll();
         }, error -> {
@@ -1037,10 +1059,36 @@ public final class OrbitAssistantView {
         subagents = new JSONArray();
         subagentJobId = "";
         executionTeam = new JSONObject();
+        openingTeamSheet = false;
         if (currentChat != null && currentChat.subagentSheet != null) {
             currentChat.subagentSheet.dismiss();
             currentChat.subagentSheet = null;
         }
+    }
+
+    void syncTeamState(String jobId, JSONArray latest, JSONObject team) {
+        if (jobId == null || jobId.isEmpty() || cancelRequested) return;
+        JSONArray safeAgents = latest == null ? new JSONArray() : latest;
+        JSONObject safeTeam = team == null ? new JSONObject() : team;
+        if (jobId.equals(subagentJobId)
+                && subagents.toString().equals(safeAgents.toString())
+                && executionTeam.toString().equals(safeTeam.toString())) return;
+        subagents = safeAgents;
+        executionTeam = safeTeam;
+        subagentJobId = jobId;
+        drawHome();
+        if (currentChat != null) currentChat.drawExecution();
+    }
+
+    private void refreshSessionTeam(String session, long generation) {
+        if (!devMode || session == null || session.isEmpty() || sending) return;
+        request("chat.team", json("session_id", session), reply -> {
+            if (generation != chatGeneration || sending || !session.equals(activeSession) || !devMode) return;
+            JSONObject team = reply.optJSONObject("team");
+            if (team != null) {
+                syncTeamState(reply.optString("id"), array(reply, "subagents"), team);
+            }
+        }, error -> { });
     }
 
     private boolean updateSubagents(JSONObject result) {
@@ -2624,24 +2672,55 @@ public final class OrbitAssistantView {
         }
 
         private void showTeamHub() {
+            openLatestTeamSheet(true);
+        }
+
+        private void openLatestTeamSheet(boolean inviteIfMissing) {
+            if (subagentSheet != null && subagentSheet.isShowing()) return;
             if (sending && executionTeam.has("name") && !executionTeam.optBoolean("closed")) {
-                showSubagents();
+                openTeamSheet(subagentJobId, subagents, executionTeam);
                 return;
             }
             if (activeSession.isEmpty()) {
-                inviteTeam();
+                if (inviteIfMissing) inviteTeam();
                 return;
             }
+            if (!devMode) {
+                if (!inviteIfMissing && !subagentJobId.isEmpty() && (subagents.length() > 0 || executionTeam.has("name"))) {
+                    openTeamSheet(subagentJobId, subagents, executionTeam);
+                }
+                return;
+            }
+            if (openingTeamSheet) return;
+            openingTeamSheet = true;
             String session = activeSession;
+            long generation = chatGeneration;
             request("chat.team", json("session_id", session), reply -> {
-                if (!session.equals(activeSession) || currentChat != this || !devMode) return;
+                openingTeamSheet = false;
+                if (generation != chatGeneration || !session.equals(activeSession) || currentChat != this || !devMode) return;
+                if (subagentSheet != null && subagentSheet.isShowing()) return;
                 JSONObject team = reply.optJSONObject("team");
-                if (team == null) inviteTeam();
-                else {
-                    openTeamSheet(reply.optString("id"), array(reply, "subagents"), team);
-                    String phase = reply.optString("state");
-                    if (phase.equals("running") || phase.equals("queued") || phase.equals("waiting_for_approval")
-                            || phase.equals("paused_quota") || phase.equals("stopping")) subagentSheet.watch();
+                if (team == null) {
+                    if (inviteIfMissing) inviteTeam();
+                    else if (!subagentJobId.isEmpty() && (subagents.length() > 0 || executionTeam.has("name"))) {
+                        openTeamSheet(subagentJobId, subagents, executionTeam);
+                    }
+                    return;
+                }
+                String latestJob = reply.optString("id");
+                JSONArray latestAgents = array(reply, "subagents");
+                syncTeamState(latestJob, latestAgents, team);
+                openTeamSheet(latestJob, latestAgents, team);
+                String phase = reply.optString("state");
+                if (phase.equals("running") || phase.equals("queued") || phase.equals("waiting_for_approval")
+                        || phase.equals("paused_quota") || phase.equals("stopping")) subagentSheet.watch();
+            }, error -> {
+                openingTeamSheet = false;
+                if (generation != chatGeneration || !session.equals(activeSession) || currentChat != this) return;
+                if (!inviteIfMissing && !subagentJobId.isEmpty() && (subagents.length() > 0 || executionTeam.has("name"))) {
+                    openTeamSheet(subagentJobId, subagents, executionTeam);
+                } else if (inviteIfMissing) {
+                    toast(error);
                 }
             });
         }
@@ -2676,9 +2755,13 @@ public final class OrbitAssistantView {
         }
 
         private void showSubagents() {
-            if (subagentJobId.isEmpty() || (subagents.length() == 0 && !executionTeam.has("name"))) return;
-            if (subagentSheet != null && subagentSheet.isShowing()) return;
-            openTeamSheet(subagentJobId, subagents, executionTeam);
+            if (openTeamOnReply || sending) {
+                if (subagentJobId.isEmpty() || (subagents.length() == 0 && !executionTeam.has("name"))) return;
+                if (subagentSheet != null && subagentSheet.isShowing()) return;
+                openTeamSheet(subagentJobId, subagents, executionTeam);
+                return;
+            }
+            openLatestTeamSheet(false);
         }
 
         private void openDiscussionWhenReady(String job) {

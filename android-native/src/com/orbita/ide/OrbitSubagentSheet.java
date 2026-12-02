@@ -51,6 +51,7 @@ final class OrbitSubagentSheet {
     private JSONObject team;
     private String selectedId = "";
     private boolean showingMembers;
+    private boolean pendingScrollToEnd;
     private JSONObject detail;
     private String detailError = "";
     private String stoppingId = "";
@@ -89,17 +90,39 @@ final class OrbitSubagentSheet {
         ui.add(panel, ui.line(), MATCH, 1);
         ui.padding(composer, 0, 7);
         ui.add(panel, composer, MATCH, WRAP);
+        scroll.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) pendingScrollToEnd = false;
+            return false;
+        });
         scroll.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
-            if (reply.hasFocus() && b - t < ob - ot) scroll.post(() -> scroll.scrollTo(0, Math.max(0, body.getHeight() - scroll.getHeight())));
+            if (pendingScrollToEnd || (reply.hasFocus() && b - t < ob - ot)) scroll.post(this::scrollToEnd);
+        });
+        body.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+            if (pendingScrollToEnd) scroll.post(this::scrollToEnd);
         });
         String title = team.has("name") ? displayName(team.optString("name")) : localized(R.string.ui_subagents);
         OrbitAssistantSheet.Builder sheet = new OrbitAssistantSheet.Builder(ui).setTitle(title).setFixedView(panel);
         if (team.has("name")) sheet.setFullHeight();
         dialog = sheet.create();
         dialog.setOnDismissListener(unused -> body.removeCallbacks(nextPoll));
-        render(false, -1);
+        render(team.has("name"), -1);
         dialog.show();
-        if (team.has("name")) scroll.post(() -> scroll.scrollTo(0, Math.max(0, body.getHeight() - scroll.getHeight())));
+        if (team.has("name")) {
+            pendingScrollToEnd = true;
+            scroll.post(this::scrollToEnd);
+            poll();
+        }
+    }
+
+    private void scrollToEnd() {
+        if (scroll.getHeight() <= 0 || body.getHeight() <= 0) return;
+        if (scroll.isLayoutRequested() || body.isLayoutRequested()) {
+            scroll.post(this::scrollToEnd);
+            return;
+        }
+        int target = Math.max(0, body.getHeight() - scroll.getHeight());
+        scroll.scrollTo(0, target);
+        if (scroll.getScrollY() >= target - ui.dp(2)) pendingScrollToEnd = false;
     }
 
     boolean isShowing() {
@@ -141,7 +164,10 @@ final class OrbitSubagentSheet {
         roomError = state.equals("cancelled") ? localized(R.string.request_interrupted)
                 : state.equals("rejected") ? localized(R.string.ui_declined) : snapshot.optString("error");
         JSONObject roster = snapshot.optJSONObject("team");
-        if (roster != null) update(job, array(snapshot, "subagents"), roster);
+        if (roster != null) {
+            update(job, array(snapshot, "subagents"), roster);
+            owner.syncTeamState(job, agents, team);
+        }
         if (state.equals("completed") && roster != null && roster.optBoolean("closed")
                 && !snapshot.optString("text", "").isEmpty()) owner.refreshAfterTeamClose(session);
         if (roster == null && !roomBusy) {
@@ -150,8 +176,9 @@ final class OrbitSubagentSheet {
                 OrbitAssistantView.put(team, "closed", true);
         }
         if (wasBusy != roomBusy || !previous.equals(state + snapshot.optString("approval")) || !oldError.equals(roomError)) {
+            boolean firstPoll = previous.isEmpty() && team.has("name") && !showingMembers && selectedId.isEmpty();
             boolean decisionArrived = "waiting_for_approval".equals(state) && !previous.equals(state + snapshot.optString("approval"));
-            render(decisionArrived || body.getHeight() - scroll.getHeight() - scroll.getScrollY() < ui.dp(50), -1);
+            render(firstPoll || decisionArrived || body.getHeight() - scroll.getHeight() - scroll.getScrollY() < ui.dp(50), -1);
         }
         body.removeCallbacks(nextPoll);
         if (roomBusy) body.postDelayed(nextPoll, 650);
@@ -167,7 +194,7 @@ final class OrbitSubagentSheet {
         JSONObject previous = find(selectedId);
         int previousCount = array(team, "mailbox").length();
         boolean conversation = team.has("name") && !showingMembers && selectedId.isEmpty();
-        boolean adjust = conversation && body.getHeight() - scroll.getHeight() - scroll.getScrollY() < ui.dp(50);
+        boolean adjust = conversation && (pendingScrollToEnd || body.getHeight() - scroll.getHeight() - scroll.getScrollY() < ui.dp(50));
         String priorStates = states(agents);
         String priorTeam = team.toString();
         agents = latest;
@@ -205,6 +232,7 @@ final class OrbitSubagentSheet {
         detail = null;
         detailError = "";
         requestVersion++;
+        pendingScrollToEnd = false;
         scroll.scrollTo(0, 0);
         render(id.isEmpty() && !members, -1);
         ui.reveal(body, 6, 0);
@@ -285,8 +313,9 @@ final class OrbitSubagentSheet {
             }
             renderMembers();
         }
+        pendingScrollToEnd = follow || (pendingScrollToEnd && team.has("name") && !showingMembers && selectedId.isEmpty());
         scroll.post(() -> {
-            if (follow) scroll.scrollTo(0, Math.max(0, body.getHeight() - scroll.getHeight()));
+            if (pendingScrollToEnd) scrollToEnd();
             else scroll.scrollTo(0, offset);
         });
     }
@@ -474,8 +503,9 @@ final class OrbitSubagentSheet {
             if ("route".equals(action) && reply.getText().toString().trim().equals(message)) reply.setText("");
             job = snapshot.optString("id");
             agents = new JSONArray();
+            pendingScrollToEnd = true;
             received(snapshot);
-            scroll.post(() -> scroll.scrollTo(0, Math.max(0, body.getHeight() - scroll.getHeight())));
+            scroll.post(this::scrollToEnd);
         }, error -> {
             submitting = false;
             if (!dialog.isShowing()) return;
