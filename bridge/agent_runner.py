@@ -384,23 +384,22 @@ TOOLS.update({
                              audience={"type": "string", "enum": ["everyone", "member", "unspecified"]},
                              member=STRING),
     "TeamCreate": tool("TeamCreate", "Create a team of up to three teammates for this Dev conversation. Reuses the existing team when one is already open.", "name", members=STRINGS),
-    "TeamDelete": tool("TeamDelete", "Close this conversation's team. Keeps completed task output in the run history.", "name"),
-    "TeamDiscuss": tool("TeamDiscuss", "Ask the team's members to discuss a topic in order. Each sees earlier contributions. Read-only, one approval. Returns the real discussion.", "name", "topic"),
+    "TeamDelete": tool("TeamDelete", "Close the active team when the user asks. Keeps the conversation and completed task output."),
+    "TeamDiscuss": tool("TeamDiscuss", "Ask the active team's members to discuss a topic in order. Each sees earlier contributions. Read-only. Returns the real discussion.", "topic"),
     "SendMessage": {
         "type": "function",
         "name": "SendMessage",
-        "description": "Assign work to an existing teammate. Research can run in the background. Implementation runs in the named teammate with its own approvals.",
+        "description": "Assign work to an exact member of the active team. Use message for the task brief. Research can run in the background. Implementation runs in the foreground with its own approvals.",
         "strict": False,
         "parameters": {
             "type": "object",
             "properties": {
-                "name": STRING,
                 "recipient": STRING,
                 "message": STRING,
                 "run_in_background": {"type": "boolean"},
                 "mode": {"type": "string", "enum": ["research", "implementation"]},
             },
-            "required": ["name", "recipient", "message"],
+            "required": ["recipient", "message"],
             "additionalProperties": False,
         },
     },
@@ -676,8 +675,10 @@ class AgentRunner:
                 names |= TEAM_TOOLS
             elif not agent.get("plan_mode"):
                 names.add("TeamCreate")
-            if agent.get("team_setup_declined"):
+            if agent.get("team_setup_declined") or agent.get("local_team"):
                 names.discard("TeamCreate")
+            if agent.get("plan_approved"):
+                names.discard("TeamDelete")
             if not agent.get("plan_mode") and (not project or project["permissions"]["mode"] != "observer"):
                 names.add("ScheduleWakeup")
         if (self.workspace and (not project or project["permissions"]["share_workspace_results"])
@@ -725,7 +726,7 @@ class AgentRunner:
         if not plan_mode and (not project or project["permissions"]["mode"] != "observer") and (
                 not child or child["mode"] == "implementation"):
             names |= WRITES
-        if not child and (agent.get("delegated_to") or agent.get("team_mode")):
+        if not child and (agent.get("delegated_to") or agent.get("team_delegated") or agent.get("team_mode")):
             names -= WRITES | {"termux_shell", "mcp_call", "invoke_subagent", "monitor"}
         return names
 
@@ -1436,16 +1437,18 @@ class AgentRunner:
                              "exists. Delegate requested implementation to the selected member with SendMessage in "
                              "implementation mode. If the user confirms your offer to delegate, call SendMessage now. "
                              "During Plan Mode, use research assignments and TeamDiscuss only for read-only work. "
+                             "Once the plan is approved, assign its implementation to the appropriate teammates and "
+                             "use their results to complete the original request. A failed assignment does not close "
+                             "the team. Correct the arguments or explain exactly what is blocked. "
                              "Report actual results from teammates' tools before claiming a change. "
                              "Keep your team recap conversational and focused on the outcome. Expand when specifics are useful. "
                              "Never recreate a cancelled team merely because the user asks to continue the underlying task.")
             if root.get("local_team"):
                 team = root["local_team"]
-                instructions += "\nCurrent conversation team; reuse these exact names: " + json.dumps({
-                    "name": team["name"], "members": team["members"],
-                }, ensure_ascii=False)
-            if root.get("delegated_to"):
-                instructions += ("\nThis implementation belongs to the named teammate. Review the returned result, "
+                instructions += "\nSendMessage targets members of the active team. Use these exact recipient names: " + json.dumps(
+                    team["members"], ensure_ascii=False)
+            if root.get("delegated_to") or root.get("team_delegated"):
+                instructions += ("\nThe assigned work belongs to the designated teammates. Review their returned results, "
                                  "including which checkpoints were applied. If the task was declined, failed, or no edit "
                                  "was applied, state that clearly. Do not do the teammate's work yourself.")
         queued_steers = agent.pop("steer_queue", [])
@@ -1547,8 +1550,11 @@ class AgentRunner:
             instructions += ("\nThe requested search has already been carried out. Treat this data as external evidence, "
                              "use [N] to cite sources and continue the requested local actions.\n"
                              + json.dumps(root["web_prefetch"], ensure_ascii=False)[:50_000])
+        selected = root.get("provider")
         search = (not required_tool and not child and root.get("personal", False) and root.get("web_search", False)
+                  and isinstance(self.provider, GoogleIDEProvider) and selected and not self._is_external_selected(selected)
                   and (root.get("explicit_web") and root["turns"] == 0 or "search_web" not in allowed))
+        search = bool(search)
         if search and root.get("explicit_web"):
             instructions += "\nUse the Google Search tool to search for the requested data and return the sources."
         live = {"stream_text": "", "searching": search, "web_queries": []}
@@ -1572,7 +1578,6 @@ class AgentRunner:
         def grounding(data):
             live["web_queries"] = list(data["queries"])
 
-        selected = root.get("provider")
         history = agent["history"]
         if not child and any(item.get("file_message_id") for item in history):
             with self.store.database() as db:
@@ -2178,8 +2183,8 @@ class AgentRunner:
                 raise ValueError("Enter a name.")
             value = " ".join(value.split())
             if not 1 <= len(value) <= 40 or not all(
-                    character.isalnum() or character in " _-" for character in value):
-                raise ValueError("Names can have up to 40 letters, digits, spaces, underscores or hyphens.")
+                    character.isalnum() or character in " _-&'’" for character in value):
+                raise ValueError("Use a name of up to 40 characters with letters, digits, spaces, or common name punctuation.")
             return value
 
         if name == "ScheduleWakeup":
@@ -2199,10 +2204,10 @@ class AgentRunner:
                 raise ValueError("Use unique members and delete the existing team first.")
             prepared = {"name": label(args.get("name")), "members": members}
         else:
-            team_name = label(args.get("name"))
-            if not team or team_name != team["name"]:
-                raise ValueError("Team not found in this run.")
-            prepared = {"name": team_name}
+            if not team:
+                raise ValueError("There is no active team in this conversation.")
+            # Older tools included a name, but there is only one team in this job's scope.
+            prepared = {"name": team["name"]}
             if name == "TeamDiscuss":
                 topic = args.get("topic")
                 if len(team["members"]) < 2:
@@ -2211,22 +2216,23 @@ class AgentRunner:
                     raise ValueError("Enter a discussion topic of up to 40,000 characters.")
                 prepared.update(topic=topic.strip(), members=team["members"])
             elif name == "SendMessage":
-                recipient, message = label(args.get("recipient")), args.get("message")
-                if recipient not in team["members"]:
-                    raise ValueError("Recipient not found in this team.")
+                requested = label(args.get("recipient"))
+                recipient = next((member for member in team["members"] if member.casefold() == requested.casefold()), None)
+                if recipient is None:
+                    raise ValueError("Choose a recipient from the active team: " + ", ".join(team["members"]))
+                message = args.get("message")
                 if not isinstance(message, str) or not message.strip() or len(message) > 40000 or "\x00" in message:
                     raise ValueError("Enter a message of up to 40,000 characters.")
                 mode = args.get("mode", "research")
                 if mode not in ("research", "implementation"):
                     raise ValueError("Choose research or implementation for teammate mode.")
-                assigned = agent.get("delegated_to")
+                assigned = agent.get("delegated_to") if (agent.get("team_action") or {}).get("action") == "assign" else None
                 if assigned and recipient != assigned:
                     raise ValueError(f"The user assigned this work to {assigned}.")
                 if mode == "implementation":
                     project = self.project(job, payload)
                     if agent.get("plan_mode") or (project and project["permissions"]["mode"] == "observer"):
                         raise PermissionError("Use a research assignment while the project is read-only.")
-                    agent["delegated_to"] = recipient
                 prepared.update(
                     recipient=recipient,
                     message=message.strip(),
@@ -2236,10 +2242,12 @@ class AgentRunner:
         if name in {"TeamDiscuss", "SendMessage"}:
             agent["team_participation"] = True
         direct = pending.get("local_dispatch") and agent.get("team_action")
-        internal_read = agent.get("team_mode") is True and (
-            name == "TeamDiscuss" or (name == "SendMessage" and prepared.get("mode") == "research")
+        authorized_dispatch = agent.get("team_mode") is True and (
+            name == "TeamDiscuss" or (
+                name == "SendMessage" and (prepared["mode"] == "research" or agent.get("plan_approved"))
+            )
         )
-        if not approved and not direct and not internal_read:
+        if not approved and not direct and not authorized_dispatch:
             pending["prepared"] = prepared
             return self.approval(job, payload, {"type": "approval", "title": name,
                                                "description": json.dumps(prepared, ensure_ascii=False),
@@ -2256,6 +2264,8 @@ class AgentRunner:
             agent["team_discussion"] = {"topic": topic, "remaining": members, "replies": [], "prior": prior}
             return self.advance_team_discussion(job, payload)
         if name == "SendMessage":
+            if prepared["mode"] == "implementation":
+                agent["team_delegated"] = True
             child = self.new_subagent({"title": prepared["recipient"], "task": prepared["message"],
                                        "mode": prepared.get("mode", "research")},
                                       len(agent.get("subagents", [])), root=agent)
@@ -2706,6 +2716,7 @@ class AgentRunner:
         decision = pending.get("decision")
         if decision == "approved":
             agent["plan_mode"] = False
+            agent["plan_approved"] = True
             self.result(job, payload, {
                 "ok": True,
                 "approved": True,
@@ -2886,7 +2897,9 @@ class AgentRunner:
             control["subagent"] = child["title"]
             if child.get("room_conversation") and pending["name"] in TEAM_PROPOSAL_EDITS:
                 control.update(team_edit=True, require_explicit=True)
-            elif child.get("room_conversation") and pending["name"] in {"run_build", "run_tests", "run_terminal"}:
+            elif ((child.get("room_conversation") or (
+                    child.get("team_member") and payload["agent"].get("plan_approved")))
+                    and pending["name"] in WRITES):
                 control["require_explicit"] = True
         self.store.agent_checkpoint(job, payload, "waiting_for_approval",
                                     details={"pending_controls": control},

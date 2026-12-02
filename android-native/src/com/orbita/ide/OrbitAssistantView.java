@@ -1121,6 +1121,12 @@ public final class OrbitAssistantView {
             if (event == null || event.optLong("seq") <= executionSequence) continue;
             executionSequence = event.optLong("seq");
             String type = event.optString("type");
+            if (type.equals("plan.approved") && sending && devMode) {
+                prefs.edit().putBoolean("planMode", false).apply();
+                if (currentChat != null) currentChat.updatePlan();
+                changed = true;
+                continue;
+            }
             if (type.equals("account.switched") && currentChat != null) currentChat.showAccountSwitch(event.optString("text"));
             if (type.equals("usage")) {
                 try {
@@ -1820,7 +1826,7 @@ public final class OrbitAssistantView {
         }
 
         private void togglePlan() {
-            if (!devMode) return;
+            if (!devMode || sending) return;
             boolean next = !prefs.getBoolean("planMode", false);
             prefs.edit().putBoolean("planMode", next).apply();
             updatePlan();
@@ -1840,7 +1846,9 @@ public final class OrbitAssistantView {
 
         private void updatePlan() {
             planButton.setVisibility(devMode ? View.VISIBLE : View.GONE);
-            boolean enabled = prefs.getBoolean("planMode", false);
+            planButton.setEnabled(!sending);
+            boolean enabled = sending && chatProgress != null && chatProgress.has("plan_mode")
+                    ? chatProgress.optBoolean("plan_mode") : prefs.getBoolean("planMode", false);
             OrbitPlanSheet.styleToggle(ui, planButton, enabled);
             planButton.setContentDescription(localized(enabled ? R.string.plan_enabled : R.string.plan_disabled));
             updatePlanBanner();
@@ -2703,7 +2711,7 @@ public final class OrbitAssistantView {
         void updateControl() {
             approvals.removeAllViews();
             updateStatus();
-            updatePlanBanner();
+            updatePlan();
             String phase = chatProgress == null ? "" : chatProgress.optString("state");
             JSONObject control = currentApproval();
             String controlType = control == null ? "" : control.optString("type");
@@ -3732,7 +3740,8 @@ public final class OrbitAssistantView {
     private String controlState(JSONObject job) {
         if (job == null) return "";
         return job.optString("state") + "\n" + job.optString("pause_id") + "\n" + job.optString("approval") + "\n" + job.optString("terminal")
-                + "\n" + job.optBoolean("monitor_waiting") + "\n" + job.optDouble("wake_at", 0);
+                + "\n" + job.optBoolean("monitor_waiting") + "\n" + job.optDouble("wake_at", 0)
+                + "\n" + job.optBoolean("plan_mode");
     }
 
     void presentApproval(String kind, JSONObject job, Consumer<JSONObject> next) {
