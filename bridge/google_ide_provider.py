@@ -21,6 +21,27 @@ RETRYABLE_HTTP = {502, 503, 504}
 LOG = logging.getLogger(__name__)
 
 
+def google_http_error(error, fallback):
+    """Expose known Google policy reasons without disclosing the upstream body."""
+    try:
+        if error.code == 403:
+            body = json.loads(error.read(16384))
+            detail = body.get("error", {}) if isinstance(body, dict) else {}
+            items = detail.get("details", []) if isinstance(detail, dict) else []
+            if isinstance(items, list) and any(
+                isinstance(item, dict)
+                and item.get("@type") == "type.googleapis.com/google.rpc.ErrorInfo"
+                and item.get("reason") == "TOS_VIOLATION"
+                for item in items
+            ):
+                return "O Google recusou a geração pela integração do Órbita (403, TOS_VIOLATION)."
+    except (OSError, ValueError, IncompleteRead):
+        pass
+    finally:
+        error.close()
+    return fallback
+
+
 # Kept importable from this module for existing consumers.
 
 
@@ -261,8 +282,7 @@ class GoogleIDEProvider:
                 retryable = False
                 if isinstance(exc, HTTPError):
                     status = exc.code
-                    exc.close()
-                    message = f"Google service responded HTTP {status} for this account and model."
+                    message = google_http_error(exc, f"Google service responded HTTP {status} for this account and model.")
                     trace["http_status"] = status
                     retryable = status in RETRYABLE_HTTP
                     if status == 429:
@@ -497,10 +517,9 @@ class GoogleIDEProvider:
                     return image
                 except HTTPError as exc:
                     status = exc.code
-                    exc.close()
+                    last_error = google_http_error(exc, f"Google service responded HTTP {status} for the model {model_id}.")
                     if status == 429:
                         raise ProviderQuotaError("Google account has reached generation limit.") from exc
-                    last_error = f"Google service responded HTTP {status} for the model {model_id}."
                     if status in {400, 404}:
                         continue
                     if status in RETRYABLE_HTTP:

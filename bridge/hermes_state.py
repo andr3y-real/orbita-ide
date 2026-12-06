@@ -1,5 +1,6 @@
 """Persistent Órbita state and atomic request receipts."""
 
+import native_browser
 import base64
 import re
 import binascii
@@ -617,17 +618,22 @@ class Store:
                     )
                     match_column = (f", (SELECT m.content {message_match} "
                                     "ORDER BY m.created_at DESC,m.rowid DESC LIMIT 1) AS matched_message")
+                order = "ASC" if data.get("oldest_first") is True else "DESC"
                 rows = db.execute(
                     "SELECT s.*, f.workspace AS focus_workspace, f.path AS focus_path, "
                     "CASE WHEN f.session_id IS NOT NULL OR s.project_id IS NOT NULL THEN 'dev' ELSE 'chat' END AS type, "
-                    "COALESCE(f.path,p.path,'') AS folderPath, p.title AS project_title" + match_column + " "
+                    "COALESCE(f.path,p.path,'') AS folderPath, p.title AS project_title, "
+                    "(SELECT substr(m.content,1,320) FROM messages m WHERE m.session_id=s.id "
+                    "AND m.role='assistant' AND trim(m.content)<>'' "
+                    "ORDER BY m.created_at DESC,m.rowid DESC LIMIT 1) AS preview" + match_column + " "
                     "FROM sessions s LEFT JOIN chat_focus f ON f.session_id=s.id "
                     "LEFT JOIN projects p ON p.id=s.project_id WHERE " + " AND ".join(where) +
-                    " ORDER BY s.updated_at DESC,s.rowid DESC LIMIT 200", params,
+                    f" ORDER BY s.updated_at {order},s.rowid {order} LIMIT 200", params,
                 ).fetchall()
                 items = []
                 for row in rows:
                     item = dict(row)
+                    item["preview"] = " ".join((item.get("preview") or "").split())[:180]
                     message = item.pop("matched_message", None)
                     if message:
                         item["match_excerpt"] = conversation_excerpt(message, query)
@@ -1070,6 +1076,7 @@ class Store:
                         "personal": mode == "chat",
                         "web_search": data.get("web_search", False) or asks_for_web(content),
                         "explicit_web": asks_for_web(content),
+                        "native_browser": data.get("native_browser") is True,
                         "plan_mode": session["type"] == "dev" and bool(data.get("plan_mode", False)),
                         "launcher": data.get("launcher") is True and mode == "chat" and prior_launcher_input != content,
                         "rewinding": bool(rewind_id),
@@ -1560,6 +1567,13 @@ class Store:
                 if route_choices is not None and not any(choice["id"] == answer for choice in route_choices):
                     raise ValueError("Choose a recipient shown in the team conversation.")
                 pending["answer"] = answer
+            elif approved and pending["name"] in native_browser.NAMES:
+                report = data.get("browser_report")
+                if not isinstance(report, dict) or report.get("state") not in {"ok", "failed", "closed"}:
+                    raise ValueError("Invalid Android browser result.")
+                if len(json.dumps(report, ensure_ascii=False).encode()) > 1_000_000:
+                    raise ValueError("Android browser result is too large.")
+                pending["browser_report"] = report
             elif not approved and pending["name"] == "exit_plan_mode" and isinstance(data.get("answer"), str):
                 pending["answer"] = data["answer"][:8000]
             pending["decision"] = "approved" if approved else "rejected"
@@ -1631,7 +1645,9 @@ class Store:
                     self.add_event(db, row["id"], "state", "stopping")
                 return self.get_job(db, row["id"])
             error, grounding = "", None
-        if local_chat and state in {"cancelled", "interrupted", "failed"}:
+        retryable_turn = (state == "failed" and payload.get("agent", {}).get("retry_turn")
+                          and self._agent_turn_boundary(payload))
+        if local_chat and not retryable_turn and state in {"cancelled", "interrupted", "failed"}:
             agent = payload.get("agent", {})
             team_keys = {"local_team", "closed_team", "team_tasks", "team_discussion", "team_wait"}
             if state == "failed" and agent.get("team_action"):

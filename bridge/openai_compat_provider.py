@@ -243,6 +243,7 @@ def parse_sse_stream(lines, emit, cancelled, *, on_usage=None):
     tool_calls = {}
     finish_reason = None
     last_usage = None
+    done = False
 
     for raw_line in lines:
         if cancelled():
@@ -257,6 +258,7 @@ def parse_sse_stream(lines, emit, cancelled, *, on_usage=None):
         if not data:
             continue
         if data == "[DONE]":
+            done = True
             break
         try:
             packet = json.loads(data)
@@ -296,6 +298,9 @@ def parse_sse_stream(lines, emit, cancelled, *, on_usage=None):
 
     if cancelled():
         return []
+
+    if not done and finish_reason is None:
+        raise ProviderError("The provider disconnected before finishing the response.")
 
     if last_usage and callable(on_usage):
         on_usage(last_usage)
