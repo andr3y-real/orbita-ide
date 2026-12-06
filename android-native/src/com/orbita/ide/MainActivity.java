@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private OrbitOnboarding onboarding;
     private OrbitOnboardingView onboardingView;
     private OrbitBridgeRecovery bridgeRecovery;
+    private OrbitSplashOverlay splashOverlay;
     private boolean showingOnboarding;
     private boolean resumed;
     private final ArrayDeque<PanelEntry> stack = new ArrayDeque<>();
@@ -80,6 +81,60 @@ public class MainActivity extends Activity {
             showOnboarding();
             onboarding.checkSaved(false);
         }
+        if (savedInstanceState == null) {
+            attachSplashOverlay();
+        }
+    }
+
+    private void attachSplashOverlay() {
+        if (splashOverlay != null) splashOverlay.cancel();
+        splashOverlay = new OrbitSplashOverlay(this, this::animateContentReveal, () -> splashOverlay = null);
+        root.addView(splashOverlay, new FrameLayout.LayoutParams(-1, -1));
+        splashOverlay.bringToFront();
+        splashOverlay.start();
+    }
+
+    private void animateContentReveal() {
+        if (isDestroyed() || !ValueAnimator.areAnimatorsEnabled()) return;
+        View target = activeContentView();
+        if (target == null) return;
+        float offset = 22f * getResources().getDisplayMetrics().density;
+        target.animate().cancel();
+        target.setScaleX(0.965f);
+        target.setScaleY(0.965f);
+        target.setTranslationY(offset);
+        target.setAlpha(0.72f);
+        target.animate()
+                .scaleX(1f).scaleY(1f).translationY(0f).alpha(1f)
+                .setDuration(440L)
+                .setInterpolator(OrbitAssistantViewVisual.SPRING_SNAPPY)
+                .start();
+    }
+
+    private View activeContentView() {
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View child = root.getChildAt(i);
+            if (child != splashOverlay) return child;
+        }
+        return null;
+    }
+
+    private void setRootContent(View view) {
+        for (int i = root.getChildCount() - 1; i >= 0; i--) {
+            View child = root.getChildAt(i);
+            if (child != splashOverlay) {
+                root.removeViewAt(i);
+            }
+        }
+        if (view != null) {
+            if (view.getParent() instanceof ViewGroup) {
+                ((ViewGroup) view.getParent()).removeView(view);
+            }
+            root.addView(view, 0, new FrameLayout.LayoutParams(-1, -1));
+        }
+        if (splashOverlay != null && splashOverlay.getParent() == root) {
+            splashOverlay.bringToFront();
+        }
     }
 
     @Override
@@ -113,8 +168,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(OrbitOnboardingMotion.BLACK);
         getWindow().setNavigationBarColor(OrbitOnboardingMotion.BLACK);
         onboardingView.begin();
-        root.removeAllViews();
-        root.addView(onboardingView, new FrameLayout.LayoutParams(-1, -1));
+        setRootContent(onboardingView);
     }
 
     void finishOnboarding() {
@@ -131,15 +185,16 @@ public class MainActivity extends Activity {
         assistant.navigate("assistant");
         if (resumed) assistant.resumed();
         bridgeRecovery.checkSoon();
-        View panel = root.getChildAt(0);
+        View panel = activeContentView();
         if (animate && panel != null && ValueAnimator.areAnimatorsEnabled()) {
-            float offset = 26 * getResources().getDisplayMetrics().density;
+            float offset = 30 * getResources().getDisplayMetrics().density;
+            panel.animate().cancel();
             panel.setAlpha(0f);
-            panel.setScaleX(.978f);
-            panel.setScaleY(.978f);
+            panel.setScaleX(.96f);
+            panel.setScaleY(.96f);
             panel.setTranslationY(offset);
-            panel.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0).setDuration(460)
-                    .setInterpolator(OrbitOnboardingMotion.EASE).start();
+            panel.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0).setDuration(480)
+                    .setInterpolator(OrbitAssistantViewVisual.SPRING_SNAPPY).start();
         }
     }
 
@@ -164,6 +219,10 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         bridgeRecovery.destroy();
         if (assistant != null) assistant.destroyed();
+        if (splashOverlay != null) {
+            splashOverlay.cancel();
+            splashOverlay = null;
+        }
         if (onboardingView != null) onboardingView.stop();
         super.onDestroy();
     }
@@ -232,7 +291,7 @@ public class MainActivity extends Activity {
         if (top != null && assistant != null && assistant.back(top.scene)) return;
         if (stack.size() > 1) {
             stack.pop();
-            renderTop();
+            renderTop(-1);
             return;
         }
         super.onBackPressed();
@@ -253,11 +312,12 @@ public class MainActivity extends Activity {
             }
             stack.push(new PanelEntry(scene, panel));
         }
-        renderTop();
+        renderTop(1);
     }
 
     void goHome() {
         hideKeyboard();
+        boolean popped = stack.size() > 1;
         while (stack.size() > 1) {
             stack.pop();
         }
@@ -265,19 +325,38 @@ public class MainActivity extends Activity {
             assistant.navigate("assistant");
             return;
         }
-        renderTop();
+        renderTop(popped ? -1 : 0);
     }
 
-    private void renderTop() {
+    private void renderTop(int direction) {
         if (showingOnboarding) return;
         PanelEntry top = stack.peek();
-        root.removeAllViews();
-        if (top != null) {
-            if (top.view.getParent() instanceof ViewGroup) {
-                ((ViewGroup) top.view.getParent()).removeView(top.view);
-            }
-            root.addView(top.view, new FrameLayout.LayoutParams(-1, -1));
+        View current = activeContentView();
+        if (top == null) {
+            setRootContent(null);
+            return;
         }
+        boolean changed = current != top.view;
+        setRootContent(top.view);
+        if (changed && direction != 0 && splashOverlay == null && ValueAnimator.areAnimatorsEnabled()) {
+            float shift = direction * 22f * getResources().getDisplayMetrics().density;
+            top.view.animate().cancel();
+            top.view.setAlpha(0f);
+            top.view.setTranslationX(shift);
+            top.view.setScaleX(direction > 0 ? 0.978f : 1.015f);
+            top.view.setScaleY(direction > 0 ? 0.978f : 1.015f);
+            top.view.animate()
+                    .alpha(1f).translationX(0f).scaleX(1f).scaleY(1f)
+                    .setDuration(300L)
+                    .setInterpolator(OrbitAssistantViewVisual.EASE_OUT_EXPO)
+                    .start();
+        }
+    }
+
+    void bridgeStatusChanged() { if (assistant != null) assistant.bridgeStatusChanged(); }
+
+    boolean bridgeReconnecting() {
+        return bridgeRecovery != null && bridgeRecovery.reconnecting();
     }
 
     void hideKeyboard() {

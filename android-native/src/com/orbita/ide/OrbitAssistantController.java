@@ -53,16 +53,19 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         screens.resumed();
     }
 
+    void bridgeStatusChanged() { screens.bridgeStatusChanged(); }
+
     void bridgeRecovered() {
         pollNotifications(true);
         screens.bridgeRecovered();
     }
 
-    void paused() { }
+    void paused() { screens.saveCurrentDraft(); }
     void destroyed() {
         accounts.destroy();
         screens.images.close();
         screens.documents.close();
+        screens.destroyBrowser();
         destroyed = true;
         playRequest++;
         ui.removeCallbacksAndMessages(null);
@@ -352,7 +355,7 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         OrbitAssistantViewVisual design = screens.ui;
         OrbitAssistantViewVisual.Backdrop frame = screens.backdrop();
         LinearLayout outer = screens.columnOver(frame);
-        design.add(outer, screens.top(localized(R.string.orbita_ide_settings), "", true,
+        design.add(outer, screens.top(localized(R.string.settings), "", false,
                 () -> navigate("assistant"), null, null), -1, 52);
         ScrollView scroller = design.scroll();
         LinearLayout body = design.column();
@@ -360,8 +363,15 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         scroller.addView(body);
         design.flex(outer, scroller);
 
-        LinearLayout connection = settingsCard(localized(R.string.connection_to_local_bridge));
-        design.add(body, connection, -1, -2);
+        LinearLayout preferences = design.boxed(14);
+        design.add(body, preferences, -1, -2);
+        settingsRow(preferences, "ai", R.string.accounts_and_models, () -> navigate("accounts"));
+        settingsRow(preferences, "terminal", R.string.codex_accounts, accounts::showCodex);
+        settingsRow(preferences, "browser", R.string.agent_browser_cookies, screens::openBrowserSettings);
+        settingsRow(preferences, "clock", R.string.memory_orbita_memory, screens::openMemorySettings);
+        design.gap(body, 14);
+
+        LinearLayout connection = design.column();
         TextView status = design.text(bridge.configured() ? localized(R.string.connection_saved) : localized(R.string.waiting_for_connection_to_termux),
                 13, OrbitAssistantViewVisual.MUTED);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -396,9 +406,6 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
             catch (ActivityNotFoundException error) { activity.toast(localized(R.string.the_file_chooser_is_unavailable)); }
         });
         settingsAction(connection, localized(R.string.reopen_initial_configuration), activity::openOnboarding);
-        settingsAction(connection, localized(R.string.accounts_and_models), () -> navigate("accounts"));
-        settingsAction(connection, localized(R.string.codex_accounts), accounts::showCodex);
-        settingsAction(connection, localized(R.string.memory_orbita_memory), screens::openMemorySettings);
         settingsAction(connection, localized(R.string.check_connection), () -> {
             status.setText(localized(R.string.ui_checking));
             bridge.request("status", new JSONObject(), new OrbitAssistantBridge.Reply() {
@@ -407,9 +414,15 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
             });
         });
 
-        design.gap(body, 12);
-        LinearLayout agentPermissions = settingsCard(localized(R.string.agent_approvals));
-        design.add(body, agentPermissions, -1, -2);
+        LinearLayout advanced = design.boxed(14);
+        design.add(body, advanced, -1, -2);
+        settingsRow(advanced, "terminal", R.string.connection_to_local_bridge,
+                () -> new OrbitAssistantSheet.Builder(design)
+                        .setTitle(localized(R.string.connection_to_local_bridge)).setView(connection).show());
+        LinearLayout agentPermissions = design.column();
+        settingsRow(advanced, "check", R.string.agent_approvals,
+                () -> new OrbitAssistantSheet.Builder(design)
+                        .setTitle(localized(R.string.agent_approvals)).setView(agentPermissions).show());
         android.widget.Switch automatic = settingsSwitch(localized(R.string.automatic_approval), false);
         automatic.setEnabled(false);
         design.add(agentPermissions, automatic, -1, -2);
@@ -441,10 +454,18 @@ final class OrbitAssistantController implements OrbitAssistantView.Host {
         return frame;
     }
 
-    private LinearLayout settingsCard(String title) {
-        LinearLayout box = screens.ui.boxed(15);
-        screens.ui.add(box, screens.ui.title(title, 18), -1, 37);
-        return box;
+    private void settingsRow(LinearLayout group, String glyph, int label, Runnable action) {
+        OrbitAssistantViewVisual design = screens.ui;
+        if (group.getChildCount() > 0) design.add(group, design.line(), -1, 1);
+        LinearLayout row = design.row();
+        design.padding(row, 8, 0);
+        design.add(row, design.icon(glyph, 17, OrbitAssistantViewVisual.MUTED), 32, 32);
+        design.gap(row, 8);
+        design.flex(row, design.title(localized(label), 14));
+        design.add(row, design.icon("arrow_right", 13, OrbitAssistantViewVisual.MUTED), 24, 24);
+        design.clickable(row, 0, 9, 0, action);
+        design.tactile(row);
+        design.add(group, row, -1, 52);
     }
 
     private void settingsAction(LinearLayout card, String title, Runnable action) {

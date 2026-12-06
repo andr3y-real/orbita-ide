@@ -785,6 +785,8 @@ final class OrbitAssistantDev {
     private void terminal() {
         LinearLayout toolbar = ui.row();
         terminalLabel = ui.pill(localized(R.string.sessions), "terminal", false, this::pickSession);
+        terminalLabel.setMaxLines(1);
+        terminalLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
         ui.flex(toolbar, terminalLabel);
         ui.gap(toolbar, 6);
         ui.add(toolbar, ui.iconButton("plus", localized(R.string.new_session), 17, this::newTerminal), 32, 31);
@@ -880,6 +882,13 @@ final class OrbitAssistantDev {
 
     private String sessionTitle(JSONObject process) {
         String label = process.optString("name", "Terminal");
+        int end = 0;
+        for (int count = 0; end < label.length() && count < 72; count++) {
+            int cp = label.codePointAt(end);
+            if (cp == '\n' || cp == '\r') break;
+            end += Character.charCount(cp);
+        }
+        if (end < label.length()) label = label.substring(0, end).trim() + "…";
         String kind = process.optString("kind");
         if (kind.equals("terminal")) label = "● sh · " + label;
         return label;

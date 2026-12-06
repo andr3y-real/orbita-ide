@@ -62,6 +62,7 @@ final class OrbitConversationHistory {
     private final Runnable searchLater = this::load;
     private boolean folderOnly;
     private boolean archived;
+    private boolean oldestFirst;
     private long revision;
 
     OrbitConversationHistory(OrbitAssistantView owner, boolean development, String active, String project,
@@ -77,7 +78,7 @@ final class OrbitConversationHistory {
         LinearLayout body = ui.column();
         LinearLayout searchBox = ui.row();
         ui.padding(searchBox, 11, 0);
-        searchBox.setBackground(ui.background(BG, 11, BORDER));
+        searchBox.setBackground(ui.background(BG, 13, BORDER));
         ui.add(searchBox, ui.icon("search", 17, MUTED), 22, 22);
         ui.gap(searchBox, 8);
         search = ui.field(localized(R.string.search_conversations), "", false);
@@ -88,33 +89,41 @@ final class OrbitConversationHistory {
         search.setPadding(0, 0, 0, 0);
         search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         search.setOnFocusChangeListener((view, focused) -> searchBox.setBackground(
-                ui.background(BG, 11, focused ? 0xff606060 : BORDER)));
+                ui.background(BG, 13, focused ? 0xff606060 : BORDER)));
         ui.flex(searchBox, search);
         View clear = ui.iconButton("close", localized(R.string.clear_search), 15, () -> search.setText(""));
         clear.setVisibility(View.GONE);
         ui.add(searchBox, clear, 36, 40);
-        ui.add(body, searchBox, MATCH, 48);
+        TextView shortcut = ui.text("Ctrl  F", 10, MUTED);
+        ui.padding(shortcut, 6, 2);
+        shortcut.setBackground(ui.background(ITEM, 6, 0));
+        ui.add(searchBox, shortcut, WRAP, WRAP);
+        ui.add(body, searchBox, MATCH, 40);
         ui.gap(body, 10);
 
         LinearLayout filters = ui.row();
         LinearLayout segments = ui.row();
-        ui.padding(segments, 3, 3);
-        segments.setBackground(ui.background(BG, 10, BORDER));
-        historyFilter = filter(localized(R.string.history_active), () -> setArchived(false));
-        archiveFilter = filter(localized(R.string.history_archived), () -> setArchived(true));
+
+        historyFilter = filter("clock", localized(R.string.history_active), () -> setArchived(false));
+        archiveFilter = filter("folder", localized(R.string.history_archived), () -> setArchived(true));
         ui.add(segments, historyFilter, WRAP, 33);
+        ui.gap(segments, 6);
         ui.add(segments, archiveFilter, WRAP, 33);
         ui.add(filters, segments, WRAP, WRAP);
         folderFilter = ui.pill(localized(R.string.history_all_folders), "folder", false, this::toggleFolder);
+        filters.addView(new View(ui.activity), new LinearLayout.LayoutParams(0, 0, 1));
         if (development && (!active.isEmpty() || !project.isEmpty())) {
-            filters.addView(new View(ui.activity), new LinearLayout.LayoutParams(0, 0, 1));
             folderFilter.setTextSize(11);
             ui.add(filters, folderFilter, WRAP, 39);
         }
+        View sort = ui.iconButton("sliders", localized(R.string.history_sort), 16, this::chooseOrder);
+        sort.setBackground(ui.ripple(BG, 11, BORDER));
+        ui.gap(filters, 5);
+        ui.add(filters, sort, 34, 34);
         ui.add(body, filters, MATCH, WRAP);
         updateFilters();
         ui.gap(body, 10);
-        ui.add(body, ui.line(), MATCH, 1);
+
 
         FrameLayout results = new FrameLayout(ui.activity);
         list = new ListView(ui.activity);
@@ -137,6 +146,7 @@ final class OrbitConversationHistory {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
                 clear.setVisibility(text.length() == 0 ? View.GONE : View.VISIBLE);
+                shortcut.setVisibility(text.length() == 0 ? View.VISIBLE : View.GONE);
                 if (text.length() > 0) searchBox.setPadding(ui.dp(11), 0, ui.dp(4), 0);
                 else ui.padding(searchBox, 11, 0);
                 revision++;
@@ -152,7 +162,17 @@ final class OrbitConversationHistory {
             load();
             return true;
         });
-        sheet = new OrbitAssistantSheet.Builder(ui).setTitle(localized(R.string.conversations)).setFixedView(body).create();
+        sheet = new OrbitAssistantSheet.Builder(ui).setTitle(localized(R.string.conversations))
+                .setHistoryHeader(localized(R.string.manage_conversation_history)).setFixedView(body).create();
+        sheet.setOnKeyListener((dialog, key, event) -> {
+            if (key != android.view.KeyEvent.KEYCODE_F || !event.isCtrlPressed()) return false;
+            if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                search.requestFocus();
+                InputMethodManager keyboard = ui.activity.getSystemService(InputMethodManager.class);
+                if (keyboard != null) keyboard.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT);
+            }
+            return true;
+        });
         sheet.setOnDismissListener(dialog -> handler.removeCallbacksAndMessages(null));
         sheet.show();
         showStatus(localized(R.string.loading));
@@ -174,12 +194,16 @@ final class OrbitConversationHistory {
         load();
     }
 
-    private TextView filter(String caption, Runnable action) {
-        TextView button = ui.title(caption, 12);
-        button.setGravity(Gravity.CENTER);
-        ui.padding(button, 10, 0);
-        ui.materialAction(button, 7, action);
-        return button;
+    private void chooseOrder() {
+        ui.choose(localized(R.string.history_sort),
+                new String[]{localized(R.string.history_newest), localized(R.string.history_oldest)}, selected -> {
+                    oldestFirst = selected == 1;
+                    load();
+                });
+    }
+
+    private TextView filter(String glyph, String caption, Runnable action) {
+        return ui.pill(caption, glyph, false, action);
     }
 
     private void updateFilters() {
@@ -192,7 +216,7 @@ final class OrbitConversationHistory {
     private void filterState(TextView button, boolean selected) {
         button.setSelected(selected);
         button.setTextColor(selected ? TEXT : MUTED);
-        button.setBackground(ui.ripple(selected ? 0xff272727 : BG, 7, selected ? BORDER : 0));
+        button.setBackground(ui.ripple(selected ? 0xff29292c : 0xff19191b, 13, BORDER));
     }
 
     private void load() {
@@ -200,7 +224,7 @@ final class OrbitConversationHistory {
         handler.removeCallbacks(searchLater);
         long request = ++revision;
         String query = search.getText().toString().trim();
-        JSONObject input = json("type", development ? "dev" : "chat", "query", query, "archived", archived);
+        JSONObject input = json("type", development ? "dev" : "chat", "query", query, "archived", archived, "oldest_first", oldestFirst);
         if (folderOnly) {
             if (!active.isEmpty()) put(input, "folder_session_id", active);
             else put(input, "project_id", project);
@@ -282,7 +306,9 @@ final class OrbitConversationHistory {
                 return heading;
             }
             HistoryRow row = recycled == null ? new HistoryRow() : (HistoryRow) recycled;
-            row.bind(entry.session, query);
+            boolean first = index == 0 || getItem(index - 1).section != 0;
+            boolean last = index + 1 == getCount() || getItem(index + 1).section != 0;
+            row.bind(entry.session, query, first, last);
             return row;
         }
     }
@@ -293,11 +319,17 @@ final class OrbitConversationHistory {
         private final TextView folder;
         private final TextView match;
         private final View actions;
+        private final TextView timestamp;
+        private final View tile;
         private JSONObject session;
 
         HistoryRow() {
             super(OrbitConversationHistory.this.ui.activity);
             setGravity(Gravity.CENTER_VERTICAL);
+            ui.padding(this, 9, 0);
+            tile = ui.icon(development ? "terminal" : "message", 17, TEXT);
+            tile.setBackground(ui.background(0xff232326, 9, 0));
+            ui.add(this, tile, 32, 32);
             target = ui.column();
             target.setGravity(Gravity.CENTER_VERTICAL);
             target.setMinimumHeight(ui.dp(49));
@@ -310,22 +342,31 @@ final class OrbitConversationHistory {
             folder.setPadding(0, ui.dp(2), 0, 0);
             ui.add(target, folder, MATCH, WRAP);
             match = ui.text("", 12, MUTED);
-            match.setMaxLines(2);
+            ui.single(match);
             match.setEllipsize(android.text.TextUtils.TruncateAt.END);
             match.setLineSpacing(ui.dp(2), 1);
             match.setPadding(0, ui.dp(4), 0, 0);
             ui.add(target, match, MATCH, WRAP);
-            ui.materialAction(target, 8, this::openRow);
+            ui.clickable(target, Color.TRANSPARENT, 8, 0, this::openRow);
+            ui.tactile(target);
             ui.flex(this, target);
+            timestamp = ui.text("", 10, MUTED);
+            ui.single(timestamp);
+            timestamp.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            ui.add(this, timestamp, WRAP, 44);
             actions = ui.iconButton("dots_h", localized(R.string.conversation_options), 16,
                     () -> actions(session.optString("id"), session.optString("title")));
-            ui.add(this, actions, 44, 48);
+            ui.add(this, actions, 36, 48);
         }
 
-        void bind(JSONObject item, String query) {
+        void bind(JSONObject item, String query, boolean first, boolean last) {
             session = item;
             boolean selected = !archived && item.optString("id").equals(active);
-            setBackground(selected ? ui.background(ITEM, 9, BORDER) : null);
+            float top = first ? ui.dp(13) : 0;
+            float bottom = last ? ui.dp(13) : 0;
+            android.graphics.drawable.GradientDrawable background = ui.background(selected ? 0xff1c1c1f : 0xff141416, 0, 0xff242427);
+            background.setCornerRadii(new float[]{top, top, top, top, bottom, bottom, bottom, bottom});
+            setBackground(background);
             target.setSelected(selected);
             name.setText(highlight(item.optString("title", localized(R.string.conversation)), query));
             String path = development && !folderOnly ? item.optString("folderPath") : "";
@@ -334,7 +375,14 @@ final class OrbitConversationHistory {
             }
             folder.setVisibility(path.isEmpty() ? GONE : VISIBLE);
             folder.setText(highlight(path, query));
+            long updated = item.optLong("updated_at");
+            java.time.ZonedDateTime date = Instant.ofEpochSecond(updated).atZone(ZoneId.systemDefault());
+            timestamp.setText(date.format(java.time.format.DateTimeFormatter.ofPattern(
+                    date.toLocalDate().equals(LocalDate.now()) ? "HH:mm" : "d MMM", Locale.getDefault())));
             String excerpt = item.optString("match_excerpt");
+            if (excerpt.isEmpty()) excerpt = item.optString("preview");
+            if (excerpt.isEmpty() && !path.isEmpty()) excerpt = path;
+            folder.setVisibility(GONE);
             match.setVisibility(excerpt.isEmpty() ? GONE : VISIBLE);
             match.setText(highlight(excerpt, query));
         }

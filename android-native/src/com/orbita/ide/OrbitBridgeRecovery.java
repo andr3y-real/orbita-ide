@@ -104,6 +104,8 @@ final class OrbitBridgeRecovery {
 
     void checkSoon() { schedule(0); }
 
+    boolean reconnecting() { return restartDeadline != 0 || (failedProbes > 0 && !prompted); }
+
     private void schedule(long delay) {
         handler.removeCallbacks(probeTask);
         if (resumed && bridge.configured() && (shouldMonitor.getAsBoolean() || restartDeadline != 0))
@@ -149,8 +151,11 @@ final class OrbitBridgeRecovery {
                         fallback(localized(R.string.the_bridge_still_hasn_t_responded_you));
                     } else if (!prompted && ++failedProbes >= 2) {
                         prompted = true;
-                        askToRestart();
+                        if (activity.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED
+                                && activity.getPackageManager().getLaunchIntentForPackage(TERMUX) != null) restart();
+                        else askToRestart();
                     } else if (!prompted) {
+                        activity.bridgeStatusChanged();
                         schedule(RETRY_INTERVAL);
                         return;
                     }
@@ -164,6 +169,7 @@ final class OrbitBridgeRecovery {
                     }
                     break;
             }
+            activity.bridgeStatusChanged();
             schedule(POLL_INTERVAL);
         });
     }
@@ -216,6 +222,7 @@ final class OrbitBridgeRecovery {
                 .putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
                 .putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", restartResult);
         restartDeadline = SystemClock.elapsedRealtime() + RESTART_WINDOW;
+        activity.bridgeStatusChanged();
         try {
             if (activity.startService(command) == null) {
                 clearRestart();
@@ -229,14 +236,6 @@ final class OrbitBridgeRecovery {
         }
 
         dismiss();
-        dialog = new OrbitAssistantSheet.Builder(ui)
-                .setOnboardingStyle(true)
-                .setTitle(localized(R.string.reconnecting_the_bridge))
-                .setMessage(localized(R.string.orbita_will_continue_once_the_connection_is))
-                .setView(new OrbitAssistantViewVisual.OrbitDotsView(activity))
-                .setNeutralButton(localized(R.string.open_termux), (d, which) -> openTermux(false))
-                .setNegativeButton(localized(R.string.close), null)
-                .show();
         checkSoon();
     }
 

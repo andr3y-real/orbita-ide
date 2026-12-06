@@ -559,7 +559,7 @@ final class OrbitCodeEditor {
             char first = text.charAt(matches.start());
             int color = first == '/' || first == '#' || first == '<' ? 0xff7eaa93
                     : first == '"' || first == '\'' ? 0xffe4bd89
-                    : Character.isDigit(first) ? 0xffe3a780 : 0xffc5b5f5;
+                    : Character.isDigit(first) ? 0xffe3a780 : 0xffa3d9c9;
             text.setSpan(new Syntax(color), matches.start(), matches.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
     }

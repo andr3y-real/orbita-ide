@@ -12,6 +12,15 @@ public final class OrbitGlyph extends Drawable {
  public void draw(Canvas canvas){int saved=canvas.save();Rect b=getBounds();float s=Math.min(b.width(),b.height())/24f;canvas.translate(b.left+(b.width()-24*s)/2,b.top+(b.height()-24*s)/2);canvas.scale(s,s);p.setColor(color);p.setAlpha(Color.alpha(color)*alpha/255);p.setStrokeWidth(1.5f);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);p.setStyle(Paint.Style.STROKE);
   switch(name){
    case "orbit":canvas.drawCircle(12,12,8,p);canvas.save();canvas.rotate(-28,12,12);canvas.drawOval(1,8,23,16,p);canvas.restore();line(canvas,5,20,19,4);break;
+   case "next_chevron":line(canvas,9,5,16,12,9,19);break;
+   case "cookie":
+    canvas.drawArc(3,3,21,21,3,272,false,p);
+    line(canvas,13,3,14,7,17,9,21,12);
+    p.setStyle(Paint.Style.FILL);
+    canvas.drawCircle(8,10,1,p);
+    canvas.drawCircle(12,15,1,p);
+    canvas.drawCircle(7,15,1,p);
+    break;
    case "back":line(canvas,14,5,7,12,14,19);break;
    case "up":line(canvas,6,14,12,8,18,14);break;
    case "down":line(canvas,6,10,12,16,18,10);break;

@@ -103,15 +103,18 @@ final class OrbitConversationBanner extends View {
     @Override protected void onDraw(Canvas canvas) {
         if (getWidth() == 0 || getHeight() == 0) return;
         float scale = Math.min(getWidth() / 670f, getHeight() / 250f);
-        float intro = arrivingAt == 0L ? 1f : clamp((SystemClock.uptimeMillis() - arrivingAt) / (float) ARRIVAL_MS);
+        long now = SystemClock.uptimeMillis();
+        float intro = arrivingAt == 0L ? 1f : clamp((now - arrivingAt) / (float) ARRIVAL_MS);
         float revealed = easeOut(intro);
-        if (intro < 1f) postInvalidateOnAnimation();
+        boolean animateIdle = ValueAnimator.areAnimatorsEnabled() && isShown() && departure == 0f;
+        float floatWave = animateIdle ? (float) Math.sin((now - arrivingAt) * 0.0018) : 0f;
+        if (intro < 1f || animateIdle) postInvalidateOnAnimation();
 
         int frame = canvas.save();
         canvas.translate(getWidth() * .5f, (getHeight() - 250f * scale) * .5f);
         canvas.scale(scale, scale);
         drawHorizon(canvas, revealed, departure);
-        drawMoon(canvas, revealed, departure);
+        drawMoon(canvas, revealed, departure, floatWave);
         canvas.restoreToCount(frame);
     }
 
@@ -142,19 +145,22 @@ final class OrbitConversationBanner extends View {
         canvas.restoreToCount(frame);
     }
 
-    private void drawMoon(Canvas canvas, float revealed, float progress) {
+    private void drawMoon(Canvas canvas, float revealed, float progress, float floatWave) {
         float travel = smooth(progress);
+        float idleWeight = revealed * (1f - clamp(progress * 4f));
         float x = 6f + 348f * travel;
-        float y = MOON_Y + (1f - revealed) * 8f - 130f * travel - 56f * travel * (1f - travel);
+        float y = MOON_Y + (1f - revealed) * 14f + floatWave * 3.6f * idleWeight
+                - 130f * travel - 56f * travel * (1f - travel);
         if (progress > 0f) drawTrail(canvas, x, y, progress);
 
         float departureFade = 1f - smooth((progress - .60f) / .34f);
         float brightness = revealed * departureFade;
         int frame = canvas.save();
         canvas.translate(x, y);
-        float size = (.94f + .06f * revealed) * (1f + .22f * (float) Math.sin(Math.PI * travel) - .52f * travel);
+        float breathe = 1f + 0.018f * floatWave * idleWeight;
+        float size = (.88f + .12f * revealed) * breathe * (1f + .22f * (float) Math.sin(Math.PI * travel) - .52f * travel);
         canvas.scale(size, size);
-        canvas.rotate(-23f * travel);
+        canvas.rotate(-23f * travel + floatWave * 1.4f * idleWeight);
         fill(moonHalo, brightness);
         canvas.drawCircle(-7f, 5f, 53f, paint);
         fill(moonSurface, brightness);

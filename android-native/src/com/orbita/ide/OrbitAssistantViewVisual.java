@@ -34,18 +34,27 @@ import java.util.function.Consumer;
 final class OrbitAssistantViewVisual {
     static final int MATCH = -1;
     static final int WRAP = -2;
-    static final int BG = 0xff0a0a0a;
+    static final int BG = 0xff0a0a0b;
     static final int TERMINAL = 0xff0a0a0a;
     static final int SURFACE = 0xff121212;
     static final int ITEM = 0xff1a1a1a;
     static final int BORDER = 0xff292929;
+    static final int SURFACE_ELEVATED = 0xff161616;
+    static final int BORDER_SUBTLE = 0xff222222;
+    static final int BORDER_FOCUS = 0xff5a5a5a;
     static final android.view.animation.Interpolator EASE_OUT = input -> 1f - (float) Math.pow(1f - input, 3);
+    static final android.view.animation.Interpolator EASE_OUT_EXPO = input ->
+            input >= 1f ? 1f : 1f - (float) Math.pow(2.0, -10.0 * input);
     static final android.view.animation.Interpolator SPRING = input ->
-            input == 1f ? 1f : 1f - (float) (Math.exp(-7.5 * input) * Math.cos(6.2 * input));
+            input >= 1f ? 1f : 1f - (float) (Math.exp(-5.8 * input) * Math.cos(7.4 * input));
+    static final android.view.animation.Interpolator SPRING_SNAPPY = input ->
+            input >= 1f ? 1f : 1f - (float) (Math.exp(-6.6 * input) * Math.cos(7.8 * input));
+    static final android.view.animation.Interpolator SPRING_BOUNCY = input ->
+            input >= 1f ? 1f : 1f - (float) (Math.exp(-4.7 * input) * Math.cos(8.8 * input));
     static final int ACCENT = 0xffd4d4d4;
-    static final int TEXT = 0xfff5f5f5;
-    static final int BODY = 0xfff5f5f5;
-    static final int MUTED = 0xffa3a3a3;
+    static final int TEXT = 0xffededed;
+    static final int BODY = TEXT;
+    static final int MUTED = 0xffa1a1aa;
     static final int FAINT = 0xff787878;
     static final int GREEN = 0xff2ea043;
     static final int ERROR = 0xffe5484d;
@@ -141,6 +150,24 @@ final class OrbitAssistantViewVisual {
         return shape;
     }
 
+    GradientDrawable surface(int radius, int stroke) {
+        GradientDrawable shape = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xff161616, 0xff101010});
+        shape.setCornerRadius(dp(radius));
+        if (stroke != 0) shape.setStroke(dp(1), stroke);
+        return shape;
+    }
+
+    GradientDrawable elevatedSurface(int radius, int stroke) {
+        GradientDrawable shape = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xff1d1d1d, 0xff151515});
+        shape.setCornerRadius(dp(radius));
+        if (stroke != 0) shape.setStroke(dp(1), stroke);
+        return shape;
+    }
+
     void materialAction(View view, int radius, Runnable action) {
         clickable(view, ITEM, radius, BORDER, action);
         tactile(view);
@@ -149,9 +176,53 @@ final class OrbitAssistantViewVisual {
     void tactile(View view) {
         if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return;
         android.animation.StateListAnimator press = new android.animation.StateListAnimator();
-        press.addState(new int[]{android.R.attr.state_pressed}, scale(view, .96f, 80));
-        press.addState(new int[0], scale(view, 1f, 160));
+        press.addState(new int[]{android.R.attr.state_pressed}, pressMotion(view, .925f, .86f, 75));
+        press.addState(new int[0], pressMotion(view, 1f, 1f, 340));
         view.setStateListAnimator(press);
+    }
+
+    private android.animation.ObjectAnimator pressMotion(View view, float scaleValue, float alphaValue, int duration) {
+        android.animation.ObjectAnimator animator = android.animation.ObjectAnimator.ofPropertyValuesHolder(view,
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, scaleValue),
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, scaleValue),
+                android.animation.PropertyValuesHolder.ofFloat(View.ALPHA, alphaValue));
+        animator.setDuration(duration);
+        animator.setInterpolator(scaleValue == 1f ? SPRING_BOUNCY : EASE_OUT_EXPO);
+        return animator;
+    }
+
+    void spinNudge(View view, float degrees) {
+        if (view == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+        view.animate().cancel();
+        view.setRotation(degrees);
+        view.setScaleX(.86f);
+        view.setScaleY(.86f);
+        view.animate().rotation(0f).scaleX(1f).scaleY(1f)
+                .setDuration(360).setInterpolator(SPRING_BOUNCY).start();
+    }
+
+    void staggerChildren(android.view.ViewGroup group, int baseDelay, int stepDelay) {
+        if (group == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+        int limit = Math.min(group.getChildCount(), 12);
+        for (int i = 0; i < limit; i++) {
+            View child = group.getChildAt(i);
+            if (child.getVisibility() == View.VISIBLE) {
+                reveal(child, 10, baseDelay + i * stepDelay);
+            }
+        }
+    }
+
+    void animateBorder(GradientDrawable shape, int fromColor, int toColor, int duration) {
+        if (shape == null) return;
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            shape.setStroke(dp(1), toColor);
+            return;
+        }
+        android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofArgb(fromColor, toColor);
+        anim.setDuration(duration);
+        anim.setInterpolator(EASE_OUT_EXPO);
+        anim.addUpdateListener(v -> shape.setStroke(dp(1), (int) v.getAnimatedValue()));
+        anim.start();
     }
 
     ImageView moon(int size) {
@@ -192,7 +263,7 @@ final class OrbitAssistantViewVisual {
         android.transition.TransitionManager.beginDelayedTransition(container,
                 new android.transition.TransitionSet().setOrdering(android.transition.TransitionSet.ORDERING_TOGETHER)
                         .addTransition(new android.transition.Fade()).addTransition(new android.transition.ChangeBounds())
-                        .setDuration(220).setInterpolator(EASE_OUT));
+                        .setDuration(280).setInterpolator(EASE_OUT_EXPO));
     }
 
     private android.animation.ObjectAnimator scale(View view, float value, int duration) {
@@ -226,11 +297,12 @@ final class OrbitAssistantViewVisual {
             boolean animate = android.animation.ValueAnimator.areAnimatorsEnabled() && isShown();
             long now = android.os.SystemClock.uptimeMillis();
             for (int i = 0; i < 3; i++) {
-                float phase = animate ? ((now % 1050L) / 1050f) * (float) (2 * Math.PI) - i * .85f : 0f;
+                float phase = animate ? ((now % 980L) / 980f) * (float) (2 * Math.PI) - i * .92f : 0f;
                 float wave = animate ? (float) Math.sin(phase) : 0f;
-                float y = cy - wave * 2.4f * density;
-                float r = baseR * (.85f + .25f * Math.max(0f, wave));
-                int alpha = Math.round(135 + 120 * (.5f + .5f * wave));
+                float lift = animate ? (float) Math.pow(Math.max(0f, wave), 1.35) : 0f;
+                float y = cy - wave * 3.1f * density;
+                float r = baseR * (.78f + .42f * lift);
+                int alpha = Math.round(105 + 150 * (.5f + .5f * wave));
                 paint.setColor((alpha << 24) | (TEXT & 0x00ffffff));
                 canvas.drawCircle(startX + i * spacing, y, r, paint);
             }
@@ -256,7 +328,8 @@ final class OrbitAssistantViewVisual {
             super.onSizeChanged(width, height, oldWidth, oldHeight);
             span = Math.max(1, width);
             gradient = new android.graphics.LinearGradient(0, 0, span, 0,
-                    new int[]{MUTED, TEXT, MUTED}, new float[]{0, .5f, 1}, android.graphics.Shader.TileMode.CLAMP);
+                    new int[]{FAINT, MUTED, 0xffffffff, MUTED, FAINT},
+                    new float[]{0f, .32f, .5f, .68f, 1f}, android.graphics.Shader.TileMode.CLAMP);
         }
 
         @Override protected void onDraw(android.graphics.Canvas canvas) {
@@ -299,29 +372,30 @@ final class OrbitAssistantViewVisual {
 
     void radialPulse(View view) {
         if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return;
-        view.setScaleX(.94f);
-        view.setScaleY(.94f);
-        view.setAlpha(.55f);
+        view.animate().cancel();
+        view.setScaleX(.86f);
+        view.setScaleY(.86f);
+        view.setAlpha(.50f);
         if (view.getBackground() instanceof RippleDrawable) {
             RippleDrawable ripple = (RippleDrawable) view.getBackground();
             view.post(() -> {
                 ripple.setHotspot(view.getWidth() * .5f, view.getHeight() * .5f);
                 ripple.setState(new int[]{android.R.attr.state_enabled, android.R.attr.state_pressed});
-                view.postDelayed(() -> ripple.setState(view.getDrawableState()), 190);
+                view.postDelayed(() -> ripple.setState(view.getDrawableState()), 210);
             });
         }
-        view.animate().scaleX(1).scaleY(1).alpha(1).setDuration(360).setInterpolator(SPRING).start();
+        view.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(420).setInterpolator(SPRING_BOUNCY).start();
     }
 
     void popIn(View view, int delay) {
         if (view == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
         view.animate().cancel();
         view.setAlpha(0f);
-        view.setScaleX(.90f);
-        view.setScaleY(.90f);
-        view.setTranslationY(dp(10));
+        view.setScaleX(.80f);
+        view.setScaleY(.80f);
+        view.setTranslationY(dp(16));
         view.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
-                .setStartDelay(delay).setDuration(300).setInterpolator(SPRING).start();
+                .setStartDelay(delay).setDuration(390).setInterpolator(SPRING_BOUNCY).start();
     }
 
     void pulseLoop(View view) {
@@ -386,23 +460,26 @@ final class OrbitAssistantViewVisual {
     }
 
     void reveal(View view, int offset, int delay) {
-        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+        if (view == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
         view.animate().cancel();
-        view.setAlpha(0);
-        view.setTranslationY(dp(offset));
-        view.animate().alpha(1).translationY(0).setStartDelay(delay).setDuration(200)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        view.setAlpha(0f);
+        view.setTranslationY(dp(offset * 1.45f));
+        view.setScaleX(.965f);
+        view.setScaleY(.965f);
+        view.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+                .setStartDelay(delay).setDuration(340)
+                .setInterpolator(SPRING_SNAPPY).start();
     }
 
     void chatArrival(View row) {
         if (row == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
         row.animate().cancel();
-        row.setAlpha(0);
-        row.setTranslationY(dp(12));
-        row.setScaleX(.97f);
-        row.setScaleY(.97f);
-        row.animate().alpha(1).translationY(0).scaleX(1f).scaleY(1f).setDuration(240)
-                .setInterpolator(SPRING).start();
+        row.setAlpha(0f);
+        row.setTranslationY(dp(22));
+        row.setScaleX(.93f);
+        row.setScaleY(.93f);
+        row.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(390)
+                .setInterpolator(SPRING_BOUNCY).start();
     }
 
     ImageView icon(String kind, int size, int color) {
@@ -440,7 +517,7 @@ final class OrbitAssistantViewVisual {
     LinearLayout boxed(int padding) {
         LinearLayout view = column();
         padding(view, padding, padding);
-        view.setBackground(background(SURFACE, 12, BORDER));
+        view.setBackground(surface(13, BORDER));
         return view;
     }
 
@@ -530,9 +607,16 @@ final class OrbitAssistantViewVisual {
             view.setTextCursorDrawable(cursor);
         }
         view.setTextSize(14);
-        view.setBackground(background(ITEM, 8, BORDER));
-        view.setOnFocusChangeListener((field, focused) -> field.setBackground(focused
-                ? background(ITEM, 8, MUTED) : background(ITEM, 8, BORDER)));
+        GradientDrawable fieldBg = background(ITEM, 10, BORDER);
+        view.setBackground(fieldBg);
+        view.setOnFocusChangeListener((field, focused) -> {
+            animateBorder(fieldBg, focused ? BORDER : BORDER_FOCUS, focused ? BORDER_FOCUS : BORDER, 200);
+            if (focused && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                field.animate().scaleX(1.008f).scaleY(1.008f).setDuration(110).setInterpolator(EASE_OUT_EXPO)
+                        .withEndAction(() -> field.animate().scaleX(1f).scaleY(1f).setDuration(240)
+                                .setInterpolator(SPRING_SNAPPY).start()).start();
+            }
+        });
         view.setMinHeight(dp(48));
         padding(view, 13, 11);
         view.setInputType(InputType.TYPE_CLASS_TEXT | (multiline ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0));

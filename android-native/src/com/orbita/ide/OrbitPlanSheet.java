@@ -294,8 +294,9 @@ final class OrbitPlanSheet extends Dialog {
             if (control.optString("question").trim().isEmpty()) return null;
             questions.add(control);
         }
-        OrbitPlanSheet sheet = new OrbitPlanSheet(activity, ui, "message", localized(R.string.plan_mode),
-                localized(R.string.plan_questions), false);
+        OrbitPlanSheet sheet = new OrbitPlanSheet(activity, ui, "message", localized(R.string.agent_question),
+                questions.size() == 1 && questions.get(0).optString("question").length() <= 55
+                        ? questions.get(0).optString("question") : localized(R.string.plan_questions), false);
         sheet.new QuestionFlow(questions, singleText, onSubmit).render(0);
         sheet.present();
         return sheet;
@@ -369,7 +370,7 @@ final class OrbitPlanSheet extends Dialog {
             TextView prompt = ui.title(question.optString("question"), 21);
             prompt.setLineSpacing(ui.dp(3), 1.08f);
             accessibilityHeading(prompt);
-            ui.add(page, prompt, MATCH, WRAP);
+            if (!title.getText().toString().equals(question.optString("question"))) ui.add(page, prompt, MATCH, WRAP);
 
             boolean multi = question.optBoolean("multiSelect");
             JSONArray options = question.optJSONArray("options");

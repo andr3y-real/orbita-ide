@@ -81,6 +81,10 @@ public final class OrbitAssistantView {
     final OrbitAssistantImages images;
     final OrbitAssistantDocuments documents;
     final OrbitAssistantMemory memory;
+    private OrbitAgentBrowser agentBrowser;
+    private String browserRequest = "";
+    private JSONObject browserReport;
+    private boolean browserSubmitting;
     private final java.util.Map<String, ArrayList<JSONObject>> fileDrafts = new java.util.HashMap<>();
     private final java.util.Map<String, ArrayList<OrbitAssistantImages.Item>> attachmentDrafts = new java.util.HashMap<>();
     final SharedPreferences prefs;
@@ -127,8 +131,12 @@ public final class OrbitAssistantView {
     private final java.util.LinkedHashMap<String, ArrayList<Message>> cachedMessages = new java.util.LinkedHashMap<>();
     private String currentDraftKey = "chat";
     private String modePreference() { return devMode ? "chat:dev" : "chat:personal"; }
+    private final OrbitDraftStore draftStore;
+    private final android.os.Handler draftHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable persistDraft = this::saveCurrentDraft;
     private final java.util.LinkedHashMap<String, String> drafts = new java.util.LinkedHashMap<>();
     private Runnable retryChat;
+    private boolean chatDisconnected;
     private String requestedPause = "";
     private String chatError = "";
     private JSONObject chatProgress;
@@ -158,18 +166,34 @@ public final class OrbitAssistantView {
         this.host = host;
         ui = new OrbitAssistantViewVisual(activity);
         prefs = activity.getSharedPreferences("orbita-assistant-ui", Activity.MODE_PRIVATE);
+        draftStore = new OrbitDraftStore(activity);
         work = new OrbitAssistantViewWork(this);
         images = new OrbitAssistantImages(this);
         documents = new OrbitAssistantDocuments(this);
         memory = new OrbitAssistantMemory(this);
         activeSession = prefs.getString("chat:personal", "");
         currentDraftKey = activeSession.isEmpty() ? "chat" : activeSession;
+        chatDraft = draftStore.read(currentDraftKey);
+    }
+
+    void saveCurrentDraft() {
+        draftHandler.removeCallbacks(persistDraft);
+        draftStore.save(currentDraftKey, chatDraft);
+    }
+
+    void destroyBrowser() {
+        if (agentBrowser != null) agentBrowser.dispose();
+    }
+
+    private OrbitAgentBrowser browser() {
+        if (agentBrowser == null) agentBrowser = new OrbitAgentBrowser(activity, ui);
+        return agentBrowser;
     }
 
     public View homeCard() {
         if (homeCard == null) {
             homeCard = ui.boxed(10);
-            homeCard.setBackground(ui.background(0xd91c1e21, 20, 0xff33373c));
+            homeCard.setBackground(ui.background(CHAT_SURFACE, 21, CHAT_LINE));
             drawHome();
             overview(false);
         } else if (homeCard.getParent() instanceof ViewGroup) {
@@ -191,10 +215,12 @@ public final class OrbitAssistantView {
 
     void bridgeRecovered() {
         overview(true);
-        if (currentChat != null && currentChat.shell.isAttachedToWindow()) readHistory(false);
+        if (currentChat == null || !currentChat.shell.isAttachedToWindow()) return;
+        if (chatDisconnected && retryChat != null) retryChat.run();
+        else readHistory(false);
     }
 
-    public boolean back() { return work.back(); }
+    public boolean back() { return (agentBrowser != null && agentBrowser.minimize()) || work.back(); }
 
     public View projects() { return work.projects(); }
     public View workspace() { return work.workspace(); }
@@ -320,7 +346,14 @@ public final class OrbitAssistantView {
         });
     }
 
+    void openBrowserSettings() { browser().showCookieSettings(); }
+
+    void bridgeStatusChanged() { if (currentChat != null) currentChat.updateStatus(); }
+
     String status() {
+        if (activity instanceof MainActivity && ((MainActivity) activity).bridgeReconnecting())
+            return localized(R.string.reconnecting_the_bridge);
+        if (chatDisconnected) return localized(R.string.unavailable);
         if (!overviewError.isEmpty()) return localized(R.string.unavailable);
         if (overview == null) return localized(R.string.ui_connecting_2);
         return overview.optBoolean("online") ? "Online" : localized(R.string.unavailable);
@@ -343,7 +376,7 @@ public final class OrbitAssistantView {
 
         LinearLayout header = ui.row();
         homeAvatar = ui.icon("ai", 14, 0xffffffff);
-        homeAvatar.setBackground(ui.background(0xff2a2d32, 50, 0xffffffff));
+        homeAvatar.setBackground(ui.background(CHAT_SELECTED, 50, CHAT_LINE));
         ui.add(header, homeAvatar, 28, 28);
         ui.gap(header, 8);
         ui.add(header, ui.title("Órbita IDE", 14), WRAP, WRAP);
@@ -423,7 +456,7 @@ public final class OrbitAssistantView {
                 button.setCompoundDrawablesRelative(null, null, null, null);
                 button.setText(caption);
             }
-            button.setBackground(ui.ripple(primary ? 0xffffffff : 0xff222529, 20, primary ? 0 : 0xff35393e));
+            button.setBackground(ui.ripple(primary ? CHAT_ACCENT : CHAT_SURFACE, 14, primary ? 0 : CHAT_LINE));
             buttons.addView(button, new LinearLayout.LayoutParams(0, ui.dp(34), 1));
         }
         ui.add(homeCard, buttons, MATCH, 34);
@@ -500,6 +533,7 @@ public final class OrbitAssistantView {
             cachedMessages.put(activeSession, saved);
             if (cachedMessages.size() > 12) cachedMessages.remove(cachedMessages.keySet().iterator().next());
         }
+        saveCurrentDraft();
         drafts.remove(currentDraftKey);
         if (!chatDraft.isEmpty()) drafts.put(currentDraftKey, chatDraft);
         if (drafts.size() > 20) drafts.remove(drafts.keySet().iterator().next());
@@ -543,8 +577,9 @@ public final class OrbitAssistantView {
         chatProgress = null;
         sessionUsage = null;
         lastTerminal = null;
-        chatDraft = drafts.getOrDefault(currentDraftKey, "");
+        chatDraft = drafts.containsKey(currentDraftKey) ? drafts.get(currentDraftKey) : draftStore.read(currentDraftKey);
         retryChat = null;
+        chatDisconnected = false;
         requestedPause = "";
         clearedDraft = "";
         lastSearch = "";
@@ -556,7 +591,7 @@ public final class OrbitAssistantView {
             currentChat.editingMessage = null;
             currentChat.draft.setText(chatDraft);
             currentChat.draft.setSelection(currentChat.draft.length());
-            currentChat.updateContextPill();
+            currentChat.updateContextUsage();
             renderSessionScroll();
         }
         if (!session.isEmpty()) readHistory(true);
@@ -616,7 +651,7 @@ public final class OrbitAssistantView {
             chatError = "";
             sessionUsage = response.optJSONObject("usage");
             if (currentChat != null) {
-                currentChat.updateContextPill();
+                currentChat.updateContextUsage();
                 if (sessionUsage == null) refreshUsage();
             }
             JSONObject session = object(response, "session");
@@ -773,6 +808,7 @@ public final class OrbitAssistantView {
                 "web_search", prefs.getBoolean("webSearch", false),
                 "plan_mode", devMode && prefs.getBoolean("planMode", false),
                 "team_mode", devMode && (teamAction != null || prefs.getBoolean("devTeamMode", false)));
+        put(payload, "native_browser", true);
         if (!attachments.isEmpty()) {
             JSONArray encoded = new JSONArray();
             for (OrbitAssistantImages.Item item : attachments) encoded.put(item.payload());
@@ -793,6 +829,7 @@ public final class OrbitAssistantView {
                 "web_search", prefs.getBoolean("webSearch", false),
                 "plan_mode", devMode && prefs.getBoolean("planMode", false),
                 "request_id", java.util.UUID.randomUUID().toString());
+        put(payload, "native_browser", true);
         if (!chatProject.isEmpty()) put(payload, "project_id", chatProject);
         startChat("chat", payload, user, new Message("", false, user.at, ""), null);
     }
@@ -826,6 +863,7 @@ public final class OrbitAssistantView {
         executionExpanded = false;
         expandedActivity.remove(activeSession);
         retryChat = null;
+        chatDisconnected = false;
         requestedPause = "";
         cancelRequested = false;
         sending = true;
@@ -902,7 +940,7 @@ public final class OrbitAssistantView {
                     if (currentChat != null) currentChat.updateThinking();
                     if (result.optJSONObject("usage") != null) {
                         sessionUsage = result.optJSONObject("usage");
-                        if (currentChat != null) currentChat.updateContextPill();
+                        if (currentChat != null) currentChat.updateContextUsage();
                     }
                     if (result.optJSONObject("terminal") != null) lastTerminal = result.optJSONObject("terminal");
                     boolean updated = consumeExecution(result.optJSONArray("events"));
@@ -963,7 +1001,7 @@ public final class OrbitAssistantView {
                             currentChat.setTeamMode(true);
                         currentChat.finishResponse(response);
                         if (result.optBoolean("team_discussed") && !chatCancelled) currentChat.offerTeamChoice();
-                        if (result.optJSONObject("usage") != null) currentChat.updateContextPill();
+                        if (result.optJSONObject("usage") != null) currentChat.updateContextUsage();
                         else refreshUsage();
                     }
                     if (!chatCancelled && !response.id.isEmpty() && !response.text.isEmpty())
@@ -977,8 +1015,12 @@ public final class OrbitAssistantView {
                     messages.remove(response);
                     String id = pendingChatId;
                     String state = chatProgress == null ? "" : chatProgress.optString("state");
-                    if (state.equals("failed") || state.equals("interrupted")) retryChat = () -> retryStored(user);
-                    else if (!id.isEmpty()) retryChat = () -> resumeChat(id);
+                    if (state.equals("failed") || state.equals("interrupted") || state.equals("error"))
+                        retryChat = () -> retryStored(user);
+                    else if (!id.isEmpty()) {
+                        chatDisconnected = true;
+                        retryChat = () -> resumeChat(id);
+                    }
                     else retryChat = resend;
                     sending = false;
                     pendingResponse = null;
@@ -1139,7 +1181,7 @@ public final class OrbitAssistantView {
         request("chat.usage", payload, result -> {
             if (generation != chatGeneration) return;
             sessionUsage = result;
-            if (currentChat != null) currentChat.updateContextPill();
+            if (currentChat != null) currentChat.updateContextUsage();
         }, error -> { });
     }
 
@@ -1179,7 +1221,7 @@ public final class OrbitAssistantView {
             if (type.equals("usage")) {
                 try {
                     sessionUsage = new JSONObject(event.optString("text"));
-                    if (currentChat != null) currentChat.updateContextPill();
+                    if (currentChat != null) currentChat.updateContextUsage();
                 } catch (JSONException ignored) {}
                 continue;
             }
@@ -1265,6 +1307,11 @@ public final class OrbitAssistantView {
         boolean done = detail.optString("state").equals("completed");
         String verb;
         switch (detail.optString("name")) {
+            case "browser_search": verb = localized(R.string.searching_the_web_3); break;
+            case "browser_open":
+            case "browser_navigate": verb = localized(R.string.open_agent_browser); break;
+            case "browser_observe":
+            case "browser_status": verb = localized(R.string.browser_checking_page); break;
             case "delete_file": verb = done ? localized(R.string.ui_deleted) : localized(R.string.ui_deleting); break;
             case "memory_recall": verb = done ? localized(R.string.checked_your_memory) : localized(R.string.querying_memory); break;
             case "memory_store": verb = done ? localized(R.string.saved_a_memory) : localized(R.string.saving_memory); break;
@@ -1382,7 +1429,13 @@ public final class OrbitAssistantView {
         if (!id.isEmpty()) {
             if (activeSession.isEmpty()) {
                 moveUnboundAttachments(id);
-                currentDraftKey = id;
+                if (!currentDraftKey.equals(id)) {
+                    draftHandler.removeCallbacks(persistDraft);
+                    draftStore.save(currentDraftKey, "");
+                    drafts.remove(currentDraftKey);
+                    currentDraftKey = id;
+                    saveCurrentDraft();
+                }
             }
             activeSession = id;
             rememberSession();
@@ -1419,6 +1472,12 @@ public final class OrbitAssistantView {
     private static final Pattern CODE_FENCE = Pattern.compile(
             "(?m)^ {0,3}(" + OrbitChatMarkdown.FENCE_MARKER + ")[ \\t]*([A-Za-z0-9_+.-]*)[ \\t]*\\r?\\n");
 
+    static final int CHAT_CANVAS = 0xff0a0a0b;
+    static final int CHAT_SURFACE = 0xff0f0f11;
+    static final int CHAT_LINE = 0xff29292c;
+    static final int CHAT_ACCENT = 0xffededed;
+    static final int CHAT_SELECTED = 0xff272729;
+
     private class ChatScreen {
         final OrbitAssistantViewVisual.Backdrop shell = backdrop();
         final LinearLayout frame = columnOver(shell);
@@ -1429,6 +1488,8 @@ public final class OrbitAssistantView {
         final TextView statusText = ui.text("", 11, MUTED);
         final FrameLayout sendControl = new FrameLayout(activity);
         final LinearLayout approvals = ui.column();
+        final LinearLayout browserDock = ui.column();
+        String expandedBrowserSession = "";
         final LinearLayout execution = ui.column();
         final TextView executionHeadline = ui.title("", 12);
         private OrbitSubagentSheet subagentSheet;
@@ -1442,6 +1503,7 @@ public final class OrbitAssistantView {
         final ScrollView executionViewport = ui.scroll();
         final ImageView executionChevron = ui.icon("down", 14, TEXT);
         final LinearLayout footer = ui.row();
+        final LinearLayout composer = ui.column();
         final LinearLayout attachmentRow = ui.row();
         final android.widget.HorizontalScrollView attachmentStrip = new android.widget.HorizontalScrollView(activity);
         final LinearLayout editBar = ui.row();
@@ -1451,8 +1513,6 @@ public final class OrbitAssistantView {
         String rulesSession = "";
         boolean rulesActive;
         int accountNoticeGeneration;
-        final TextView modelButton = ui.text(localized(R.string.model), 11, MUTED);
-        final TextView contextPill = ui.text("0 / 128k · 0%", 10, MUTED);
         String chatModelLabel = "";
         String devModelLabel = "";
         final TextView folderButton = ui.pill(localized(R.string.folder), "folder", false, this::recentFolders);
@@ -1463,10 +1523,6 @@ public final class OrbitAssistantView {
         final OrbitAssistantViewVisual.ShimmerLabel thinkingLabel = new OrbitAssistantViewVisual.ShimmerLabel(activity);
         final TextView thinkingQuery = ui.text("", 11, MUTED);
         final ImageView thinkingIcon = ui.icon("search", 14, TEXT);
-        final ImageView webButton = ui.iconButton("search", localized(R.string.web_search_disabled), 15, this::toggleWeb);
-        final TextView planButton = ui.pill(localized(R.string.plan_toggle), "plan", false, this::togglePlan);
-        final TextView teamButton = ui.pill(localized(R.string.team_hub), "contacts", false,
-                () -> setTeamMode(!prefs.getBoolean("devTeamMode", false)));
         final LinearLayout planBanner = ui.row();
         final TextView planBannerText = ui.title("", 11);
         final android.widget.ProgressBar planSpinner = new android.widget.ProgressBar(activity, null,
@@ -1483,7 +1539,6 @@ public final class OrbitAssistantView {
         final FrameLayout tabs = new FrameLayout(activity);
         final View tabSelection = new View(activity);
         final TextView[] tabLabels = new TextView[4];
-        final LinearLayout chatActions = ui.row();
         final LinearLayout devActions = ui.row();
         final FrameLayout body = new FrameLayout(activity);
         final LinearLayout conversation = ui.column();
@@ -1497,44 +1552,52 @@ public final class OrbitAssistantView {
         ChatScreen(String initial) {
             dev = new OrbitAssistantDev(OrbitAssistantView.this, this::recentFolders, this::askFile, () -> chooseModelFor("dev"),
                     this::openContextSheet, running -> runButton.setText(running ? localized(R.string.see_preview) : localized(R.string.ui_run_2)));
-            LinearLayout top = ui.row();
-            ui.padding(top, 14, 0);
-            ui.add(top, ui.title("Órbita", 24), WRAP, WRAP);
-            ui.gap(top, 7);
+            shell.setBackgroundColor(CHAT_CANVAS);
+            LinearLayout masthead = ui.column();
+            ui.padding(masthead, 14, 6);
+
+            FrameLayout top = new FrameLayout(activity);
+            LinearLayout identity = ui.column();
+            identity.setGravity(Gravity.CENTER_HORIZONTAL);
+            View mark = ui.moon(24);
+            mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            ui.add(identity, mark, 29, 29);
+            ui.add(identity, ui.title("Órbita", 21), WRAP, WRAP);
+            statusText.setTextColor(MUTED);
+            statusText.setGravity(Gravity.CENTER);
+            ui.single(statusText);
             statusText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             statusText.setOnClickListener(view -> reconnect.run());
-            ui.flex(top, statusText);
-            ui.add(top, ui.iconButton("dots_h", localized(R.string.conversation_options), 20, this::menu), 35, 39);
-            ui.add(frame, top, MATCH, 48);
-            accountNotice.setBackground(ui.background(SURFACE, 16, BORDER));
+            ui.add(identity, statusText, WRAP, WRAP);
+            top.addView(identity, new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER));
+            top.addView(ui.iconButton("lyrics", localized(R.string.previous_conversations), 19,
+                    OrbitAssistantView.this::sessionList),
+                    new FrameLayout.LayoutParams(ui.dp(44), ui.dp(44), Gravity.START | Gravity.CENTER_VERTICAL));
+            top.addView(ui.iconButton("dots_h", localized(R.string.conversation_options), 19, this::menu),
+                    new FrameLayout.LayoutParams(ui.dp(44), ui.dp(44), Gravity.END | Gravity.CENTER_VERTICAL));
+            ui.add(masthead, top, MATCH, 76);
+
+            LinearLayout toolbar = ui.row();
+            toolbar.setGravity(Gravity.CENTER_VERTICAL);
+            buildSelector(modeToggle, modeSelection, modes, new String[]{"Chat", "Dev"}, this::selectMode, true);
+            ui.add(toolbar, modeToggle, 118, 37);
+            ui.gap(toolbar, 9);
+            devActions.setGravity(Gravity.CENTER_VERTICAL);
+            folderButton.setGravity(Gravity.CENTER_VERTICAL);
+            devActions.addView(folderButton, new LinearLayout.LayoutParams(0, ui.dp(36), 1));
+            ui.gap(devActions, 6);
+            ui.add(devActions, runButton, WRAP, 36);
+            ui.flex(toolbar, devActions);
+            ui.add(masthead, toolbar, MATCH, 46);
+            ui.add(frame, masthead, MATCH, WRAP);
+
+            accountNotice.setBackground(ui.background(CHAT_SURFACE, 12, CHAT_LINE));
             ui.padding(accountNotice, 12, 6);
             accountNotice.setVisibility(View.GONE);
             ui.add(frame, accountNotice, MATCH, WRAP);
 
-            LinearLayout toolbar = ui.row();
-            ui.padding(toolbar, 13, 0);
-            buildSelector(modeToggle, modeSelection, modes, new String[]{"Chat", "Dev"}, this::selectMode, true);
-            ui.add(toolbar, modeToggle, 104, 30);
-            ui.gap(toolbar, 9);
-            View spacer = new View(activity);
-            ui.flex(chatActions, spacer);
-            ui.add(chatActions, square("clock", localized(R.string.previous_conversations), OrbitAssistantView.this::sessionList), 34, 32);
-            ui.gap(chatActions, 8);
-            ui.add(chatActions, square("edit", localized(R.string.new_conversation), this::newConversation), 34, 32);
-            ui.flex(toolbar, chatActions);
-            ui.flex(devActions, folderButton);
-            ui.gap(devActions, 5);
-            ui.add(devActions, square("clock", localized(R.string.conversations_in_this_folder), OrbitAssistantView.this::sessionList), 30, 32);
-            ui.gap(devActions, 4);
-            ui.add(devActions, square("edit", localized(R.string.new_conversation_in_this_folder), this::newConversation), 30, 32);
-            ui.gap(devActions, 5);
-            ui.add(devActions, runButton, WRAP, 30);
-            ui.flex(toolbar, devActions);
-            ui.add(frame, toolbar, MATCH, 43);
             buildSelector(tabs, tabSelection, tabLabels, new String[]{localized(R.string.ui_agent), localized(R.string.files_2), "Terminal", "Git"},
                     index -> setTab(index, true), false);
-            ui.add(frame, tabs, MATCH, 40);
-            frame.addView(ui.line(), new LinearLayout.LayoutParams(MATCH, 1));
 
             feed.setPadding(ui.dp(14), ui.dp(9), ui.dp(14), ui.dp(8));
             scroll.addView(feed, new ScrollView.LayoutParams(MATCH, WRAP));
@@ -1544,7 +1607,8 @@ public final class OrbitAssistantView {
             jumpLayout.bottomMargin = ui.dp(10);
             jumpLayout.rightMargin = ui.dp(13);
             jump.setContentDescription(localized(R.string.go_to_the_end));
-            ui.materialAction(jump, 50, this::scrollToEnd);
+            ui.clickable(jump, CHAT_SELECTED, 15, CHAT_LINE, this::scrollToEnd);
+            ui.tactile(jump);
             timeline.addView(jump, jumpLayout);
             jump.setVisibility(View.GONE);
             scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> updateJump());
@@ -1552,11 +1616,12 @@ public final class OrbitAssistantView {
             ui.flex(conversation, timeline);
             buildExecution();
 
-            conversation.addView(ui.line(), new LinearLayout.LayoutParams(MATCH, 1));
             ui.padding(thinking, 10, 4);
-            thinking.setBackgroundColor(BG);
+            thinking.setBackground(ui.background(CHAT_SURFACE, 12, CHAT_LINE));
             ui.add(thinking, thinkingIcon, 18, 23);
             ui.add(thinking, thinkingDots, WRAP, WRAP);
+            thinkingLabel.setMaxLines(2);
+            thinkingLabel.setEllipsize(TextUtils.TruncateAt.END);
             thinkingLabel.setPulseView(thinkingIcon);
             ui.gap(thinking, 6);
             ui.add(thinking, thinkingLabel, WRAP, WRAP);
@@ -1568,31 +1633,6 @@ public final class OrbitAssistantView {
             conversation.addView(thinking, thinkingLayout);
             thinking.setVisibility(View.GONE);
             thinkingIcon.setVisibility(View.GONE);
-            LinearLayout modelRow = ui.row();
-            ui.padding(modelButton, 12, 0);
-            ui.single(modelButton);
-            ui.clickable(modelButton, BG, 0, 0, () -> chooseModelFor(devMode ? "dev" : "chat"));
-            ui.flex(modelRow, modelButton);
-            ui.padding(contextPill, 6, 0);
-            contextPill.setGravity(Gravity.CENTER);
-            contextPill.setFontFeatureSettings("tnum");
-            ui.single(contextPill);
-            contextPill.setContentDescription(localized(R.string.context_and_token_consumption));
-            contextPill.setOnClickListener(v -> {
-                v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-                openContextSheet();
-            });
-            ui.tactile(contextPill);
-            updateContextPill();
-            ui.add(modelRow, contextPill, WRAP, 25);
-            ui.gap(modelRow, 5);
-            ui.add(modelRow, webButton, 34, 30);
-            ui.gap(modelRow, 5);
-            ui.add(modelRow, planButton, WRAP, 27);
-            ui.gap(modelRow, 5);
-            ui.add(modelRow, teamButton, WRAP, 27);
-            ui.gap(modelRow, 10);
-
             planBanner.setBackground(ui.background(SURFACE, 10, BORDER));
             ui.padding(planBanner, 10, 7);
             ui.add(planBanner, ui.icon("plan", 14, TEXT), 16, 16);
@@ -1610,8 +1650,6 @@ public final class OrbitAssistantView {
             LinearLayout.LayoutParams planBannerLp = new LinearLayout.LayoutParams(MATCH, WRAP);
             planBannerLp.setMargins(ui.dp(12), 0, ui.dp(12), ui.dp(5));
             conversation.addView(planBanner, planBannerLp);
-            ui.add(conversation, modelRow, MATCH, 30);
-            updateWeb();
             updatePlan();
             request("providers.list", json(), result -> {
                 updateChatModel(OrbitModelPicker.formatSelectionLabel(result, "chat"));
@@ -1621,53 +1659,81 @@ public final class OrbitAssistantView {
 
             attachmentStrip.setHorizontalScrollBarEnabled(false);
             attachmentStrip.addView(attachmentRow);
-            ui.padding(attachmentRow, 12, 3);
-            ui.add(conversation, attachmentStrip, MATCH, WRAP);
+            ui.padding(attachmentRow, 8, 4);
             ui.padding(editBar, 13, 0);
             ui.flex(editBar, ui.text(localized(R.string.editing_message), 11, MUTED));
             ui.add(editBar, ui.pill(localized(R.string.cancel), "close", false, () -> {
                 editingMessage = null;
-                draft.setText("");
+                draft.setText(chatDraft);
+                draft.setSelection(draft.length());
                 updateComposer();
             }), WRAP, 27);
             ui.add(conversation, editBar, MATCH, 31);
-            ui.padding(footer, 4, 3);
-            footer.setBackground(ui.background(SURFACE, 16, BORDER));
-            ui.add(footer, plus(), 36, 36);
+            ui.padding(footer, 2, 0);
+            footer.setGravity(Gravity.CENTER_VERTICAL);
+            ui.padding(composer, 0, 0);
+            android.graphics.drawable.GradientDrawable composerBg = ui.background(CHAT_SURFACE, 24, CHAT_LINE);
+            composer.setBackground(composerBg);
+            View attachmentsButton = plus();
+            ui.add(footer, attachmentsButton, 44, 44);
+            ui.gap(footer, 5);
+
             draft.setText(initial);
             draft.setSelectAllOnFocus(false);
             draft.setGravity(Gravity.CENTER_VERTICAL);
             draft.setMinLines(1);
-            draft.setMaxLines(4);
-            draft.setMinHeight(ui.dp(37));
-            draft.setTextSize(13);
-            draft.setPadding(0, ui.dp(5), ui.dp(3), ui.dp(5));
-            draft.setOnFocusChangeListener(null);
+            draft.setMaxLines(5);
+            draft.setMinHeight(ui.dp(42));
+            draft.setTextSize(14);
+            draft.setPadding(0, ui.dp(8), 0, ui.dp(8));
+            draft.setOnFocusChangeListener((view, focused) -> {
+                ui.animateBorder(composerBg, focused ? CHAT_LINE : BORDER_FOCUS,
+                        focused ? BORDER_FOCUS : CHAT_LINE, 180);
+                if (focused && nearEnd()) scroll.post(this::scrollToEnd);
+            });
             draft.setBackgroundColor(Color.TRANSPARENT);
             draft.setImeOptions(EditorInfo.IME_ACTION_SEND);
             draft.setOnEditorActionListener((view, action, event) -> {
                 if (action != EditorInfo.IME_ACTION_SEND) return false;
-                if (sending) return resumeFromDraft();
-                sendDraft();
+                if (hasDraft()) submitDraft();
+                return true;
+            });
+            draft.setOnKeyListener((view, code, event) -> {
+                if (code != android.view.KeyEvent.KEYCODE_ENTER || !event.isCtrlPressed()) return false;
+                if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) submitDraft();
                 return true;
             });
             draft.addTextChangedListener(new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                    chatDraft = s.toString();
+                    if (editingMessage == null) {
+                        chatDraft = s.toString();
+                        draftHandler.removeCallbacks(persistDraft);
+                        if (chatDraft.isEmpty()) saveCurrentDraft();
+                        else draftHandler.postDelayed(persistDraft, 450);
+                    }
                     updateComposer();
                 }
                 @Override public void afterTextChanged(Editable editable) { }
             });
             ui.flex(footer, draft);
-            ui.add(footer, mic, 31, 35);
-            ui.add(footer, sendControl, 33, 33);
+            ui.add(footer, mic, 46, 46);
+            ui.add(footer, sendControl, 46, 46);
+            ui.add(composer, footer, MATCH, WRAP);
             LinearLayout.LayoutParams footerLayout = new LinearLayout.LayoutParams(MATCH, WRAP);
-            footerLayout.setMargins(ui.dp(10), 0, ui.dp(10), ui.dp(8));
-            conversation.addView(footer, footerLayout);
+            footerLayout.setMargins(ui.dp(12), ui.dp(3), ui.dp(12), ui.dp(9));
+            LinearLayout.LayoutParams browserLayout = new LinearLayout.LayoutParams(MATCH, WRAP);
+            browserLayout.setMargins(ui.dp(12), ui.dp(3), ui.dp(12), ui.dp(3));
+            browserDock.setVisibility(View.GONE);
+            conversation.addView(browserDock, browserLayout);
+            ui.add(conversation, attachmentStrip, MATCH, WRAP);
+            conversation.addView(composer, footerLayout);
             body.addView(conversation, new FrameLayout.LayoutParams(MATCH, MATCH));
             body.addView(dev.surface, new FrameLayout.LayoutParams(MATCH, MATCH));
             ui.flex(frame, body);
+            LinearLayout.LayoutParams dock = new LinearLayout.LayoutParams(MATCH, ui.dp(60));
+            dock.setMargins(ui.dp(12), 0, ui.dp(12), ui.dp(7));
+            frame.addView(tabs, dock);
             shell.setFocusableInTouchMode(true);
             shell.requestFocus();
             shell.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
@@ -1678,23 +1744,24 @@ public final class OrbitAssistantView {
             render();
         }
 
-        private View square(String glyph, String label, Runnable action) {
-            View icon = ui.iconButton(glyph, label, 16, action);
-            ui.clickable(icon, BG, 8, BORDER, action);
-            ui.tactile(icon);
-            return icon;
-        }
-
         private void buildSelector(FrameLayout group, View indicator, TextView[] labels, String[] titles,
                 java.util.function.IntConsumer selected, boolean segmented) {
-            if (segmented) group.setBackground(ui.background(SURFACE, 8, BORDER));
-            indicator.setBackground(ui.background(TEXT, segmented ? 7 : 0, 0));
+            group.setBackground(ui.background(segmented ? CHAT_SURFACE : CHAT_CANVAS, 10, segmented ? CHAT_LINE : 0));
+            indicator.setBackground(ui.background(CHAT_ACCENT, segmented ? 8 : 2, 0));
+            String[] glyphs = {"message", "folder", "terminal", "git"};
             group.addView(indicator, new FrameLayout.LayoutParams(0, 0));
             LinearLayout row = ui.row();
             for (int i = 0; i < titles.length; i++) {
                 final int choice = i;
-                TextView label = ui.title(titles[i], 12);
+                TextView label = ui.title(titles[i], segmented ? 13 : 11);
                 label.setGravity(Gravity.CENTER);
+                if (!segmented) {
+                    android.graphics.drawable.Drawable icon = ui.icon(glyphs[i], 17, CHAT_ACCENT).getDrawable();
+                    icon.setBounds(0, 0, ui.dp(17), ui.dp(17));
+                    label.setCompoundDrawables(null, icon, null, null);
+                    label.setCompoundDrawablePadding(ui.dp(4));
+                    label.setPadding(0, ui.dp(10), 0, ui.dp(7));
+                }
                 label.setOnClickListener(view -> {
                     view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
                     selected.accept(choice);
@@ -1716,14 +1783,18 @@ public final class OrbitAssistantView {
                 boolean segmented, boolean animate) {
             for (int i = 0; i < labels.length; i++) {
                 labels[i].setSelected(i == index);
-                labels[i].setTextColor(i == index ? (segmented ? BG : TEXT) : MUTED);
+                labels[i].setTextColor(i == index ? (segmented ? CHAT_CANVAS : CHAT_ACCENT) : MUTED);
+                if (!segmented) {
+                    android.graphics.drawable.Drawable icon = labels[i].getCompoundDrawables()[1];
+                    icon.setAlpha(i == index ? 255 : 145);
+                }
             }
             if (group.getWidth() <= 0) return;
             TextView selected = labels[index];
             int width = selected.getWidth();
             if (width == 0) return;
             int inset = ui.dp(3);
-            int lineInset = ui.dp(6);
+            int lineInset = Math.max(ui.dp(6), width / 5);
             FrameLayout.LayoutParams size = new FrameLayout.LayoutParams(
                     width - 2 * (segmented ? inset : lineInset),
                     segmented ? group.getHeight() - 2 * inset : ui.dp(2),
@@ -1733,10 +1804,10 @@ public final class OrbitAssistantView {
             float offset = selected.getLeft() + (segmented ? inset : lineInset);
             indicator.animate().cancel();
             if (animate && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                if (!segmented) indicator.setScaleX(1.12f);
-                indicator.animate().translationX(offset).scaleX(1f).setDuration(220)
-                        .setInterpolator(segmented ? OrbitAssistantViewVisual.SPRING
-                                : OrbitAssistantViewVisual.EASE_OUT).start();
+                indicator.setScaleX(segmented ? 1.14f : 1.24f);
+                indicator.animate().translationX(offset).scaleX(1f).setDuration(segmented ? 340 : 280)
+                        .setInterpolator(segmented ? OrbitAssistantViewVisual.SPRING_BOUNCY
+                                : OrbitAssistantViewVisual.SPRING_SNAPPY).start();
             } else { indicator.setTranslationX(offset); indicator.setScaleX(1f); }
         }
 
@@ -1754,14 +1825,10 @@ public final class OrbitAssistantView {
                 switchChat("", prefs.getString(modePreference(), ""));
                 if (activeSession.isEmpty()) resumeLatestSession(development);
             }
-            chatActions.setVisibility(development ? View.GONE : View.VISIBLE);
             devActions.setVisibility(development ? View.VISIBLE : View.GONE);
             tabs.setVisibility(development ? View.VISIBLE : View.GONE);
-            statusText.setVisibility(development ? View.INVISIBLE : View.VISIBLE);
             moveIndicator(modeToggle, modeSelection, modes, development ? 1 : 0, true, animate);
-            refreshModelButton();
             updatePlan();
-            updateTeamToggle();
             setTab(tab, false);
             if (animate && changed && development) {
                 ui.reveal(devActions, -8, 0);
@@ -1778,10 +1845,13 @@ public final class OrbitAssistantView {
             if (!showDev) dev.hide();
             else dev.open(selected, animate ? Integer.signum(selected - previous) : 0);
             if (!showDev && animate && previous != selected && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                conversation.setAlpha(.4f);
-                conversation.setTranslationX(ui.dp(12 * Integer.signum(selected - previous)));
-                conversation.animate().translationX(0).alpha(1).setDuration(220)
-                        .setInterpolator(OrbitAssistantViewVisual.EASE_OUT).start();
+                conversation.animate().cancel();
+                conversation.setAlpha(.35f);
+                conversation.setScaleX(.982f);
+                conversation.setScaleY(.982f);
+                conversation.setTranslationX(ui.dp(22 * Integer.signum(selected - previous)));
+                conversation.animate().translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(320)
+                        .setInterpolator(OrbitAssistantViewVisual.SPRING_SNAPPY).start();
             }
             moveIndicator(tabs, tabSelection, tabLabels, selected, false, animate);
         }
@@ -1860,19 +1930,6 @@ public final class OrbitAssistantView {
             return paths;
         }
 
-        private void toggleWeb() {
-            prefs.edit().putBoolean("webSearch", !prefs.getBoolean("webSearch", false)).apply();
-            updateWeb();
-        }
-
-        private void updateWeb() {
-            boolean enabled = prefs.getBoolean("webSearch", false);
-            webButton.setBackground(ui.ripple(enabled ? ITEM : 0, 8, enabled ? BORDER : 0));
-            webButton.setAlpha(enabled ? 1f : .68f);
-            webButton.setSelected(enabled);
-            webButton.setContentDescription(enabled ? localized(R.string.web_search_enabled) : localized(R.string.web_search_disabled));
-        }
-
         private void togglePlan() {
             if (!devMode || sending) return;
             boolean next = !prefs.getBoolean("planMode", false);
@@ -1885,20 +1942,7 @@ public final class OrbitAssistantView {
             updateComposer();
         }
 
-        private void updateTeamToggle() {
-            teamButton.setVisibility(devMode ? View.VISIBLE : View.GONE);
-            boolean enabled = prefs.getBoolean("devTeamMode", false);
-            OrbitPlanSheet.styleToggle(ui, teamButton, enabled);
-            teamButton.setContentDescription(localized(enabled ? R.string.team_mode_on : R.string.team_mode_off));
-        }
-
         private void updatePlan() {
-            planButton.setVisibility(devMode ? View.VISIBLE : View.GONE);
-            planButton.setEnabled(!sending);
-            boolean enabled = sending && chatProgress != null && chatProgress.has("plan_mode")
-                    ? chatProgress.optBoolean("plan_mode") : prefs.getBoolean("planMode", false);
-            OrbitPlanSheet.styleToggle(ui, planButton, enabled);
-            planButton.setContentDescription(localized(enabled ? R.string.plan_enabled : R.string.plan_disabled));
             updatePlanBanner();
         }
 
@@ -1926,7 +1970,9 @@ public final class OrbitAssistantView {
             String state = chatProgress == null ? "" : chatProgress.optString("state");
             boolean searching = !cancelRequested && chatProgress != null && chatProgress.optBoolean("searching");
             boolean generatingImage = !cancelRequested && chatProgress != null && chatProgress.optBoolean("generating_image");
-            boolean visible = sending && (cancelRequested || (!state.equals("waiting_for_approval")
+            JSONObject approval = currentApproval();
+            boolean browsing = approval != null && "native_browser".equals(approval.optString("type"));
+            boolean visible = sending && (cancelRequested || browsing || (!state.equals("waiting_for_approval")
                     && !state.equals("unknown") && (searching || generatingImage || pendingResponse == null || pendingResponse.text.isEmpty())));
             boolean wasVisible = thinking.getVisibility() == View.VISIBLE;
             thinking.setVisibility(visible ? View.VISIBLE : View.GONE);
@@ -1934,9 +1980,12 @@ public final class OrbitAssistantView {
             if (!wasVisible) ui.reveal(thinking, 6, 0);
             thinkingDots.setVisibility(sending && !cancelRequested ? View.VISIBLE : View.GONE);
             thinkingLabel.setText(cancelRequested ? localized(R.string.ui_stopping)
+                    : browsing ? localized("search".equals(approval.optString("action"))
+                            ? R.string.searching_the_web_3 : R.string.browser_checking_page)
                     : generatingImage ? localized(R.string.generating_image)
                     : searching ? localized(R.string.searching_the_web_3)
-                    : localized(R.string.thinking));
+                    : executionEvents.isEmpty() ? localized(R.string.thinking)
+                    : executionLabel(executionEvents.get(executionEvents.size() - 1)));
             if (searching || generatingImage) {
                 if (thinkingIcon.getVisibility() != View.VISIBLE) {
                     thinkingIcon.setVisibility(View.VISIBLE);
@@ -1966,8 +2015,7 @@ public final class OrbitAssistantView {
             });
         }
 
-        void updateContextPill() {
-            OrbitContextSheet.styleContextPill(ui, contextPill, sessionUsage);
+        void updateContextUsage() {
             dev.setUsage(sessionUsage);
         }
 
@@ -1983,7 +2031,7 @@ public final class OrbitAssistantView {
                     sending,
                     updated -> {
                         sessionUsage = updated;
-                        updateContextPill();
+                        updateContextUsage();
                     },
                     compacted -> {
                         if (!activeSession.isEmpty()) readHistory(true);
@@ -1997,23 +2045,13 @@ public final class OrbitAssistantView {
             return label + "  ⌄";
         }
 
-        private void refreshModelButton() {
-            String label = devMode ? devModelLabel : chatModelLabel;
-            String caption = formatModelChip(label);
-            modelButton.setText(caption);
-            String prefix = devMode ? localized(R.string.change_dev_model) : localized(R.string.change_chat_model);
-            modelButton.setContentDescription(label == null || label.isEmpty() ? prefix : prefix + " · " + label);
-        }
-
         private void updateChatModel(String label) {
             chatModelLabel = label == null ? "" : label;
-            refreshModelButton();
         }
 
         private void updateDevModel(String label) {
             devModelLabel = label == null ? "" : label;
             dev.setModelLabel(formatModelChip(label));
-            refreshModelButton();
         }
 
         private void updateFolder() {
@@ -2088,6 +2126,7 @@ public final class OrbitAssistantView {
             ImageView plus = ui.icon("plus", 17, TEXT);
             plus.setContentDescription(localized(R.string.add_to_conversation));
             ui.clickable(plus, 0, 16, 0, () -> {
+                ui.spinNudge(plus, 54f);
                 ArrayList<String> labels = new ArrayList<>();
                 ArrayList<String> icons = new ArrayList<>();
                 ArrayList<Runnable> actions = new ArrayList<>();
@@ -2213,29 +2252,115 @@ public final class OrbitAssistantView {
         }
 
         void menu() {
-            ArrayList<String> labels = new ArrayList<>();
-            ArrayList<String> icons = new ArrayList<>();
-            ArrayList<Runnable> actions = new ArrayList<>();
-            menuItem(labels, icons, actions, localized(R.string.search_this_conversation), "search", this::searchScope);
-            menuItem(labels, icons, actions, localized(R.string.previous_conversations), "clock", OrbitAssistantView.this::sessionList);
-            menuItem(labels, icons, actions, localized(R.string.new_conversation), "edit", this::newConversation);
-            menuItem(labels, icons, actions, localized(R.string.saved_messages), "star", this::savedMessages);
-            menuItem(labels, icons, actions, localized(R.string.copy_conversation), "copy", () -> exportChat(false));
-            menuItem(labels, icons, actions, localized(R.string.share_conversation), "share", () -> exportChat(true));
-            if (host.voicePlaying()) menuItem(labels, icons, actions, localized(R.string.stop_audio), "stop", host::stopVoice);
-            menuItem(labels, icons, actions, localized(R.string.appearance), "text", this::readingSettings);
+            LinearLayout body = ui.column();
+            OrbitAssistantSheet sheet = new OrbitAssistantSheet.Builder(ui).setTitle("Órbita")
+                    .setConversationSubtitle(localized(R.string.manage_this_conversation)).setView(body).create();
+            LinearLayout search = ui.row();
+            ui.padding(search, 12, 0);
+            ui.add(search, ui.icon("search", 19, MUTED), 22, 24);
+            ui.gap(search, 10);
+            ui.flex(search, ui.text(localized(R.string.search_this_conversation) + "…", 14, MUTED));
+            TextView shortcut = ui.text("Ctrl  F", 10, MUTED);
+            ui.padding(shortcut, 6, 2);
+            shortcut.setBackground(ui.background(ITEM, 6, 0));
+            ui.add(search, shortcut, WRAP, WRAP);
+            Runnable find = () -> { sheet.dismiss(); searchScope(); };
+            ui.clickable(search, CHAT_SURFACE, 14, CHAT_LINE, find);
+            ui.tactile(search);
+            sheet.setOnKeyListener((dialog, key, event) -> {
+                if (key != android.view.KeyEvent.KEYCODE_F || !event.isCtrlPressed()) return false;
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP) find.run();
+                return true;
+            });
+            ui.add(body, search, MATCH, 40);
+            ui.gap(body, 14);
+            conversationMenuRow(body, sheet, "message", R.string.previous_conversations, "", OrbitAssistantView.this::sessionList);
+            conversationMenuRow(body, sheet, "edit", R.string.new_conversation, "", this::newConversation);
+            conversationMenuDivider(body);
+
+            conversationMenuRow(body, sheet, "ai", devMode ? R.string.conversation_dev_model : R.string.conversation_chat_model,
+                    devMode ? devModelLabel : chatModelLabel, () -> chooseModelFor(devMode ? "dev" : "chat"));
+            conversationMenuRow(body, sheet, "plan", R.string.context_and_token_consumption, "", this::openContextSheet);
+            LinearLayout web = ui.row();
+            TextView webStatus = ui.text("", 12, MUTED);
+            conversationMenuLabel(web, "browser", R.string.conversation_web_search, webStatus);
+            android.widget.Switch webToggle = new android.widget.Switch(activity);
+            webToggle.setContentDescription(localized(R.string.conversation_web_search));
+            webToggle.setThumbTintList(android.content.res.ColorStateList.valueOf(CHAT_ACCENT));
+            webToggle.setTrackTintList(new android.content.res.ColorStateList(
+                    new int[][]{ {android.R.attr.state_checked}, {} }, new int[]{0xff66666c, 0xff333338}));
+            webToggle.setChecked(prefs.getBoolean("webSearch", false));
+            webStatus.setText(localized(webToggle.isChecked() ? R.string.conversation_enabled : R.string.conversation_disabled));
+            webToggle.setOnCheckedChangeListener((button, checked) -> {
+                prefs.edit().putBoolean("webSearch", checked).apply();
+                webStatus.setText(localized(checked ? R.string.conversation_enabled : R.string.conversation_disabled));
+            });
+            ui.clickable(web, 0, 10, 0, () -> webToggle.setChecked(!webToggle.isChecked()));
+            ui.add(web, webToggle, WRAP, 44);
+            ui.gap(web, 5);
+            ui.add(body, web, MATCH, 47);
             if (devMode) {
-                menuItem(labels, icons, actions, localized(R.string.project_folder), "folder", this::recentFolders);
-                menuItem(labels, icons, actions, localized(R.string.run_project), "play", this::runProject);
-                menuItem(labels, icons, actions, localized(R.string.team_hub), "contacts", this::showTeamHub);
-                menuItem(labels, icons, actions, localized(R.string.mcp_catalog), "code",
-                        () -> new OrbitMcpCatalog(OrbitAssistantView.this, activeSession).show());
-                menuItem(labels, icons, actions, localized(R.string.restore_points), "clock", OrbitAssistantView.this::showCheckpoints);
+                if (!sending) conversationMenuRow(body, sheet, "plan", prefs.getBoolean("planMode", false)
+                        ? R.string.plan_enabled : R.string.plan_disabled, "", this::togglePlan);
+                conversationMenuRow(body, sheet, "contacts", prefs.getBoolean("devTeamMode", false)
+                        ? R.string.team_mode_on : R.string.team_mode_off, "",
+                        () -> setTeamMode(!prefs.getBoolean("devTeamMode", false)));
             }
-            menuItem(labels, icons, actions, localized(R.string.account_and_model), "ai", () -> host.navigate("accounts"));
-            menuItem(labels, icons, actions, localized(R.string.projects), "folder", () -> host.navigate("projects"));
-            menuItem(labels, icons, actions, localized(R.string.settings), "settings", () -> host.navigate("assistant.settings"));
-            ui.choose("Órbita", labels.toArray(new String[0]), icons.toArray(new String[0]), i -> actions.get(i).run());
+            conversationMenuDivider(body);
+            if (browser().hasSession(activeSession))
+                conversationMenuRow(body, sheet, "device", R.string.open_agent_browser, "", () -> browser().show(activeSession));
+            conversationMenuRow(body, sheet, "cookie", R.string.agent_browser_cookies, "", () -> browser().showCookieSettings());
+            conversationMenuRow(body, sheet, "star", R.string.saved_messages, "", this::savedMessages);
+            conversationMenuRow(body, sheet, "copy", R.string.copy_conversation, "", () -> exportChat(false));
+            conversationMenuRow(body, sheet, "share", R.string.share_conversation, "", () -> exportChat(true));
+            if (host.voicePlaying()) conversationMenuRow(body, sheet, "stop", R.string.stop_audio, "", host::stopVoice);
+            conversationMenuDivider(body);
+            conversationMenuRow(body, sheet, "text", R.string.appearance, "", this::readingSettings);
+            conversationMenuRow(body, sheet, "contacts", R.string.account_and_model, "", () -> host.navigate("accounts"));
+            conversationMenuRow(body, sheet, "folder", R.string.projects, "", () -> host.navigate("projects"));
+            conversationMenuRow(body, sheet, "settings", R.string.settings, "", () -> host.navigate("assistant.settings"));
+            if (devMode) {
+                conversationMenuDivider(body);
+                conversationMenuRow(body, sheet, "folder", R.string.project_folder, "", this::recentFolders);
+                conversationMenuRow(body, sheet, "play", R.string.run_project, "", this::runProject);
+                conversationMenuRow(body, sheet, "contacts", R.string.team_hub, "", this::showTeamHub);
+                conversationMenuRow(body, sheet, "code", R.string.mcp_catalog, "",
+                        () -> new OrbitMcpCatalog(OrbitAssistantView.this, activeSession).show());
+                conversationMenuRow(body, sheet, "clock", R.string.restore_points, "", OrbitAssistantView.this::showCheckpoints);
+            }
+            sheet.show();
+        }
+
+        private void conversationMenuDivider(LinearLayout body) {
+            ui.gap(body, 7);
+            ui.add(body, ui.line(), MATCH, 1);
+            ui.gap(body, 7);
+        }
+
+        private void conversationMenuLabel(LinearLayout row, String glyph, int label, TextView subtitle) {
+            ui.padding(row, 7, 0);
+            View icon = ui.icon(glyph, 17, TEXT);
+            icon.setBackground(ui.background(0xff232326, 9, 0));
+            ui.add(row, icon, 31, 31);
+            ui.gap(row, 15);
+            LinearLayout labels = ui.column();
+            ui.add(labels, ui.text(localized(label), 14, TEXT), MATCH, WRAP);
+            if (subtitle != null) {
+                ui.single(subtitle);
+                ui.add(labels, subtitle, MATCH, WRAP);
+            }
+            ui.flex(row, labels);
+        }
+
+        private void conversationMenuRow(LinearLayout body, OrbitAssistantSheet sheet, String glyph,
+                                         int label, String subtitle, Runnable action) {
+            LinearLayout row = ui.row();
+            conversationMenuLabel(row, glyph, label, subtitle.isEmpty() ? null : ui.text(subtitle, 12, MUTED));
+            ui.add(row, ui.icon("next_chevron", 13, MUTED), 22, 24);
+            ui.clickable(row, 0, 10, 0, () -> { sheet.dismiss(); action.run(); });
+            ui.tactile(row);
+            row.setMinimumHeight(ui.dp(subtitle.isEmpty() ? 38 : 48));
+            ui.add(body, row, MATCH, WRAP);
         }
 
         private void menuItem(ArrayList<String> labels, ArrayList<String> icons, ArrayList<Runnable> actions,
@@ -2463,8 +2588,8 @@ public final class OrbitAssistantView {
         }
 
         private void buildExecution() {
-            ui.padding(execution, 2, 2);
-            execution.setBackgroundColor(BG);
+            ui.padding(execution, 9, 2);
+            execution.setBackground(ui.background(CHAT_SURFACE, 12, 0));
             LinearLayout header = ui.row();
             ui.add(header, executionDot, 6, 6);
             ui.gap(header, 6);
@@ -2788,20 +2913,20 @@ public final class OrbitAssistantView {
         }
 
         void updateStatus() {
-            statusText.setText("· " + status());
+            statusText.setText(status());
+            statusText.setTextColor(chatDisconnected ? MUTED : statusColor());
         }
 
         void updateControl() {
             approvals.removeAllViews();
+            updateBrowserDock();
             updateStatus();
             updatePlan();
             String phase = chatProgress == null ? "" : chatProgress.optString("state");
             JSONObject control = currentApproval();
             String controlType = control == null ? "" : control.optString("type");
             boolean planReview = "plan_approval".equals(controlType);
-            boolean planQuestion = "clarification".equals(controlType)
-                    && ((control.optJSONArray("questions") != null && control.optJSONArray("questions").length() > 0)
-                    || (chatProgress.optBoolean("plan_mode") && !control.optString("question").trim().isEmpty()));
+            boolean planQuestion = "clarification".equals(controlType);
             if (!planReview && !planQuestion && activePlanDialog != null) {
                 activePlanDialog.dismiss();
                 activePlanDialog = null;
@@ -2814,6 +2939,8 @@ public final class OrbitAssistantView {
             } else if (sending && !cancelRequested && (phase.equals("waiting_for_approval") || phase.equals("unknown"))) {
                 if (planReview || planQuestion) {
                     showPlanDecision(control, planReview);
+                } else if ("native_browser".equals(controlType)) {
+                    executeBrowserControl(control);
                 } else if (control != null && teamRequest(control.optString("title"))) {
                     showTeamDecision(control);
                 } else if (control != null && !control.optString("diff").isEmpty()) {
@@ -2849,6 +2976,114 @@ public final class OrbitAssistantView {
                     }).start();
                 } else accountNotice.setVisibility(View.GONE);
             }, 2500);
+        }
+
+        private void updateBrowserDock() {
+            String session = activeSession;
+            browserDock.removeAllViews();
+            if (!browser().hasSession(session)) {
+                expandedBrowserSession = "";
+                browserDock.setVisibility(View.GONE);
+                return;
+            }
+            boolean expanded = session.equals(expandedBrowserSession);
+            if (!expanded) expandedBrowserSession = "";
+            browserDock.setVisibility(View.VISIBLE);
+            browserDock.setBackground(ui.background(CHAT_SURFACE, 13, CHAT_LINE));
+
+            LinearLayout heading = ui.row();
+            ui.padding(heading, 4, 0);
+            String host = browser().site(session);
+            String label = localized(R.string.agent_browser);
+            if (host != null && !host.isEmpty()) label += " · " + host;
+            Runnable openBrowser = () -> {
+                if (expanded) {
+                    expandedBrowserSession = "";
+                    updateBrowserDock();
+                }
+                browser().show(session);
+            };
+            TextView open = ui.pill(label, "device", false, openBrowser);
+            open.setGravity(Gravity.CENTER_VERTICAL);
+            open.setBackground(ui.ripple(Color.TRANSPARENT, 9, 0));
+            heading.addView(open, new LinearLayout.LayoutParams(0, MATCH, 1));
+            ui.add(heading, ui.iconButton(expanded ? "down" : "up",
+                    localized(expanded ? R.string.agent_browser_hide_preview : R.string.agent_browser_show_preview),
+                    16, () -> {
+                        expandedBrowserSession = expanded ? "" : session;
+                        ui.expand(conversation);
+                        updateBrowserDock();
+                        if (!expanded && browserDock.getChildCount() > 1)
+                            ui.reveal(browserDock.getChildAt(1), 10, 0);
+                    }), 44, MATCH);
+            ui.add(browserDock, heading, MATCH, 44);
+            if (!expanded) return;
+
+            android.graphics.Bitmap snapshot = browser().preview(session);
+            if (snapshot == null) {
+                TextView placeholder = ui.text(localized(R.string.agent_browser_no_preview), 12, MUTED);
+                ui.padding(placeholder, 12, 8);
+                ui.add(browserDock, placeholder, MATCH, WRAP);
+                return;
+            }
+            ImageView preview = new ImageView(activity);
+            preview.setImageBitmap(snapshot);
+            preview.setScaleType(ImageView.ScaleType.MATRIX);
+            preview.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+                float scale = (r - l) / (float) snapshot.getWidth();
+                android.graphics.Matrix matrix = new android.graphics.Matrix();
+                matrix.setScale(scale, scale);
+                preview.setImageMatrix(matrix);
+            });
+            preview.setBackground(ui.background(SURFACE, 8, 0));
+            preview.setClipToOutline(true);
+            preview.setContentDescription(localized(R.string.open_agent_browser));
+            preview.setOnClickListener(view -> openBrowser.run());
+            LinearLayout.LayoutParams previewLayout = new LinearLayout.LayoutParams(MATCH, ui.dp(120));
+            previewLayout.setMargins(ui.dp(7), 0, ui.dp(7), ui.dp(7));
+            browserDock.addView(preview, previewLayout);
+        }
+
+        private void executeBrowserControl(JSONObject control) {
+            String job = chatProgress.optString("id");
+            String requestId = control.optString("request_id");
+            String key = job + "/" + requestId;
+            if (key.equals(browserRequest)) {
+                if (browserReport != null && !browserSubmitting) submitBrowserReport(job, requestId);
+                return;
+            }
+            browserRequest = key;
+            browserReport = null;
+            browserSubmitting = false;
+            browser().run(control.optString("session_id"), control.optString("action"),
+                    control.optJSONObject("arguments"), report -> {
+                if (!key.equals(browserRequest) || activity.isFinishing() || activity.isDestroyed()) return;
+                browserReport = report;
+                if (currentChat != null) currentChat.deliverBrowserReport(job, requestId);
+            });
+        }
+
+        private void deliverBrowserReport(String job, String requestId) {
+            JSONObject current = currentApproval();
+            if (current != null && job.equals(chatProgress.optString("id"))
+                    && requestId.equals(current.optString("request_id"))) submitBrowserReport(job, requestId);
+        }
+
+        private void submitBrowserReport(String job, String requestId) {
+            browserSubmitting = true;
+            String key = job + "/" + requestId;
+            request("chat.approve", json("id", job, "request_id", requestId, "browser_report", browserReport),
+                    result -> {
+                        if (!browserRequest.equals(key)) return;
+                        browserSubmitting = false;
+                        JSONObject current = currentApproval();
+                        if (currentChat == this && current != null && job.equals(chatProgress.optString("id"))
+                                && requestId.equals(current.optString("request_id"))) acceptControl(result);
+                    }, error -> {
+                        if (!browserRequest.equals(key)) return;
+                        browserSubmitting = false;
+                        toast(error);
+                    });
         }
 
         private void acceptControl(JSONObject result) {
@@ -2946,7 +3181,7 @@ public final class OrbitAssistantView {
             if (fresh && activePlanDialog != null) activePlanDialog.dismiss();
             View card = OrbitPlanSheet.decisionCard(ui, review ? "plan" : "message",
                     localized(submitting ? R.string.plan_sending
-                            : review ? R.string.plan_needs_review : R.string.plan_mode),
+                            : review ? R.string.plan_needs_review : R.string.agent_question),
                     title, submitting ? null : localized(review ? R.string.plan_open : R.string.plan_respond),
                     () -> openPlanDecision(jobId, control, review));
             card.setEnabled(!submitting);
@@ -3048,27 +3283,45 @@ public final class OrbitAssistantView {
             }));
         }
 
+        private boolean hasDraft() {
+            return !draft.getText().toString().trim().isEmpty() || !attachments().isEmpty() || !fileAttachments().isEmpty();
+        }
+
+        private void submitDraft() {
+            if (loadingChat || focusChanging || !hasDraft()) return;
+            if (sending) steerDraft();
+            else sendDraft();
+        }
+
         void updateComposer() {
-            boolean hasDraft = !draft.getText().toString().trim().isEmpty() || !attachments().isEmpty() || !fileAttachments().isEmpty();
+            boolean hasDraft = hasDraft();
+            if (conversationStart != null && conversationStart.getParent() == feed) {
+                int visibility = hasDraft ? View.GONE : View.VISIBLE;
+                if (conversationStart.getVisibility() != visibility) {
+                    ui.expand(feed);
+                    conversationStart.setVisibility(visibility);
+                    if (!hasDraft) ui.reveal(conversationStart, 8, 0);
+                }
+            }
             editBar.setVisibility(editingMessage == null ? View.GONE : View.VISIBLE);
             boolean canSteer = sending && !pendingChatId.isEmpty() && !cancelRequested && hasDraft;
             String glyph = (sending && !canSteer) ? "stop" : "up";
             boolean ready = !loadingChat && !focusChanging
                     && (canSteer || (sending ? !pendingChatId.isEmpty() && !cancelRequested : hasDraft));
-            mic.setVisibility(devMode ? View.GONE : View.VISIBLE);
-            updateTeamToggle();
+            boolean showMic = !hasDraft && !sending && !loadingChat && !focusChanging;
+            mic.setVisibility(showMic ? View.VISIBLE : View.GONE);
+            sendControl.setVisibility(showMic ? View.GONE : View.VISIBLE);
             draft.setHint(devMode ? localized(prefs.getBoolean("devTeamMode", false)
                     ? R.string.team_prompt : R.string.ask_for_a_change) : localized(R.string.ask_orbita));
             if (!glyph.equals(composerGlyph) || ready != composerReady) {
                 boolean animate = !composerGlyph.isEmpty() && !glyph.equals(composerGlyph);
                 composerGlyph = glyph;
                 composerReady = ready;
-                ImageView control = ui.icon(glyph, 17, BG);
-                ui.clickable(control, TEXT, 50, 0, () -> {
-                    if (loadingChat || focusChanging) return;
-                    if (!sending) sendDraft();
-                    else if (draft.getText().toString().trim().isEmpty() && attachments().isEmpty() && fileAttachments().isEmpty()) cancelResponse();
-                    else steerDraft();
+                ImageView control = ui.icon(glyph, 19, CHAT_CANVAS);
+                control.setContentDescription(localized("stop".equals(glyph) ? R.string.stop : R.string.send));
+                ui.clickable(control, CHAT_ACCENT, 15, 0, () -> {
+                    if (sending && !hasDraft()) cancelResponse();
+                    else submitDraft();
                 });
                 ui.tactile(control);
                 control.setEnabled(ready);
@@ -3076,12 +3329,17 @@ public final class OrbitAssistantView {
                 sendControl.removeAllViews();
                 sendControl.addView(control, new FrameLayout.LayoutParams(MATCH, MATCH));
                 if (animate && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                    control.setAlpha(0);
-                    control.setRotation(sending ? -18f : 18f);
-                    control.setScaleX(.72f);
-                    control.setScaleY(.72f);
-                    control.animate().alpha(ready ? 1f : .52f).rotation(0).scaleX(1).scaleY(1)
-                            .setDuration(200).setInterpolator(OrbitAssistantViewVisual.SPRING).start();
+                    control.setAlpha(0f);
+                    control.setRotation(sending ? -38f : 38f);
+                    control.setScaleX(.52f);
+                    control.setScaleY(.52f);
+                    control.animate().alpha(ready ? 1f : .52f).rotation(0f).scaleX(1f).scaleY(1f)
+                            .setDuration(360).setInterpolator(OrbitAssistantViewVisual.SPRING_BOUNCY).start();
+                } else if (ready && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    control.setScaleX(.82f);
+                    control.setScaleY(.82f);
+                    control.animate().scaleX(1f).scaleY(1f)
+                            .setDuration(300).setInterpolator(OrbitAssistantViewVisual.SPRING_BOUNCY).start();
                 }
             }
             updateThinking();
@@ -3197,7 +3455,7 @@ public final class OrbitAssistantView {
         }
 
         void finishResponse(Message response) {
-            updateContextPill();
+            updateContextUsage();
             View previous = messageRows.get(response);
             boolean firstAppearance = previous == null || previous.getVisibility() != View.VISIBLE;
             animatedMessage = response;
@@ -3222,7 +3480,7 @@ public final class OrbitAssistantView {
             feed.removeAllViews();
             if (messages.isEmpty()) {
                 if (loadingChat) dayMarker(localized(R.string.loading_conversation));
-                else if (!sending && (chatError == null || chatError.isEmpty())) addConversationBanner();
+                else if (!sending && (chatError == null || chatError.isEmpty())) addConversationStart();
 
             } else {
                 String previous = "";
@@ -3245,7 +3503,8 @@ public final class OrbitAssistantView {
                 ui.add(feed, error, MATCH, WRAP);
                 if (retryChat != null) {
                     ui.gap(feed, 6);
-                    ui.add(feed, ui.button(localized(R.string.try_again), () -> {
+                    int label = chatDisconnected ? R.string.reconnect_to_chat : R.string.try_again;
+                    ui.add(feed, ui.button(localized(label), () -> {
                         if (!sending && retryChat != null) retryChat.run();
                     }), MATCH, 42);
                 }
@@ -3266,10 +3525,33 @@ public final class OrbitAssistantView {
             }
         }
 
+        private View conversationStart;
         private OrbitConversationBanner conversationBanner;
         private OrbitConversationBanner departingBanner;
         private long bannerGeneration = -1;
         private long departureGeneration = -1;
+
+        private void addConversationStart() {
+            addConversationBanner();
+            LinearLayout start = ui.column();
+            conversationStart = start;
+            start.setVisibility(hasDraft() ? View.GONE : View.VISIBLE);
+            ui.padding(start, 14, 13);
+            start.setBackground(ui.background(CHAT_SURFACE, 20, CHAT_LINE));
+            TextView title = ui.title(localized(devMode ? R.string.project_folder : R.string.new_conversation), 19);
+            if (android.os.Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+            ui.add(start, title, MATCH, WRAP);
+            ui.gap(start, 9);
+            TextView primary = ui.pill(localized(devMode ? R.string.choose_conversation_folder : R.string.write_message),
+                    devMode ? "folder" : "message", true, devMode ? this::recentFolders : this::focusDraft);
+            primary.setTextColor(CHAT_CANVAS);
+            primary.setBackground(ui.ripple(CHAT_ACCENT, 12, 0));
+            ui.add(start, primary, MATCH, 44);
+            ui.gap(start, 5);
+            ui.add(start, ui.pill(localized(R.string.previous_conversations), "clock", false,
+                    OrbitAssistantView.this::sessionList), MATCH, 42);
+            ui.add(feed, start, MATCH, WRAP);
+        }
 
         private void addConversationBanner() {
             if (conversationBanner == null || bannerGeneration != chatGeneration) {
@@ -3398,21 +3680,24 @@ public final class OrbitAssistantView {
             row.setGravity(message.mine ? Gravity.END : Gravity.START);
             LinearLayout bubble = ui.column();
             int width = activity.getResources().getDisplayMetrics().widthPixels;
-            int maxWidth = message.mine ? Math.round(width * .74f) - ui.dp(24) : width - ui.dp(28);
+            int maxWidth = Math.min(ui.dp(640), message.mine
+                    ? Math.round(width * .84f) - ui.dp(32) : width - ui.dp(54));
             if (message.mine) {
-                ui.padding(bubble, 12, 8);
-                bubble.setBackground(ui.background(ITEM, 14, 0));
+                ui.padding(bubble, 14, 11);
+                bubble.setBackground(ui.background(CHAT_SELECTED, 18, 0));
             } else {
                 LinearLayout header = ui.row();
-                ui.add(header, ui.moon(19), 31, 31);
+                ui.add(header, ui.moon(16), 27, 27);
                 ui.gap(header, 9);
                 LinearLayout name = ui.column();
                 ui.add(name, ui.title("Órbita", 13), MATCH, WRAP);
                 ui.flex(header, name);
                 if (prefs.getBoolean("chatTimestamps", true)) ui.add(header, clock(message, false), WRAP, WRAP);
                 ui.add(row, header, MATCH, 33);
-                ui.gap(row, 3);
+                ui.gap(row, 5);
                 if (showActivity) addExecution(row);
+                ui.padding(bubble, 13, 11);
+                bubble.setBackground(ui.background(CHAT_SURFACE, 13, CHAT_LINE));
             }
             JSONArray sources = message.grounding == null ? null : message.grounding.optJSONArray("sources");
             String rendered = citedText(message);
@@ -3425,7 +3710,7 @@ public final class OrbitAssistantView {
                 }
             }
             if (!(message.mine && rendered.isEmpty() && message.hasFiles())
-                    && (message == pendingResponse || message.mine || !addCodeBlocks(bubble, rendered, maxWidth, sources))) {
+                    && (message == pendingResponse || message.mine || (!addComparisonCards(bubble, rendered, maxWidth, sources) && !addCodeBlocks(bubble, rendered, maxWidth, sources)))) {
                 TextView body = messageText(rendered, maxWidth, true, sources);
                 ui.add(bubble, body, WRAP, WRAP);
                 contents.put(message, body);
@@ -3434,7 +3719,10 @@ public final class OrbitAssistantView {
                 showMessageImages(bubble, message);
                 if (message != pendingResponse && devMode) addFileActions(bubble, message.text);
             }
-            ui.add(row, bubble, message.mine ? WRAP : MATCH, WRAP);
+            boolean emptyStreamingBubble = message == pendingResponse && message.text.isEmpty()
+                    && (message.remoteImages == null || message.remoteImages.length() == 0);
+            bubble.setVisibility(emptyStreamingBubble ? View.GONE : View.VISIBLE);
+            ui.add(row, bubble, WRAP, WRAP);
             if (sources != null && sources.length() > 0) addSources(row, message, sources);
             if (message == animatedMessage) {
                 for (int i = 0; i < bubble.getChildCount(); i++)
@@ -3692,6 +3980,51 @@ public final class OrbitAssistantView {
             target.setSpan(styling, run.start, run.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
 
+        private boolean addComparisonCards(LinearLayout bubble, String source, int width, JSONArray sources) {
+            if (CODE_FENCE.matcher(source).find()) return false;
+            String[] lines = source.split("\r?\n", -1);
+            int start = -1;
+            for (int i = 0; i + 2 < lines.length; i++) {
+                if (lines[i].trim().startsWith("|") && lines[i + 1].matches("[| :\\-]+")
+                        && lines[i + 1].contains("---") && lines[i + 2].trim().startsWith("|")) {
+                    start = i;
+                    break;
+                }
+            }
+            if (start < 0) return false;
+            String before = String.join("\n", java.util.Arrays.copyOfRange(lines, 0, start)).trim();
+            if (!before.isEmpty()) ui.add(bubble, messageText(before, width, true, sources), WRAP, WRAP);
+            String[] headings = comparisonCells(lines[start]);
+            int i = start + 2;
+            for (; i < lines.length && lines[i].trim().startsWith("|"); i++) {
+                String[] cells = comparisonCells(lines[i]);
+                LinearLayout card = ui.column();
+                ui.padding(card, 10, 8);
+                card.setBackground(ui.background(CHAT_SELECTED, 10, 0));
+                ui.gap(bubble, 7);
+                for (int col = 0; col < cells.length; col++) {
+                    if (cells[col].isEmpty()) continue;
+                    if (col > 0 && col < headings.length)
+                        ui.add(card, ui.text(headings[col], 10, MUTED), MATCH, WRAP);
+                    ui.add(card, messageText(cells[col], width, true, sources), MATCH, WRAP);
+                    if (col < cells.length - 1) ui.gap(card, 4);
+                }
+                ui.add(bubble, card, width, WRAP);
+            }
+            String after = String.join("\n", java.util.Arrays.copyOfRange(lines, i, lines.length)).trim();
+            if (!after.isEmpty()) {
+                ui.gap(bubble, 8);
+                ui.add(bubble, messageText(after, width, true, sources), WRAP, WRAP);
+            }
+            return true;
+        }
+
+        private String[] comparisonCells(String line) {
+            String[] cells = line.trim().replaceFirst("^\\|", "").replaceFirst("\\|$", "").split("\\|", -1);
+            for (int i = 0; i < cells.length; i++) cells[i] = cells[i].trim();
+            return cells;
+        }
+
         private boolean addCodeBlocks(LinearLayout bubble, String text, int width, JSONArray sources) {
             Matcher starts = CODE_FENCE.matcher(text);
             int cursor = 0;
@@ -3773,6 +4106,9 @@ public final class OrbitAssistantView {
                 return;
             }
             applyMarkdown(text, message.text, null);
+            if (text.getParent() instanceof View) {
+                ((View) text.getParent()).setVisibility(message.text.isEmpty() ? View.GONE : View.VISIBLE);
+            }
             View row = messageRows.get(message);
             if (row != null && message.text.isEmpty() && execution.getParent() != row) row.setVisibility(View.GONE);
             if (row != null && !message.text.isEmpty() && row.getVisibility() != View.VISIBLE) {
@@ -3798,14 +4134,18 @@ public final class OrbitAssistantView {
             }
             if (visible) {
                 if (jump.getVisibility() != View.VISIBLE) {
-                    jump.setAlpha(0);
-                    jump.setScaleX(.72f);
-                    jump.setScaleY(.72f);
+                    jump.setAlpha(0f);
+                    jump.setScaleX(.58f);
+                    jump.setScaleY(.58f);
+                    jump.setTranslationY(ui.dp(18));
                     jump.setVisibility(View.VISIBLE);
                 }
-                jump.animate().alpha(1).scaleX(1).scaleY(1).setDuration(180).withEndAction(null).start();
+                jump.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+                        .setDuration(360).setInterpolator(OrbitAssistantViewVisual.SPRING_BOUNCY)
+                        .withEndAction(null).start();
             } else {
-                jump.animate().alpha(0).scaleX(.72f).scaleY(.72f).setDuration(150)
+                jump.animate().alpha(0f).scaleX(.62f).scaleY(.62f).translationY(ui.dp(14))
+                        .setDuration(190).setInterpolator(OrbitAssistantViewVisual.EASE_OUT_EXPO)
                         .withEndAction(() -> { if (!jumpVisible) jump.setVisibility(View.GONE); }).start();
             }
         }
@@ -3814,7 +4154,11 @@ public final class OrbitAssistantView {
             long generation = chatGeneration;
             scroll.post(() -> {
                 if (generation != chatGeneration) return;
-                scroll.scrollTo(0, feed.getHeight());
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    scroll.smoothScrollTo(0, feed.getHeight());
+                } else {
+                    scroll.scrollTo(0, feed.getHeight());
+                }
                 updateJump();
             });
         }

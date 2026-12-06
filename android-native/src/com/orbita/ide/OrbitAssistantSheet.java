@@ -9,6 +9,7 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -24,6 +25,7 @@ final class OrbitAssistantSheet extends Dialog {
     private final Button[] buttons = new Button[3];
     private final OrbitAssistantViewVisual ui;
     private View entryPanel;
+    private LinearLayout choicesGroup;
 
     private OrbitAssistantSheet(OrbitAssistantViewVisual ui) {
         super(ui.activity);
@@ -33,7 +35,21 @@ final class OrbitAssistantSheet extends Dialog {
 
     @Override protected void onStart() {
         super.onStart();
-        if (entryPanel != null) ui.reveal(entryPanel, 8, 0);
+        if (entryPanel != null && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            entryPanel.animate().cancel();
+            entryPanel.setAlpha(0f);
+            entryPanel.setTranslationY(ui.dp(62));
+            entryPanel.setScaleX(.955f);
+            entryPanel.setScaleY(.955f);
+            entryPanel.animate()
+                    .alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+                    .setDuration(380)
+                    .setInterpolator(SPRING_SNAPPY)
+                    .start();
+            if (choicesGroup != null) {
+                ui.staggerChildren(choicesGroup, 55, 28);
+            }
+        }
     }
 
     Button getButton(int which) {
@@ -49,7 +65,13 @@ final class OrbitAssistantSheet extends Dialog {
                     start[0] = event.getRawY() - panel.getTranslationY();
                     return true;
                 case android.view.MotionEvent.ACTION_MOVE:
-                    panel.setTranslationY(Math.max(0f, event.getRawY() - start[0]));
+                    float dy = event.getRawY() - start[0];
+                    if (dy >= 0f) {
+                        panel.setTranslationY(dy);
+                    } else {
+                        // Subtle rubber-band resistance when pulling upward
+                        panel.setTranslationY(dy * 0.14f);
+                    }
                     return true;
                 case android.view.MotionEvent.ACTION_UP:
                     if (panel.getTranslationY() >= threshold) {
@@ -69,8 +91,8 @@ final class OrbitAssistantSheet extends Dialog {
 
     private void snapBack(View panel) {
         if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            panel.animate().translationY(0).setDuration(240)
-                    .setInterpolator(OrbitAssistantViewVisual.SPRING).start();
+            panel.animate().translationY(0).setDuration(360)
+                    .setInterpolator(OrbitAssistantViewVisual.SPRING_BOUNCY).start();
         } else panel.setTranslationY(0);
     }
 
@@ -89,9 +111,13 @@ final class OrbitAssistantSheet extends Dialog {
         private DialogInterface.OnMultiChoiceClickListener toggle;
         private boolean onboardingStyle;
         private boolean fullHeight;
+        private CharSequence conversationSubtitle;
+        private boolean historyHeader;
 
         Builder(OrbitAssistantViewVisual ui) { this.ui = ui; }
 
+        Builder setConversationSubtitle(CharSequence value) { conversationSubtitle = value; return this; }
+        Builder setHistoryHeader(CharSequence value) { historyHeader = true; return setConversationSubtitle(value); }
         Builder setTitle(CharSequence value) { title = value; return this; }
         Builder setMessage(CharSequence value) { message = value; return this; }
         Builder setView(View value) { content = value; return this; }
@@ -133,10 +159,11 @@ final class OrbitAssistantSheet extends Dialog {
             OrbitAssistantSheet sheet = new OrbitAssistantSheet(ui);
             LinearLayout panel = ui.column();
             sheet.entryPanel = panel;
-            int inset = ui.dp(fixedContent ? 16 : 14);
+            int inset = ui.dp(conversationSubtitle != null ? 15 : fixedContent ? 16 : 14);
             panel.setPadding(inset, ui.dp(6), inset, ui.dp(14));
-            panel.setBackground(ui.background(onboardingStyle ? 0xff101010 : SURFACE,
-                    fullHeight ? 0 : fixedContent || onboardingStyle ? 16 : 12, fullHeight ? 0 : BORDER));
+            panel.setBackground(conversationSubtitle != null ? ui.background(0xff131316, 22, BORDER) : onboardingStyle
+                    ? ui.background(0xff101010, fullHeight ? 0 : 18, fullHeight ? 0 : BORDER)
+                    : ui.surface(fullHeight ? 0 : fixedContent ? 18 : 16, fullHeight ? 0 : 0xff2d2d2d));
             View handle = new View(ui.activity);
             handle.setBackground(ui.background(0x65ffffff, 3, 0));
             FrameLayout dragRegion = new FrameLayout(ui.activity);
@@ -148,7 +175,12 @@ final class OrbitAssistantSheet extends Dialog {
             sheet.dragToDismiss(dragRegion, panel, ui.dp(58));
 
             LinearLayout header = ui.row();
-            if (onboardingStyle) {
+            if (conversationSubtitle != null) {
+                View mark = historyHeader ? ui.icon("message", 18, MUTED) : ui.moon(27);
+                mark.setBackground(ui.background(0xff101012, 12, BORDER));
+                ui.add(header, mark, 42, 42);
+                ui.gap(header, 14);
+            } else if (onboardingStyle) {
                 View mark = ui.icon("ai", 17, ACCENT);
                 mark.setBackground(ui.background(ITEM, 14, BORDER));
                 ui.add(header, mark, 38, 38);
@@ -159,14 +191,24 @@ final class OrbitAssistantSheet extends Dialog {
             if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
             heading.setMaxLines(2);
             heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            ui.flex(header, heading);
+            if (conversationSubtitle != null) {
+                LinearLayout identity = ui.column();
+                heading.setTextSize(20);
+                ui.add(identity, heading, MATCH, WRAP);
+                ui.add(identity, ui.text(conversationSubtitle, 12, MUTED), MATCH, WRAP);
+                ui.flex(header, identity);
+            } else ui.flex(header, heading);
             View dismiss = ui.icon("close", 14, TEXT);
             dismiss.setContentDescription(localized(R.string.close));
-            ui.clickable(dismiss, 0, 8, 0, sheet::dismiss);
-            ui.add(header, dismiss, 42, 42);
+            ui.clickable(dismiss, conversationSubtitle == null ? 0 : ITEM, 24, 0, sheet::dismiss);
+            ui.tactile(dismiss);
+            int closeSize = conversationSubtitle == null ? 42 : 32;
+            ui.add(header, dismiss, closeSize, closeSize);
             ui.add(panel, header, MATCH, WRAP);
-            ui.gap(panel, 6);
+            ui.gap(panel, conversationSubtitle == null ? 6 : 18);
 
+            if (content != null && content.getParent() instanceof ViewGroup)
+                ((ViewGroup) content.getParent()).removeView(content);
             if (fixedContent) {
                 panel.addView(content, new LinearLayout.LayoutParams(MATCH, 0, 1));
             } else {
@@ -182,6 +224,7 @@ final class OrbitAssistantSheet extends Dialog {
                     if (content != null) ui.add(body, content, MATCH, WRAP);
                     if (choices != null) {
                         LinearLayout group = ui.column();
+                        sheet.choicesGroup = group;
                         addChoices(sheet, group);
                         ui.add(body, group, MATCH, WRAP);
                     }
@@ -226,7 +269,10 @@ final class OrbitAssistantSheet extends Dialog {
             }
 
             FrameLayout shell = new FrameLayout(ui.activity);
-            if (!fullHeight) shell.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(10));
+            if (!fullHeight) {
+                int margin = ui.dp(conversationSubtitle == null ? 10 : 7);
+                shell.setPadding(margin, ui.dp(8), margin, margin);
+            }
             shell.setFocusableInTouchMode(true);
             shell.addView(panel, new FrameLayout.LayoutParams(MATCH, fixedContent ? MATCH : WRAP));
             sheet.setContentView(shell);
@@ -287,6 +333,7 @@ final class OrbitAssistantSheet extends Dialog {
                     sheet.dismiss();
                     selection.onClick(sheet, index);
                 });
+                ui.tactile(row);
                 ui.add(body, row, MATCH, WRAP);
             }
         }
