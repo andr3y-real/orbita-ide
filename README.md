@@ -8,7 +8,7 @@
 ![Version 1.0.16](https://img.shields.io/badge/Version-1.0.16-111019?style=flat-square)
 ![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-111019?style=flat-square)
 
-[Watch the new demo](docs/bleh.mp4)
+https://github.com/user-attachments/assets/16edae4a-c800-47dd-8513-a1971b275c67
 
 ## Use your Codex or Google Antigravity subscription
 
